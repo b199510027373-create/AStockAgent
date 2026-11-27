@@ -59,13 +59,13 @@
 | `smallcap-beta-tilt` | “模型偏好小市值 / 高 beta” | v3 主口径相反（偏大市值 1.3–3.6 倍） |
 | `half-life-2m` | “半衰期约 2 个月” | 五层均不可估，估计器 RMSE 与真值同量级 |
 | `alla-180m-live-extrapolation` | 把缩小版外推到全 A / 180 个月 / 实盘 | 样本与口径都不同，等 `gate-thesis-005-formal` 关闭 |
-| `product-live-as-thesis-evidence` | 产品实盘样本（含技术分回填批次）当论文实证样本 | 实盘仅 14 个交易日（as_of 2026-11-30），T+5/T+20 有效独立样本 1.8/0.0；回填批次事件分固定 50 |
+| `product-live-as-thesis-evidence` | 产品 195 条（实盘 20）当论文实证样本 | T+5/T+20 有效独立样本约 6.8/1.0；回填批次事件分固定 50 |
 | `synthetic-as-ashare-evidence` | 用合成面板证明“事件驱动因子在 A 股有效” | 合成只验证管道 |
 | `sw-cross-version-ic` | 跨 2021-12-13 直接比较行业 IC | 全 A 31.14% 股票、沪深300 14.70% 权重换标签 |
 
 ### 3.3 只允许产品口径引用
 
-产品样本数字（`live-sample-observation`：as_of 2026-11-30 实盘 30 run/14 交易日/138 条、回填 35/35/175、Top2−其余 T+1 +0.13%（BH 后 p=0.7649）、T+5/T+20 有效样本 1.8/0.0 隐藏 p；`product-walkforward`：连续 WF 跑输沪深300、11 因子无 BH 显著项）**只能**以 `product-observation` 标签出现在产品文档、UI 与面试材料里，不得写入论文结果章，也不得与论文数字拼成一句话。历史口径（2026-11-03 的 39 批次/195 条/+0.34pp/p≈0.197）已被复核报告取代，只在 `research_conclusions §1` 作演进记录保留。
+产品样本数字（`live-sample-observation`：39 批次 / 195 条，Top2−其余 T+1 +0.34pp、p≈0.197，p 隐藏规则；`product-walkforward`：连续 WF 跑输沪深300、11 因子无 BH 显著项）**只能**以 `product-observation` 标签出现在产品文档、UI 与面试材料里，不得写入论文结果章，也不得与论文数字拼成一句话。
 
 ---
 
@@ -75,7 +75,7 @@
 2. **数字只出现一次**：同一指标在产品文档里必须直接引用论文数并注明“论文口径 + 样本期”；不允许四舍五入后再造一个数。
 3. **面板或方向表变更**：改 `panel.sha256` / `direction_table.version`（`gate-panel-hash` 触发）→ 冻结一切既有引用 → 论文侧重跑 → 更新 `citable.evidence` → 产品侧重新跑 `tools/check_thesis_sync.py --check`。未走完流程前不发布数字。
 4. **闸门**：`gate-thesis-005-formal`（正式版未落地）与 `gate-thesis-006-final`（论文未定稿）未关闭时，对外材料标“工作稿”，只引用 §3.1。
-5. **论文侧计划 links 闸门** `gate-thesis-plan-links`：已关闭（2026-11-28）。plan-20261123-005/006 均已写入 `fact_source` / `handoff` / `sync_check` / `data` / `counterpart_plan` 五键（写前备份 `*.json.bak`），复跑 `--dry-run` 返回 SKIP，`tools/check_thesis_sync.py` 仍为 OK，`--check` 只读核对返回 0。**新增键**（manifest 里加了新键名）重跑同一命令即可；**改已有键的值**（例如仓库迁移）命令会报 `links.<key> 已存在且不同` 并退出 1，必须先人工对齐（删旧键或改 manifest 值）再重跑，脚本不会静默覆盖。
+5. **论文侧计划 links 闸门** `gate-thesis-plan-links`：论文会话执行 `python tools/apply_thesis_plan_links.py --root D:\毕业论文` 后关闭；此前只声明产品侧已挂 links。
 
 ---
 
@@ -85,13 +85,12 @@
 `plan-20261128-006` 的 `links` 增加 `fact_source`、`handoff`、`module`、`checker`、`tests`、`test`、`thesis_plans`；
 `plan-20261128-002/003/014` 与 `plan-20261128-001/005` 增加 `fact_source`、`handoff`（002/003/014 另加 `sync_check`）。
 
-论文侧（`D:\毕业论文\.devloop`）：**已合并（2026-11-28）**，`plan-20261123-005` 与 `plan-20261123-006` 的 `links` 已写入下面五个键，写前各留一份 `*.json.bak`；复跑 `--dry-run` 返回 SKIP（幂等）。脚本内容来自 manifest 的 `thesis_link_patch`，只增不改：
+论文侧（`D:\毕业论文\.devloop`，本会话实测只读）：一条命令合并，只增不改、自动备份。脚本内容来自 manifest 的 `thesis_link_patch`：
 
 ```powershell
 cd C:\Users\b1995\Documents\AStockAgent
 python tools/apply_thesis_plan_links.py --root D:\毕业论文 --dry-run   # 先看差异
 python tools/apply_thesis_plan_links.py --root D:\毕业论文             # 写入，备份 *.json.bak
-python tools/apply_thesis_plan_links.py --root D:\毕业论文 --check     # 只读核对，0=一致 1=有差异
 ```
 
 合并进 `plan-20261123-005` 与 `plan-20261123-006` 的 `links`：
@@ -106,20 +105,17 @@ python tools/apply_thesis_plan_links.py --root D:\毕业论文 --check     # 只
 }
 ```
 
-冲突规则：新增键（manifest 里新出现的键名）直接合并；已存在同名 key 且值不同 → 报 `links.<key> 已存在且不同` 并退出 1，不覆盖；`--check` 是同一规则的只读版（缺键/值不同/文件缺失都退出 1 并指名键），用作闸门关闭证据的续验命令。
-
-写入权限提示：本仓库 `.venv` 里的 python 写 `D:\毕业论文` 会被系统拒绝（`PermissionError: [Errno 13]`），而同一目录用 `C:\Anaconda\python.exe` 或 PowerShell 可写；论文会话在自己环境执行即可，无需改脚本。
+冲突规则：已存在同名 key 且值不同 → 报 `links.<key> 已存在且不同` 并退出 1，不覆盖；先人工对齐再重跑。
 
 ---
 
 ## 6. 自检
 
 ```powershell
-python tools/check_thesis_sync.py --check                    # 有论文数据：校验 hash/行数/列/方向表
-python tools/check_thesis_sync.py --check --json             # 机器可读（含 manifest_version / manifest_sha256）
+python tools/check_thesis_sync.py --check          # 有论文数据：校验 hash/行数/列/方向表
+python tools/check_thesis_sync.py --check --json   # 机器可读
 python tools/apply_thesis_plan_links.py --root D:\毕业论文 --dry-run   # 论文侧 links 差异
-python tools/apply_thesis_plan_links.py --root D:\毕业论文 --check     # 论文侧 links 只读核对（0=一致）
-pytest tests/test_thesis_sync.py -q                          # 契约与文档一致性测试
+pytest tests/test_thesis_sync.py -q                # 契约与文档一致性测试
 ```
 
 检查项：manifest 结构合法 → 面板 sha256 / 行数 / 列数 / 月份起止一致 → 12 个基础方向与 `factor_def_v2.csv` 一致 → 40 行方向表与导出 CSV 一致（多副本逐一比对，任一漂移即失败）→ 五个计划角色齐全、citable 与 not_citable 不交叠 → 交接文档覆盖全部条目标签。
