@@ -236,15 +236,27 @@ TOLERATED_GAPS = ("no_rows_in_window", "empty")
 """重拉也修不好的缺口：该 code 在请求区间内根本没有行（退市早于窗口/代码不存在）。
 
 这类缺口只要求逐股缓存未被改动就不再重建，否则每次横截面扫描都会白重建一次。
+``no_rows_in_window`` 仅在缓存已按本次 ``end_eff`` 拉过时才会被记录（缓存自证覆盖），
+「旧缓存 + 窗口整个后移」记 ``stale_end`` 走一次补抓。
 """
 
-USABLE_GAPS = (*TOLERATED_GAPS, "stale_end")
+UNFETCHABLE_GAP = "unfetchable"
+"""补抓也拿不到数据的缺口（退市日早于请求 start、代码不存在、无缓存文件）。
+
+``load_daily`` 在拿到空行情时会在写 meta 之前抛 ``TushareError``，逐股缓存的
+``fetched_at``/``end`` 永远不会前进；若不记为已知缺口，这类 code 会让数据集对
+整个股票池永久不可用（每次扫描都重建 + 退回逐股拼接）。记录时带 ``attempted_at``
+与（若有缓存）文件签名：当天不再重拉，缓存被改写或跨日即重试。
+"""
+
+USABLE_GAPS = (*TOLERATED_GAPS, "stale_end", UNFETCHABLE_GAP)
 """容许数据集「可用」的缺口。
 
 ``stale_end``（缓存最后 bar 早于 ``end_eff``）单独处理：它进 ``excluded`` 让数据集
 仍然可用（不再两次重建），但不抑制逐股重拉——横截面扫描会针对它调一次
 ``load_daily``，重拉后 ``meta.end`` 覆盖到 ``end_eff``，该股自动转为「入集但
-``stale_end``」（停牌/退市股在 ADR-007 语义下历史行照常入集）。
+``stale_end``」（停牌/退市股在 ADR-007 语义下历史行照常入集）。补抓失败时转
+``unfetchable``，当天的后续扫描不再重拉、也不再整池重建。
 """
 
 
@@ -662,6 +674,7 @@ def build_daily_dataset(
     end: str | None = None,
     adj: str | None = "qfq",
     write: bool = True,
+    unfetchable: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     """把逐股日线缓存重排成按 ``trade_date`` 分区的 Parquet dataset。
 
@@ -681,6 +694,9 @@ def build_daily_dataset(
         end: 请求截止日；实际按最近已收盘交易日 ``end_eff`` 切片。
         adj: ``qfq``/``hfq``/``None``（原始价），与逐股缓存口径一一对应。
         write: ``False`` 时只统计不落盘（预估行数/可纳入代码）。
+        unfetchable: 本次 ``scan_daily`` 已尝试补抓但失败的代码（退市早于请求
+            start、代码不存在等）。它们以 ``unfetchable`` 缺口记入 ``excluded``，
+            当天不再重拉；缓存被改写或跨日会重新尝试。
 
     Returns:
         含 ``build``（未写出为 ``None``）、``start``/``end``/``end_eff``、
@@ -693,6 +709,7 @@ def build_daily_dataset(
     end_eff = pd.Timestamp(last_open_date(end_ts) or end_ts).normalize()
     today = _today().strftime("%Y-%m-%d")
     code_list = _normalize_codes(codes) if codes is not None else _iter_cache_codes(adj)
+    failed = set(_normalize_codes(unfetchable)) if unfetchable is not None else set()
 
     frames: list[pd.DataFrame] = []
     included: dict[str, dict[str, Any]] = {}
@@ -701,6 +718,15 @@ def build_daily_dataset(
     for code in code_list:
         path, meta_path = _cache_paths(code, adj)
         signature = _file_signature(path)
+        if code in failed:
+            # 补抓过且拿不到数据：记 unfetchable 缺口（带签名/attempted_at 自证）。
+            skipped[code] = UNFETCHABLE_GAP
+            excluded[code] = {
+                "reason": UNFETCHABLE_GAP,
+                "attempted_at": today,
+                **(signature or {"mtime_ns": None, "size": None}),
+            }
+            continue
         if signature is None:
             skipped[code] = "missing_cache"
             continue
@@ -860,13 +886,18 @@ def _dataset_usable(
     except (KeyError, TypeError, ValueError):
         return False
     table = meta.get("codes") or {}
-    # 已知缺口（缓存没覆盖 end_eff 的停牌/退市股、窗口内无行的代码）不参与行数据，
-    # 但只要逐股缓存没变就容忍——否则一只停牌股会让整个横截面每次扫描都重建+联网。
-    known_gaps = {
-        code: record
-        for code, record in (meta.get("excluded") or {}).items()
-        if record.get("reason") in USABLE_GAPS
-    }
+    # 已知缺口（缓存没覆盖 end_eff 的停牌/退市股、窗口内无行的代码、补抓失败的代码）
+    # 不参与行数据，但只要逐股缓存没变就容忍——否则一只停牌股会让整个横截面每次
+    # 扫描都重建+联网。``unfetchable`` 只容忍当天（attempted_at==built_day），跨日
+    # 或缓存被改写都会重建以重新尝试。
+    known_gaps: dict[str, dict[str, Any]] = {}
+    for code, record in (meta.get("excluded") or {}).items():
+        reason = record.get("reason")
+        if reason not in USABLE_GAPS:
+            continue
+        if reason == UNFETCHABLE_GAP and record.get("attempted_at") != meta.get("built_day"):
+            continue
+        known_gaps[code] = record
     wanted = _normalize_codes(codes) if codes is not None else None
     if wanted is not None and not set(wanted) <= (set(table) | set(known_gaps)):
         return False
@@ -885,8 +916,12 @@ def _dataset_usable(
         if wanted is not None and code not in wanted:
             continue
         signature = _file_signature(_cache_paths(code, adj)[0])
-        if not signature:
-            return False
+        if signature is None:
+            # 从来就没有缓存文件（退市/代码不存在）：当天构建过就按 built_day 容忍；
+            # 一旦缓存出现，签名比对会失败并触发重建，把新代码纳入。
+            if record.get("mtime_ns") is not None or record.get("size") is not None:
+                return False
+            continue
         if signature["mtime_ns"] != record.get("mtime_ns") or signature["size"] != record.get("size"):
             # 缓存被刷新过：重建即可把它纳入（或重新确认缺口）。
             return False
@@ -981,6 +1016,11 @@ def dataset_status(adj: str | None = "qfq") -> dict[str, Any]:
         "stale_codes": sorted(
             code for code, record in (meta.get("codes") or {}).items() if record.get("stale_end")
         ),
+        "unfetchable_codes": sorted(
+            code
+            for code, record in (meta.get("excluded") or {}).items()
+            if record.get("reason") == UNFETCHABLE_GAP and record.get("attempted_at") == meta.get("built_day")
+        ),
         "usable": False,
     }
     if status["available"]:
@@ -1028,9 +1068,13 @@ def scan_daily(
     Notes:
         缓存没覆盖 ``end_eff`` 的代码（停牌/退市/昨日的旧缓存）记为 meta 的
         ``excluded`` 已知缺口：只要逐股缓存文件没变，数据集仍算可用、不整体重建。
-        ``stale_end`` 缺口会针对该 code 补抓一次（重拉后 ``meta.end`` 覆盖到
-        ``end_eff``，下次扫描即入集）；``no_rows_in_window``/``empty`` 重拉也修不好，
-        不重拉。``codes=None`` 时缺口可在 :func:`dataset_status` 里看到，不会静默消失。
+        ``stale_end`` 缺口会针对该 code 补抓一次：抓到了就 ``meta.end`` 覆盖到
+        ``end_eff``、下次扫描入集；抓不到（退市日早于请求 start、代码不存在、
+        本来就没有缓存）则记为 ``unfetchable``，当天的后续扫描不再重拉、也不再
+        整池重建（``attempted_at`` 跨日或缓存文件被改写后自动重试）。
+        ``no_rows_in_window``/``empty`` 重拉也修不好，不重拉。``codes=None`` 时缺口
+        可在 :func:`dataset_status`（``skipped``/``unfetchable_codes``）里看到，
+        不会静默消失。
     """
     adj = _normalize_adj(adj)
     end = end or _fmt(_today())
@@ -1067,16 +1111,19 @@ def scan_daily(
             used_dataset = True
             present = set(frame["ts_code"].astype(str)) if not frame.empty else set()
     # 只有「重拉也修不好」的缺口才抑制重拉；stale_end 必须补抓一次，否则一只
-    # 昨日缓存的活跃股会永久缺席横截面（ADR-007 只容忍真的没有行）。
+    # 昨日缓存的活跃股会永久缺席横截面（ADR-007 只容忍真的没有行）。补抓失败的
+    # code 记成 unfetchable（attempted_at=当天），当天的后续扫描不再重复失败。
     known = {
         code: record
         for code, record in (meta.get("excluded") or {}).items()
         if record.get("reason") in TOLERATED_GAPS
+        or (record.get("reason") == UNFETCHABLE_GAP and record.get("attempted_at") == meta.get("built_day"))
     }
     candidates = requested if requested is not None else _iter_cache_codes(adj)
     missing = [code for code in candidates if code not in present and (refresh or code not in known)]
 
     loaded: list[str] = []
+    failed: list[str] = []
     if missing:
         for code in missing:
             try:
@@ -1086,16 +1133,20 @@ def scan_daily(
             except Exception as exc:  # noqa: BLE001 - 单只失败不拖垮整批，但要留痕
                 if diagnostics is not None:
                     diagnostics.append({"code": code, "error": f"{type(exc).__name__}: {exc}"})
+                failed.append(code)
                 continue
             if part is not None and not part.empty:
                 frames.append(part)
                 loaded.append(code)
-        if loaded:
-            # 补齐的缓存重新落盘，让下一次横截面扫描直接命中数据集（失败不影响本次结果）。
+            else:
+                failed.append(code)
+        if loaded or failed:
+            # 补齐的缓存重新落盘、补抓失败的 code 记成 unfetchable 缺口，让下一次
+            # 横截面扫描直接命中数据集（失败不影响本次结果）。
             # scope 取「现有缓存里的全部代码」，避免一次窄请求把数据集缩成单只股票。
-            scope = sorted(set(_iter_cache_codes(adj)) | set(loaded))
+            scope = sorted(set(_iter_cache_codes(adj)) | set(loaded) | set(failed))
             with contextlib.suppress(Exception), _DATASET_LOCK:
-                build_daily_dataset(scope, start=_fmt(start_eff), end=end, adj=adj)
+                build_daily_dataset(scope, start=_fmt(start_eff), end=end, adj=adj, unfetchable=failed)
 
     if not frames:
         if diagnostics:

@@ -700,6 +700,7 @@ class DailyDatasetTests(unittest.TestCase):
     """
 
     CODES = ("000001.SZ", "600519.SH")
+    DELISTED = "600000.SH"
     START = "2025-01-02"
     END = "2025-01-09"
 
@@ -733,6 +734,13 @@ class DailyDatasetTests(unittest.TestCase):
         return data.scan_daily(
             list(codes or self.CODES), start=kwargs.pop("start", self.START), end=kwargs.pop("end", self.END), **kwargs
         )
+
+    def with_delisted(self, last_bar: str = "2025-01-03") -> None:
+        """在股票池里加一只「退市日早于请求 start」的股票（行情与因子都止于 last_bar）。"""
+        self.daily, self.factors = _universe_frames((*self.CODES, self.DELISTED))
+        cut = pd.Timestamp(last_bar)
+        self.daily[self.DELISTED] = self.daily[self.DELISTED][self.daily[self.DELISTED]["trade_date"] <= cut]
+        self.factors[self.DELISTED] = self.factors[self.DELISTED][self.factors[self.DELISTED]["trade_date"] <= cut]
 
     def dataset_dir(self, adj: str = "qfq") -> Path:
         return self.root / "_dataset" / f"adj={data._adj_key(adj)}"
@@ -949,6 +957,80 @@ class DailyDatasetTests(unittest.TestCase):
         self.assertEqual(len(out), len(self.CODES))
         self.assertEqual(pd.Timestamp(out["trade_date"].min()), pd.Timestamp("2025-01-10"))
         self.assertEqual(pd.Timestamp(out["trade_date"].max()), pd.Timestamp("2025-01-10"))
+
+    def test_unfetchable_code_is_recorded_as_gap_not_rebuilt_forever(self):
+        """退市早于请求 start 的代码补抓失败 → 记 unfetchable 缺口，不再拖累整个数据集。"""
+        codes = (*self.CODES, self.DELISTED)
+        self.with_delisted()
+        with self.env():
+            # 正常股票按 01-10 拉过；退市股缓存停在 01-09，补抓也拿不到新行。
+            self.seed(self.CODES, end="2025-01-10")
+            self.seed((self.DELISTED,), end="2025-01-09")
+            with (
+                patch.object(data, "get_client", return_value=FakeUniverseClient(self.daily, self.factors)),
+                patch.object(data, "load_daily", wraps=data.load_daily) as load_spy,
+            ):
+                out = self.scan(codes, start="2025-01-06", end="2025-01-10")
+                refetched = [c.args[0] for c in load_spy.call_args_list]
+                status = data.dataset_status("qfq")
+                meta = self.read_meta()
+                # 第二次扫描：缺口代码不再重拉、数据集也不再整池重建。
+                with (
+                    patch.object(data, "build_daily_dataset", side_effect=AssertionError("不该重建")),
+                    patch.object(data, "load_daily", side_effect=AssertionError("不该逐股重拉")),
+                    patch.object(data, "_fetch_daily", side_effect=AssertionError("不该联网")),
+                ):
+                    again = self.scan(codes, start="2025-01-06", end="2025-01-10")
+        self.assertEqual(refetched, [self.DELISTED])
+        self.assertEqual(set(out["ts_code"]), set(self.CODES))
+        self.assertEqual(len(out), len(self.CODES) * 4)  # 01-06..01-09
+        self.assertTrue(status["usable"])  # 缺口不再让 wanted⊆codes 恒假
+        self.assertEqual(status["unfetchable_codes"], [self.DELISTED])
+        self.assertEqual(meta["skipped"], {self.DELISTED: "unfetchable"})
+        self.assertEqual(meta["excluded"][self.DELISTED]["reason"], "unfetchable")
+        self.assertEqual(meta["excluded"][self.DELISTED]["attempted_at"], "2025-01-10")
+        self.assertTrue(again.equals(out))
+
+    def test_unfetchable_gap_with_all_codes_does_not_degrade(self):
+        """codes=None 时同一缺口也不能整池失败或触发无休止重建。"""
+        self.with_delisted()
+        with self.env():
+            self.seed(self.CODES, end="2025-01-10")
+            self.seed((self.DELISTED,), end="2025-01-09")
+            with patch.object(data, "get_client", return_value=FakeUniverseClient(self.daily, self.factors)):
+                out = data.scan_daily(None, start="2025-01-06", end="2025-01-10", adj="qfq")
+                status = data.dataset_status("qfq")
+            with (
+                patch.object(data, "build_daily_dataset", side_effect=AssertionError("不该重建")),
+                patch.object(data, "load_daily", side_effect=AssertionError("不该逐股重拉")),
+                patch.object(data, "get_client", side_effect=AssertionError("不该联网")),
+            ):
+                again = data.scan_daily(None, start="2025-01-06", end="2025-01-10", adj="qfq")
+        self.assertEqual(set(out["ts_code"]), set(self.CODES))
+        self.assertEqual(len(out), len(self.CODES) * 4)
+        self.assertTrue(status["usable"])
+        self.assertIn(self.DELISTED, status["unfetchable_codes"])
+        self.assertTrue(again.equals(out))
+
+    def test_never_cached_code_becomes_unfetchable_gap(self):
+        """根本没有缓存、也没有行情的代码（拼错/未上市）只记一次缺口，不拖累其他代码。"""
+        ghost = "300750.SZ"
+        with self.env():
+            self.seed(self.CODES, end="2025-01-10")
+            with patch.object(data, "get_client", return_value=FakeUniverseClient(self.daily, self.factors)):
+                out = self.scan((*self.CODES, ghost), start="2025-01-06", end="2025-01-10")
+                status = data.dataset_status("qfq")
+            with (
+                patch.object(data, "build_daily_dataset", side_effect=AssertionError("不该重建")),
+                patch.object(data, "load_daily", side_effect=AssertionError("不该逐股重拉")),
+                patch.object(data, "get_client", side_effect=AssertionError("不该联网")),
+            ):
+                again = self.scan((*self.CODES, ghost), start="2025-01-06", end="2025-01-10")
+        self.assertEqual(set(out["ts_code"]), set(self.CODES))
+        self.assertEqual(len(out), len(self.CODES) * 4)
+        self.assertTrue(status["usable"])
+        self.assertEqual(status["unfetchable_codes"], [ghost])  # 没有缓存签名也不影响容忍
+        self.assertTrue(again.equals(out))
 
     def test_empty_window_with_columns_returns_empty_frame(self):
         """空结果 + columns 不能把合法列判成未知列（空帧没有列可校验）。"""
