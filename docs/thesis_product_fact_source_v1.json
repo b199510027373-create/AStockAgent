@@ -1,9 +1,21 @@
 {
   "schema_version": 1,
   "id": "thesis-product-fact-source",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "status": "v1-frozen",
-  "generated_at": "2026-11-28T06:05:00+08:00",
+  "generated_at": "2026-11-28T23:20:00+08:00",
+  "revisions": [
+    {
+      "version": "1.0.0",
+      "at": "2026-11-28",
+      "change": "首版：panel v2 哈希与口径、40 行方向表、5 个计划角色边界、citable/product_only/not_citable、4 个闸门、论文侧 links patch"
+    },
+    {
+      "version": "1.0.1",
+      "at": "2026-11-28",
+      "change": "关闭 gate-thesis-plan-links（论文侧 links 已写入并幂等复跑）；closed 闸门必须带 closed_at/evidence；check_source facts 增加 manifest_version/manifest_generated_at/manifest_sha256；新增 verify_plan_links（--check 只读核对）"
+    }
+  ],
   "owner_plan": "plan-20261128-006",
   "purpose": "产品与论文的唯一事实源：面板版本、因子方向表、可引用/不可引用结果、两边的输入输出边界。产品只引用本文已定稿条目，不另跑一套实证。",
   "conflict_rule": {
@@ -273,10 +285,11 @@
       "id": "gate-thesis-plan-links",
       "status": "closed",
       "blocks": "论文侧计划项仍不带事实源 links 时的“两边同源”声明",
-      "until": "论文会话执行 tools/apply_thesis_plan_links.py --root D:\\毕业论文 并复跑 tools/check_thesis_sync.py",
+      "until": "2026-11-28 已执行 tools/apply_thesis_plan_links.py --root D:\\毕业论文（先 --dry-run 后写入，各留 *.json.bak），并复跑 --dry-run 得 SKIP 与 --check 得 OK",
       "fallback": "只声明产品侧已挂 links；论文侧以本文件 thesis_link_patch 为准",
       "closed_at": "2026-11-28",
-      "evidence": "plan-20261123-005/006 已写入 fact_source/handoff/sync_check/data/counterpart_plan 五键（备份 *.json.bak）；复跑 apply --dry-run 返回 SKIP（幂等）；tools/check_thesis_sync.py 仍为 OK"
+      "evidence": "plan-20261123-005/006 五键（fact_source/handoff/sync_check/data/counterpart_plan）与 manifest.thesis_link_patch 一致；`python tools/apply_thesis_plan_links.py --root D:\\毕业论文 --check` 返回 0（两行 OK）；复跑写入返回 SKIP 幂等；tools/check_thesis_sync.py 为 OK",
+      "closed_note": "续验命令：tools/apply_thesis_plan_links.py --root D:\\毕业论文 --check；论文侧删键/改值/迁移路径时该命令会退出 1 并指名键，需人工对齐后重跑写入"
     }
   ],
   "citable": [

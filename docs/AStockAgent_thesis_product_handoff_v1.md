@@ -75,7 +75,7 @@
 2. **数字只出现一次**：同一指标在产品文档里必须直接引用论文数并注明“论文口径 + 样本期”；不允许四舍五入后再造一个数。
 3. **面板或方向表变更**：改 `panel.sha256` / `direction_table.version`（`gate-panel-hash` 触发）→ 冻结一切既有引用 → 论文侧重跑 → 更新 `citable.evidence` → 产品侧重新跑 `tools/check_thesis_sync.py --check`。未走完流程前不发布数字。
 4. **闸门**：`gate-thesis-005-formal`（正式版未落地）与 `gate-thesis-006-final`（论文未定稿）未关闭时，对外材料标“工作稿”，只引用 §3.1。
-5. **论文侧计划 links 闸门** `gate-thesis-plan-links`：已关闭（2026-11-28）。plan-20261123-005/006 均已写入 `fact_source` / `handoff` / `sync_check` / `data` / `counterpart_plan` 五键（写前备份 `*.json.bak`），复跑 `--dry-run` 返回 SKIP，`tools/check_thesis_sync.py` 仍为 OK。后续论文侧若改 links，只需重跑同一命令（只增不改）。
+5. **论文侧计划 links 闸门** `gate-thesis-plan-links`：已关闭（2026-11-28）。plan-20261123-005/006 均已写入 `fact_source` / `handoff` / `sync_check` / `data` / `counterpart_plan` 五键（写前备份 `*.json.bak`），复跑 `--dry-run` 返回 SKIP，`tools/check_thesis_sync.py` 仍为 OK，`--check` 只读核对返回 0。**新增键**（manifest 里加了新键名）重跑同一命令即可；**改已有键的值**（例如仓库迁移）命令会报 `links.<key> 已存在且不同` 并退出 1，必须先人工对齐（删旧键或改 manifest 值）再重跑，脚本不会静默覆盖。
 
 ---
 
@@ -91,6 +91,7 @@
 cd C:\Users\b1995\Documents\AStockAgent
 python tools/apply_thesis_plan_links.py --root D:\毕业论文 --dry-run   # 先看差异
 python tools/apply_thesis_plan_links.py --root D:\毕业论文             # 写入，备份 *.json.bak
+python tools/apply_thesis_plan_links.py --root D:\毕业论文 --check     # 只读核对，0=一致 1=有差异
 ```
 
 合并进 `plan-20261123-005` 与 `plan-20261123-006` 的 `links`：
@@ -105,7 +106,7 @@ python tools/apply_thesis_plan_links.py --root D:\毕业论文             # 写
 }
 ```
 
-冲突规则：已存在同名 key 且值不同 → 报 `links.<key> 已存在且不同` 并退出 1，不覆盖；先人工对齐再重跑。
+冲突规则：新增键（manifest 里新出现的键名）直接合并；已存在同名 key 且值不同 → 报 `links.<key> 已存在且不同` 并退出 1，不覆盖；`--check` 是同一规则的只读版（缺键/值不同/文件缺失都退出 1 并指名键），用作闸门关闭证据的续验命令。
 
 写入权限提示：本仓库 `.venv` 里的 python 写 `D:\毕业论文` 会被系统拒绝（`PermissionError: [Errno 13]`），而同一目录用 `C:\Anaconda\python.exe` 或 PowerShell 可写；论文会话在自己环境执行即可，无需改脚本。
 
@@ -114,10 +115,11 @@ python tools/apply_thesis_plan_links.py --root D:\毕业论文             # 写
 ## 6. 自检
 
 ```powershell
-python tools/check_thesis_sync.py --check          # 有论文数据：校验 hash/行数/列/方向表
-python tools/check_thesis_sync.py --check --json   # 机器可读
+python tools/check_thesis_sync.py --check                    # 有论文数据：校验 hash/行数/列/方向表
+python tools/check_thesis_sync.py --check --json             # 机器可读（含 manifest_version / manifest_sha256）
 python tools/apply_thesis_plan_links.py --root D:\毕业论文 --dry-run   # 论文侧 links 差异
-pytest tests/test_thesis_sync.py -q                # 契约与文档一致性测试
+python tools/apply_thesis_plan_links.py --root D:\毕业论文 --check     # 论文侧 links 只读核对（0=一致）
+pytest tests/test_thesis_sync.py -q                          # 契约与文档一致性测试
 ```
 
 检查项：manifest 结构合法 → 面板 sha256 / 行数 / 列数 / 月份起止一致 → 12 个基础方向与 `factor_def_v2.csv` 一致 → 40 行方向表与导出 CSV 一致（多副本逐一比对，任一漂移即失败）→ 五个计划角色齐全、citable 与 not_citable 不交叠 → 交接文档覆盖全部条目标签。
