@@ -232,11 +232,19 @@ DATASET_VERSION = 1
 
 _DATASET_LOCK = threading.RLock()
 
-TOLERATED_GAPS = ("stale_end", "no_rows_in_window", "empty")
-"""已知缺口：该 code 没有可加入数据集的行，但逐股缓存未被改动时不必重建。
+TOLERATED_GAPS = ("no_rows_in_window", "empty")
+"""重拉也修不好的缺口：该 code 在请求区间内根本没有行（退市早于窗口/代码不存在）。
 
-停牌/退市股在 ``end_eff`` 当日没有 bar 是正常状态（ADR-007：股票池含退市股），
-若把它当作「数据集不可用」，每次横截面扫描都会重建两次并联网重拉一次。
+这类缺口只要求逐股缓存未被改动就不再重建，否则每次横截面扫描都会白重建一次。
+"""
+
+USABLE_GAPS = (*TOLERATED_GAPS, "stale_end")
+"""容许数据集「可用」的缺口。
+
+``stale_end``（缓存最后 bar 早于 ``end_eff``）单独处理：它进 ``excluded`` 让数据集
+仍然可用（不再两次重建），但不抑制逐股重拉——横截面扫描会针对它调一次
+``load_daily``，重拉后 ``meta.end`` 覆盖到 ``end_eff``，该股自动转为「入集但
+``stale_end``」（停牌/退市股在 ADR-007 语义下历史行照常入集）。
 """
 
 
@@ -853,7 +861,7 @@ def _dataset_usable(
     known_gaps = {
         code: record
         for code, record in (meta.get("excluded") or {}).items()
-        if record.get("reason") in TOLERATED_GAPS
+        if record.get("reason") in USABLE_GAPS
     }
     wanted = _normalize_codes(codes) if codes is not None else None
     if wanted is not None and not set(wanted) <= (set(table) | set(known_gaps)):
@@ -1015,9 +1023,10 @@ def scan_daily(
 
     Notes:
         缓存没覆盖 ``end_eff`` 的代码（停牌/退市/昨日的旧缓存）记为 meta 的
-        ``excluded`` 已知缺口：只要逐股缓存文件没变，数据集仍算可用，不重建也不
-        逐只联网重拉；它们的缓存被 ``load_daily`` 刷新后（文件签名变化）自动重新
-        纳入。``codes=None`` 时缺口可在 :func:`dataset_status` 里看到，不会静默消失。
+        ``excluded`` 已知缺口：只要逐股缓存文件没变，数据集仍算可用、不整体重建。
+        ``stale_end`` 缺口会针对该 code 补抓一次（重拉后 ``meta.end`` 覆盖到
+        ``end_eff``，下次扫描即入集）；``no_rows_in_window``/``empty`` 重拉也修不好，
+        不重拉。``codes=None`` 时缺口可在 :func:`dataset_status` 里看到，不会静默消失。
     """
     adj = _normalize_adj(adj)
     end = end or _fmt(_today())
@@ -1032,6 +1041,7 @@ def scan_daily(
     frames: list[pd.DataFrame] = []
     used_dataset = False
     meta: dict = {}
+    present: set[str] = set()
 
     with _DATASET_LOCK:
         meta = _read_dataset_meta(adj)
@@ -1052,14 +1062,15 @@ def scan_daily(
             frames.append(frame)
             used_dataset = True
             present = set(frame["ts_code"].astype(str)) if not frame.empty else set()
-            known = meta.get("excluded") or {}
-            missing = [
-                code
-                for code in (requested or [])
-                if code not in present and (refresh or code not in known)
-            ]
-        else:
-            missing = list(requested) if requested is not None else _iter_cache_codes(adj)
+    # 只有「重拉也修不好」的缺口才抑制重拉；stale_end 必须补抓一次，否则一只
+    # 昨日缓存的活跃股会永久缺席横截面（ADR-007 只容忍真的没有行）。
+    known = {
+        code: record
+        for code, record in (meta.get("excluded") or {}).items()
+        if record.get("reason") in TOLERATED_GAPS
+    }
+    candidates = requested if requested is not None else _iter_cache_codes(adj)
+    missing = [code for code in candidates if code not in present and (refresh or code not in known)]
 
     loaded: list[str] = []
     if missing:

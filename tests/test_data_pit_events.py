@@ -884,24 +884,53 @@ class DailyDatasetTests(unittest.TestCase):
         self.assertEqual(sorted(status["stale_codes"]), sorted(self.CODES))
         self.assertEqual(list(meta["codes"]), sorted(self.CODES))
 
-    def test_known_gap_is_tolerated_without_rebuilding_or_refetching(self):
-        """昨日缓存的停牌股只记已知缺口：数据集仍可用，不重建、不逐只联网。"""
-        stale = ("600519.SH",)
+    def test_stale_end_gap_is_refetched_once_then_served_from_dataset(self):
+        """旧缓存的活跃股补抓一次即入集：不能因为最后 bar 早于 end_eff 就永久缺席。"""
+        stale = "600519.SH"
         with self.env():
             self.seed(end="2025-01-09")
-            # 000001.SZ 已按 end=2025-01-10 拉过 → 入集；600519.SH 仍停在 01-09 → 已知缺口。
+            # 000001.SZ 已按 end=2025-01-10 拉过 → 入集；600519.SH 仍停在 01-09 → 补抓。
             self.seed(("000001.SZ",), end="2025-01-10")
-            no_refetch = patch.object(data, "load_daily", side_effect=AssertionError("不该逐股重拉"))
             with (
-                patch.object(data, "_fetch_daily", side_effect=AssertionError("不该联网")),
-                no_refetch,
+                patch.object(data, "get_client", return_value=FakeUniverseClient(self.daily, self.factors)),
+                patch.object(data, "load_daily", wraps=data.load_daily) as load_spy,
             ):
                 out = self.scan(end="2025-01-10")
-            status = data.dataset_status("qfq")
-        self.assertEqual(set(out["ts_code"]), {"000001.SZ"})
+                refetched = [c.args[0] for c in load_spy.call_args_list]
+                status = data.dataset_status("qfq")
+                meta = self.read_meta()
+                # 第二次扫描完全走数据集：既不再重建，也不再逐股重拉。
+                with (
+                    patch.object(data, "build_daily_dataset", side_effect=AssertionError("不该重建")),
+                    patch.object(data, "load_daily", side_effect=AssertionError("不该逐股重拉")),
+                    patch.object(data, "_fetch_daily", side_effect=AssertionError("不该联网")),
+                ):
+                    again = self.scan(end="2025-01-10")
+        self.assertEqual(refetched, [stale])
+        self.assertEqual(set(out["ts_code"]), set(self.CODES))
+        self.assertEqual(len(out), len(self.CODES) * 6)
+        self.assertEqual(pd.Timestamp(out.loc[out["ts_code"] == stale, "trade_date"].max()), pd.Timestamp("2025-01-09"))
         self.assertTrue(status["usable"])
-        self.assertEqual(status["skipped"].get(stale[0]), "stale_end")
-        self.assertEqual(status["stale_codes"], ["000001.SZ"])  # 入集但最后 bar 早于 end_eff
+        self.assertEqual(status["skipped"], {})
+        self.assertEqual(sorted(status["stale_codes"]), sorted(self.CODES))
+        self.assertIsNotNone(meta["codes"][stale]["last_bar"])
+        self.assertTrue(again.equals(out))
+
+    def test_window_without_rows_is_a_gap_and_not_refetched(self):
+        """区间内完全没有行的代码记 no_rows_in_window：重拉也修不好，不联网。"""
+        with self.env():
+            self.seed(end="2025-01-09")
+            summary = data.build_daily_dataset(list(self.CODES), start="2025-01-11", end="2025-01-11", adj="qfq")
+            with (
+                patch.object(data, "load_daily", wraps=data.load_daily) as load_spy,
+                patch.object(data, "_fetch_daily", side_effect=AssertionError("不该联网")),
+            ):
+                out = self.scan(start="2025-01-11", end="2025-01-11")
+                refetched = list(load_spy.call_args_list)
+        self.assertEqual(summary["skipped"], dict.fromkeys(self.CODES, "no_rows_in_window"))
+        self.assertEqual({rec["reason"] for rec in summary["excluded"].values()}, {"no_rows_in_window"})
+        self.assertTrue(out.empty)
+        self.assertEqual(refetched, [])  # 区间内没行 ≠ 需要重拉
 
     def test_empty_codes_returns_empty_frame(self):
         """空股票池必须返回空帧：不能让 isin([]) 退化成「不过滤 = 全市场」。"""
