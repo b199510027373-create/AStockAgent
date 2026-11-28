@@ -6,7 +6,7 @@ import os
 import shutil
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import time as clock_time
 from datetime import timedelta
 from pathlib import Path
@@ -259,6 +259,31 @@ USABLE_GAPS = (*TOLERATED_GAPS, "stale_end", UNFETCHABLE_GAP)
 ``unfetchable``，当天的后续扫描不再重拉、也不再整池重建。
 """
 
+UNFETCHABLE_TRANSIENT = "transient"
+UNFETCHABLE_PERMANENT = "permanent"
+"""``unfetchable`` 缺口的失败性质。
+
+- ``transient``：网络抖动/限流/临时 5xx 等，补抓一次失败不代表没有数据；
+  同一交易日内过了 TTL 就允许重试（避免盘中一次抖动把股票锁死一整天）。
+- ``permanent``：无行情数据/无权限/代码不存在/已退市，重拉也修不好；
+  当天不再请求，跨日由 ``built_day`` 闸门整份作废后重新尝试。
+
+旧版 meta 只有日期形式的 ``attempted_at``、没有 ``failure_kind``：按
+``permanent`` 处理，保持「当天不重复请求」的既有语义。
+"""
+
+UNFETCHABLE_TTL_ENV = "ASTOCK_UNFETCHABLE_TTL_SECONDS"
+DEFAULT_UNFETCHABLE_TTL_SECONDS = 1800.0
+"""瞬时失败的默认 TTL（秒）：30 分钟内不重试，过期后同一交易日内允许再补抓一次。"""
+
+SCAN_THREADS_ENV = "ASTOCK_SCAN_USE_THREADS"
+"""分区数据集扫描的线程策略：``auto``（默认）/``serial``/``threads``。
+
+``auto`` 解析为串行：727 个分区文件时 pyarrow 默认多线程受 GIL/IO 争用影响，
+实测 34s，串行 1.7s（见 :func:`_scan_dataset`）。需要多线程时可显式设
+``ASTOCK_SCAN_USE_THREADS=threads``。
+"""
+
 
 def _dataset_root(adj: str | None) -> Path:
     return DAILY_DIR / "_dataset" / f"adj={_adj_key(adj)}"
@@ -297,6 +322,190 @@ def _normalize_codes(codes: Iterable[str] | str | None) -> list[str]:
         if text and text not in out:
             out.append(text)
     return out
+
+
+def _now() -> pd.Timestamp:
+    """本地当前时间；日期跟随 :func:`_today`，时分秒取墙钟。
+
+    日期取 ``_today()`` 是为了让测试/回放固定「今天」时，``attempted_at`` 与
+    TTL 判定仍与数据集 ``built_day`` 同一天；时分秒必须真实，否则无法表达
+    「同一天内过了 TTL」。测试可直接 patch 本函数固定时刻。
+    """
+    wall = pd.Timestamp.now()
+    return _today().normalize() + (wall - wall.normalize())
+
+
+def _attempted_at_now() -> str:
+    """完整补抓时间戳（ISO 秒级，含日期+时分秒），写入 ``unfetchable`` 记录。"""
+    return _now().isoformat(timespec="seconds")
+
+
+def _parse_timestamp(value: Any) -> pd.Timestamp | None:
+    """宽松解析 meta 里的时间戳；兼容旧版纯日期 ``attempted_at``。"""
+    if value is None or value == "":
+        return None
+    try:
+        stamp = pd.Timestamp(value)
+    except (TypeError, ValueError):
+        return None
+    if pd.isna(stamp):
+        return None
+    return stamp.tz_localize(None) if stamp.tz is not None else stamp
+
+
+def _unfetchable_ttl_seconds() -> float:
+    """瞬时失败 TTL（秒）：``ASTOCK_UNFETCHABLE_TTL_SECONDS``，非法值回落默认。"""
+    raw = os.environ.get(UNFETCHABLE_TTL_ENV)
+    if raw is None or not str(raw).strip():
+        return DEFAULT_UNFETCHABLE_TTL_SECONDS
+    try:
+        value = float(str(raw).strip())
+    except ValueError:
+        return DEFAULT_UNFETCHABLE_TTL_SECONDS
+    if not np.isfinite(value):
+        return DEFAULT_UNFETCHABLE_TTL_SECONDS
+    return max(0.0, float(value))
+
+
+_PERMANENT_FAILURE_MARKERS = (
+    "无行情数据",
+    "无权限",
+    "权限",
+    "不存在",
+    "未上市",
+    "退市",
+    "积分",
+    "no data",
+    "no rows",
+    "not found",
+    "not exist",
+    "invalid",
+    "unknown ts_code",
+    "permission",
+)
+_TRANSIENT_FAILURE_MARKERS = (
+    "timeout",
+    "timed out",
+    "connection",
+    "network",
+    "temporary",
+    "temporarily",
+    "http 5",
+    "502",
+    "503",
+    "504",
+    "429",
+    "reset",
+    "broken pipe",
+    "too many requests",
+    "频率",
+    "限流",
+    "超时",
+    "网络",
+    "稍后",
+    "retry",
+    "busy",
+    "unavailable",
+)
+
+
+def _classify_unfetchable(error: Any) -> str:
+    """把补抓失败文本分类成 ``transient``/``permanent``。
+
+    判定顺序：先认「永久」关键词（无行情/无权限/不存在/退市），再认瞬时关键词。
+    顺序不能反：``TushareError("当前 token 无权限（HTTP 403）")`` 同时含
+    ``http`` 与 ``权限``，按瞬时处理会每小时白打一次权限接口。
+    空错误（调用方只给了代码、没有异常详情）沿用旧语义按 ``permanent``；
+    其余未知异常默认 ``transient``——宁可过 TTL 再试一次，也不把一次抖动
+    当成永久失败。
+    """
+    text = str(error or "").strip().lower()
+    if not text:
+        return UNFETCHABLE_PERMANENT
+    if any(marker in text for marker in _PERMANENT_FAILURE_MARKERS):
+        return UNFETCHABLE_PERMANENT
+    if any(marker in text for marker in _TRANSIENT_FAILURE_MARKERS):
+        return UNFETCHABLE_TRANSIENT
+    return UNFETCHABLE_TRANSIENT
+
+
+def _unfetchable_retry_after(attempted_at: Any, kind: str, ttl: float | None = None) -> str | None:
+    """瞬时缺口的下次可重试时刻；永久缺口返回 ``None``。"""
+    if kind != UNFETCHABLE_TRANSIENT:
+        return None
+    attempted = _parse_timestamp(attempted_at)
+    if attempted is None:
+        return None
+    seconds = _unfetchable_ttl_seconds() if ttl is None else max(0.0, float(ttl))
+    return (attempted + pd.Timedelta(seconds=seconds)).isoformat(timespec="seconds")
+
+
+def _unfetchable_entries(unfetchable: Any) -> dict[str, Any]:
+    """把 ``unfetchable`` 参数归一化成 ``{code: 详情}``。
+
+    兼容三种调用形态：``None``、代码可迭代（旧接口）、``{code: 错误文本}`` 或
+    ``{code: 记录 dict}``（``scan_daily`` 需要区分本次失败与携带的旧记录）。
+    """
+    if unfetchable is None:
+        return {}
+    if isinstance(unfetchable, Mapping):
+        out: dict[str, Any] = {}
+        for code, detail in unfetchable.items():
+            names = _normalize_codes((str(code),))
+            if names:
+                out[names[0]] = detail
+        return out
+    return dict.fromkeys(_normalize_codes(unfetchable), "")
+
+
+def _unfetchable_record(detail: Any, signature: dict[str, int] | None) -> dict[str, Any]:
+    """构造一条 ``unfetchable`` 缺口记录（完整 attempted_at + 分类 + TTL + 签名）。"""
+    if isinstance(detail, Mapping):
+        error = str(detail.get("last_error") or detail.get("error") or "")
+        attempted_at = str(detail.get("attempted_at") or _attempted_at_now())
+        kind = str(detail.get("failure_kind") or _classify_unfetchable(error))
+        if kind not in (UNFETCHABLE_TRANSIENT, UNFETCHABLE_PERMANENT):
+            kind = _classify_unfetchable(error)
+    else:
+        error = str(detail or "")
+        attempted_at = _attempted_at_now()
+        kind = _classify_unfetchable(error)
+    ttl = _unfetchable_ttl_seconds()
+    return {
+        **(signature or {"mtime_ns": None, "size": None}),
+        "reason": UNFETCHABLE_GAP,
+        "attempted_at": attempted_at,
+        "failure_kind": kind,
+        "ttl_seconds": ttl,
+        "retry_after": _unfetchable_retry_after(attempted_at, kind, ttl),
+        "last_error": error[:200] or None,
+    }
+
+
+def _scan_thread_mode() -> str:
+    """解析 ``ASTOCK_SCAN_USE_THREADS``：``auto``/``serial`` → 串行，``threads`` → 多线程。"""
+    raw = str(os.environ.get(SCAN_THREADS_ENV) or "auto").strip().lower()
+    aliases = {
+        "": "auto",
+        "auto": "auto",
+        "serial": "serial",
+        "0": "serial",
+        "false": "serial",
+        "no": "serial",
+        "off": "serial",
+        "threads": "threads",
+        "threaded": "threads",
+        "1": "threads",
+        "true": "threads",
+        "yes": "threads",
+        "on": "threads",
+    }
+    return aliases.get(raw, "auto")
+
+
+def _scan_use_threads() -> bool:
+    """当前扫描是否使用 pyarrow 多线程；默认（auto/serial）保持串行。"""
+    return _scan_thread_mode() == "threads"
 
 
 def _order_daily_columns(df: pd.DataFrame) -> pd.DataFrame:
@@ -674,7 +883,7 @@ def build_daily_dataset(
     end: str | None = None,
     adj: str | None = "qfq",
     write: bool = True,
-    unfetchable: Iterable[str] | None = None,
+    unfetchable: Iterable[str] | Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """把逐股日线缓存重排成按 ``trade_date`` 分区的 Parquet dataset。
 
@@ -694,9 +903,12 @@ def build_daily_dataset(
         end: 请求截止日；实际按最近已收盘交易日 ``end_eff`` 切片。
         adj: ``qfq``/``hfq``/``None``（原始价），与逐股缓存口径一一对应。
         write: ``False`` 时只统计不落盘（预估行数/可纳入代码）。
-        unfetchable: ``scan_daily`` 本次补抓失败、或当天已确认抓不到的代码（退市早于
-            请求 start、代码不存在等）。它们以 ``unfetchable`` 缺口记入 ``excluded``，
-            当天不再重拉、也不让整池退化；缓存被改写或跨日会重新尝试。
+        unfetchable: ``scan_daily`` 本次补抓失败、或当天已确认抓不到的代码。可以是
+            代码可迭代，也可以是 ``{code: 错误文本或旧记录}``。每条缺口记录都写
+            完整 ``attempted_at``（ISO 秒级）、``failure_kind``（transient/permanent）、
+            ``ttl_seconds`` 与 ``retry_after``：瞬时失败过了 TTL 允许当天重试，
+            永久失败当天不再请求。它们以 ``unfetchable`` 缺口记入 ``excluded``，
+            不让整池退化；缓存被改写或跨日会重新尝试。
 
     Returns:
         含 ``build``（未写出为 ``None``）、``start``/``end``/``end_eff``、
@@ -709,7 +921,7 @@ def build_daily_dataset(
     end_eff = pd.Timestamp(last_open_date(end_ts) or end_ts).normalize()
     today = _today().strftime("%Y-%m-%d")
     code_list = _normalize_codes(codes) if codes is not None else _iter_cache_codes(adj)
-    failed = set(_normalize_codes(unfetchable)) if unfetchable is not None else set()
+    failed = _unfetchable_entries(unfetchable)
 
     frames: list[pd.DataFrame] = []
     included: dict[str, dict[str, Any]] = {}
@@ -719,13 +931,9 @@ def build_daily_dataset(
         path, meta_path = _cache_paths(code, adj)
         signature = _file_signature(path)
         if code in failed:
-            # 补抓过且拿不到数据：记 unfetchable 缺口（带签名/attempted_at 自证）。
+            # 补抓过且拿不到数据：记 unfetchable 缺口（带签名/attempted_at/分类/TTL 自证）。
             skipped[code] = UNFETCHABLE_GAP
-            excluded[code] = {
-                "reason": UNFETCHABLE_GAP,
-                "attempted_at": today,
-                **(signature or {"mtime_ns": None, "size": None}),
-            }
+            excluded[code] = _unfetchable_record(failed[code], signature)
             continue
         if signature is None:
             skipped[code] = "missing_cache"
@@ -925,26 +1133,69 @@ def _dataset_usable(
     return True
 
 
-def _carry_unfetchable(meta: dict, adj: str | None) -> list[str]:
+def _carry_unfetchable(meta: dict, adj: str | None) -> dict[str, dict[str, Any]]:
     """把「今天已确认补抓失败、且逐股缓存自那以后没变」的缺口带到下一次重建。
 
     ``build_daily_dataset`` 只从逐股缓存重建；没有缓存文件的代码会退回
     ``missing_cache``（不在 ``USABLE_GAPS``），让数据集重建后再次不可用、整个
     股票池退化成逐股 ``load_daily``。重建时把这些缺口原样带上，同一天只补抓
-    一次。跨日（``attempted_at`` 不是今天）或缓存被改写时不携带，交给重建重新尝试。
+    一次（返回 ``{code: 记录}``，保留 ``attempted_at``/``failure_kind``）。
+
+    瞬时失败（网络抖动/限流）只锁 TTL：同一天内过了 ``retry_after`` 就不再携带，
+    允许本次扫描重新补抓；永久失败（无行情/无权限/代码不存在）当天一直携带。
+    跨日（``attempted_at`` 不是今天）或缓存被改写时不携带，交给重建重新尝试。
+    旧 meta 没有 ``failure_kind`` 的记录按永久失败处理，保持原有「当天不重试」语义。
     """
-    today = _today().strftime("%Y-%m-%d")
-    carried: list[str] = []
+    today = _today().normalize()
+    now = _now()
+    default_ttl = _unfetchable_ttl_seconds()
+    carried: dict[str, dict[str, Any]] = {}
     for code, record in (meta.get("excluded") or {}).items():
-        if record.get("reason") != UNFETCHABLE_GAP or record.get("attempted_at") != today:
+        if record.get("reason") != UNFETCHABLE_GAP:
             continue
+        attempted = _parse_timestamp(record.get("attempted_at"))
+        if attempted is None or attempted.normalize() != today:
+            continue
+        kind = record.get("failure_kind") or UNFETCHABLE_PERMANENT
+        if kind == UNFETCHABLE_TRANSIENT:
+            retry_after = _parse_timestamp(record.get("retry_after"))
+            if retry_after is None:
+                ttl = record.get("ttl_seconds", default_ttl)
+                try:
+                    ttl = max(0.0, float(ttl))
+                except (TypeError, ValueError):
+                    ttl = default_ttl
+                retry_after = attempted + pd.Timedelta(seconds=ttl)
+            if now >= retry_after:
+                continue  # TTL 已过：瞬时失败允许同一交易日内再试一次
         signature = _file_signature(_cache_paths(code, adj)[0])
         if signature is None:
             if record.get("mtime_ns") is None and record.get("size") is None:
-                carried.append(code)  # 本来就没有缓存文件：继续按缺口处理
+                carried[code] = dict(record)  # 本来就没有缓存文件：继续按缺口处理
         elif signature["mtime_ns"] == record.get("mtime_ns") and signature["size"] == record.get("size"):
-            carried.append(code)  # 缓存没变：今天不必再抓一次
-    return sorted(carried)
+            carried[code] = dict(record)  # 缓存没变：TTL 内不必再抓一次
+    return dict(sorted(carried.items()))
+
+
+def _merge_unfetchable(
+    meta: dict,
+    adj: str | None,
+    failed: Mapping[str, str],
+) -> dict[str, dict[str, Any]]:
+    """重建数据集时携带的 unfetchable 缺口：既有记录 + 本次新失败。
+
+    既有记录原样保留（保留 ``attempted_at``/TTL，避免 TTL 被每次扫描续期）；
+    本次失败按当前缓存签名重新记录，并带上真实错误文本供分类与排障。
+    """
+    merged: dict[str, dict[str, Any]] = {
+        code: dict(record) for code, record in _carry_unfetchable(meta, adj).items()
+    }
+    for code, error in failed.items():
+        merged[code] = _unfetchable_record(
+            {"last_error": error, "failure_kind": _classify_unfetchable(error)},
+            _file_signature(_cache_paths(code, adj)[0]),
+        )
+    return dict(sorted(merged.items()))
 
 
 def _scan_dataset(
@@ -965,8 +1216,9 @@ def _scan_dataset(
     expression = (pds.field("trade_date") >= _fmt(start_eff)) & (pds.field("trade_date") <= _fmt(end_eff))
     if codes is not None:
         expression &= pds.field("ts_code").isin(list(codes))
-    # 727 个分区文件时 pyarrow 默认多线程严重争用（实测 34s → 1.7s），必须串行读。
-    table = dataset.to_table(filter=expression, use_threads=False)
+    # 727 个分区文件时 pyarrow 默认多线程严重争用（实测 34s → 1.7s），默认串行；
+    # 需要多线程可用 ASTOCK_SCAN_USE_THREADS=threads 显式打开（auto 仍解析为串行）。
+    table = dataset.to_table(filter=expression, use_threads=_scan_use_threads())
     out = table.to_pandas()
     out["trade_date"] = pd.to_datetime(out["trade_date"], format="%Y%m%d")
     return out
@@ -1040,6 +1292,18 @@ def dataset_status(adj: str | None = "qfq") -> dict[str, Any]:
             for code, record in (meta.get("excluded") or {}).items()
             if record.get("reason") == UNFETCHABLE_GAP
         ),
+        # 每条缺口的失败性质/时间/TTL/重试时刻/最后错误：不必再翻 meta 文件排障。
+        "unfetchable_details": {
+            code: {
+                "failure_kind": record.get("failure_kind") or UNFETCHABLE_PERMANENT,
+                "attempted_at": record.get("attempted_at"),
+                "ttl_seconds": record.get("ttl_seconds"),
+                "retry_after": record.get("retry_after"),
+                "last_error": record.get("last_error"),
+            }
+            for code, record in (meta.get("excluded") or {}).items()
+            if record.get("reason") == UNFETCHABLE_GAP
+        },
         "usable": False,
     }
     if status["available"]:
@@ -1142,13 +1406,14 @@ def scan_daily(
     known = {
         code: record
         for code, record in (meta.get("excluded") or {}).items()
-        if record.get("reason") in (*TOLERATED_GAPS, UNFETCHABLE_GAP)
+        if record.get("reason") in TOLERATED_GAPS
+        or (record.get("reason") == UNFETCHABLE_GAP and code in carry)
     }
     candidates = requested if requested is not None else _iter_cache_codes(adj)
     missing = [code for code in candidates if code not in present and (refresh or code not in known)]
 
     loaded: list[str] = []
-    failed: list[str] = []
+    failed: dict[str, str] = {}
     if missing:
         for code in missing:
             try:
@@ -1156,22 +1421,23 @@ def scan_daily(
             except DataContractError:
                 raise  # 契约问题必须显式报错，不能降级成“缺一只股票”
             except Exception as exc:  # noqa: BLE001 - 单只失败不拖垮整批，但要留痕
+                error = f"{type(exc).__name__}: {exc}"
                 if diagnostics is not None:
-                    diagnostics.append({"code": code, "error": f"{type(exc).__name__}: {exc}"})
-                failed.append(code)
+                    diagnostics.append({"code": code, "error": error})
+                failed[code] = error
                 continue
             if part is not None and not part.empty:
                 frames.append(part)
                 loaded.append(code)
             else:
-                failed.append(code)
+                failed[code] = "load_daily 返回空帧（扫描无数据）"
         if loaded or failed:
             # 补齐的缓存重新落盘、补抓失败的 code 记成 unfetchable 缺口，让下一次
             # 横截面扫描直接命中数据集（失败不影响本次结果）。
             # scope 取「现有缓存里的全部代码」，避免一次窄请求把数据集缩成单只股票；
             # 当天既有的 unfetchable 缺口一并带上，避免重建后整池再次退化。
             scope = sorted(set(_iter_cache_codes(adj)) | set(loaded) | set(failed))
-            known_failed = sorted(set(_carry_unfetchable(meta, adj)) | set(failed))
+            known_failed = _merge_unfetchable(meta, adj, failed)
             with contextlib.suppress(Exception), _DATASET_LOCK:
                 build_daily_dataset(scope, start=_fmt(start_eff), end=end, adj=adj, unfetchable=known_failed)
 
@@ -1195,6 +1461,30 @@ def scan_daily(
     return out
 
 
+def _panel_coverage(
+    requested: list[str],
+    loaded: Mapping[str, Any],
+    diagnostics: list[dict[str, Any]] | None,
+) -> dict[str, Any]:
+    """横截面面板覆盖度：请求/加载/丢弃代码数与逐只丢弃原因。"""
+    errors = {
+        str(item.get("code")): str(item.get("error") or "")
+        for item in (diagnostics or [])
+        if isinstance(item, Mapping) and item.get("code")
+    }
+    dropped = [
+        {"code": code, "reason": errors.get(code) or "扫描无数据或未加载到日线"}
+        for code in requested
+        if code not in loaded
+    ]
+    return {
+        "requested_codes": len(requested),
+        "loaded_codes": len(loaded),
+        "dropped_codes": len(dropped),
+        "dropped": dropped,
+    }
+
+
 def load_daily_panel(
     codes: Iterable[str],
     *,
@@ -1205,6 +1495,7 @@ def load_daily_panel(
     enrich_frames: bool = True,
     refresh: bool = False,
     diagnostics: list[dict[str, Any]] | None = None,
+    coverage: dict[str, Any] | None = None,
     progress: Any = None,
 ) -> dict[str, pd.DataFrame]:
     """横截面日线面板：``load_many`` 的分区数据集实现，返回同构 dict。
@@ -1225,6 +1516,8 @@ def load_daily_panel(
         enrich_frames: 是否追加技术指标。
         refresh: 强制重拉逐股缓存。
         diagnostics: 失败留痕列表。
+        coverage: 传入 dict 时回填横截面覆盖度（``requested_codes``/``loaded_codes``/
+            ``dropped_codes``/``dropped``：逐只 ``{"code","reason"}``）。
         progress: 可选的 ``progress(value, desc=...)`` 回调。
 
     Returns:
@@ -1250,6 +1543,9 @@ def load_daily_panel(
     )
     result: dict[str, pd.DataFrame] = {}
     if frame.empty:
+        if coverage is not None:
+            coverage.clear()
+            coverage.update(_panel_coverage(code_list, result, diagnostics))
         return result
     for code, chunk in frame.groupby("ts_code", sort=False):
         code = str(code)
@@ -1257,6 +1553,9 @@ def load_daily_panel(
         meta = _read_meta(_cache_paths(code, _normalize_adj(adj))[1])
         item.attrs["adjustment"] = _adjustment_meta(adj, meta.get("base_factor"), meta.get("adj_base"))
         result[code] = enrich(item) if enrich_frames else item
+    if coverage is not None:
+        coverage.clear()
+        coverage.update(_panel_coverage(code_list, result, diagnostics))
     if progress is not None:
         with contextlib.suppress(TypeError):
             progress(0.6, desc=f"日线面板 {len(result)}/{len(code_list)} 只就绪")

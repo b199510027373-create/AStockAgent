@@ -989,7 +989,16 @@ class DailyDatasetTests(unittest.TestCase):
         self.assertEqual(status["unfetchable_codes"], [self.DELISTED])
         self.assertEqual(meta["skipped"], {self.DELISTED: "unfetchable"})
         self.assertEqual(meta["excluded"][self.DELISTED]["reason"], "unfetchable")
-        self.assertEqual(meta["excluded"][self.DELISTED]["attempted_at"], "2025-01-10")
+        record = meta["excluded"][self.DELISTED]
+        self.assertTrue(record["attempted_at"].startswith("2025-01-10T"))
+        self.assertIn("T", record["attempted_at"])  # 完整时间戳，不再只是日期
+        self.assertEqual(record["failure_kind"], "permanent")  # 「无行情数据」= 永久失败
+        self.assertEqual(record["ttl_seconds"], data.DEFAULT_UNFETCHABLE_TTL_SECONDS)
+        self.assertIsNone(record["retry_after"])  # 永久失败没有重试时刻
+        self.assertIn("无行情数据", record["last_error"])
+        details = status["unfetchable_details"][self.DELISTED]
+        self.assertEqual(details["failure_kind"], "permanent")
+        self.assertEqual(details["attempted_at"], record["attempted_at"])
         self.assertTrue(again.equals(out))
 
     def test_unfetchable_gap_with_all_codes_does_not_degrade(self):
@@ -1088,6 +1097,119 @@ class DailyDatasetTests(unittest.TestCase):
         self.assertEqual(len(out), len(self.CODES) * 6)
         self.assertTrue(status["usable"])
         self.assertTrue(again.equals(out))
+
+    def test_transient_failure_retries_after_ttl_same_day(self):
+        """瞬时失败（503）只锁 TTL：同一交易日内 TTL 内不重试，过 TTL 允许再补抓一次。"""
+        ghost = "300750.SZ"
+        fixed = pd.Timestamp("2025-01-10 09:30:00")
+        calls: list[str] = []
+        real_load = data.load_daily
+        client = FakeUniverseClient(self.daily, self.factors)
+
+        def flaky(code, **kwargs):
+            if code == ghost:
+                calls.append(code)
+                raise data.TushareError("HTTP 503 Service Unavailable")
+            # 显式注入替身 client：测试不依赖本机 .env 里的 TUSHARE_TOKEN。
+            kwargs.setdefault("client", client)
+            return real_load(code, **kwargs)
+
+        with self.env(), patch.dict(os.environ, {"ASTOCK_UNFETCHABLE_TTL_SECONDS": "60"}):
+            self.seed(self.CODES, end="2025-01-10")
+            with (
+                patch.object(data, "_now", return_value=fixed),
+                patch.object(data, "load_daily", side_effect=flaky),
+            ):
+                first = self.scan((*self.CODES, ghost), start="2025-01-06", end="2025-01-10")
+                record = self.read_meta()["excluded"][ghost]
+                # TTL 内（09:31）：缺口被携带，不重复请求。
+                later = fixed + pd.Timedelta(seconds=90)
+                with patch.object(data, "_now", return_value=fixed + pd.Timedelta(seconds=30)):
+                    again = self.scan((*self.CODES, ghost), start="2025-01-06", end="2025-01-10")
+                self.assertEqual(len(calls), 1)
+                # 过 TTL（09:31:30）：同一交易日内允许再试一次（仍失败 → 记录刷新）。
+                with patch.object(data, "_now", return_value=later):
+                    self.scan((*self.CODES, ghost), start="2025-01-06", end="2025-01-10")
+                refreshed = self.read_meta()["excluded"][ghost]
+        self.assertEqual(record["failure_kind"], "transient")
+        self.assertEqual(record["ttl_seconds"], 60.0)
+        self.assertEqual(record["retry_after"], "2025-01-10T09:31:00")
+        self.assertEqual(record["attempted_at"], "2025-01-10T09:30:00")
+        self.assertEqual(record["last_error"], "TushareError: HTTP 503 Service Unavailable")
+        self.assertEqual(len(calls), 2)  # 过 TTL 后恰好重试一次
+        self.assertEqual(refreshed["attempted_at"], "2025-01-10T09:31:30")
+        self.assertEqual(refreshed["retry_after"], "2025-01-10T09:32:30")
+        self.assertEqual(set(first["ts_code"]), set(self.CODES))
+        self.assertTrue(again.equals(first))
+        self.assertTrue(self.read_meta()["built_day"] == "2025-01-10")
+
+    def test_permanent_failure_is_not_retried_after_ttl_same_day(self):
+        """永久失败（无行情/退市）不受 TTL 影响：同一交易日内过多久都不重复请求。"""
+        codes = (*self.CODES, self.DELISTED)
+        self.with_delisted()
+        fixed = pd.Timestamp("2025-01-10 09:30:00")
+        with self.env(), patch.dict(os.environ, {"ASTOCK_UNFETCHABLE_TTL_SECONDS": "60"}):
+            self.seed(self.CODES, end="2025-01-10")
+            self.seed((self.DELISTED,), end="2025-01-09")
+            with (
+                patch.object(data, "_now", return_value=fixed),
+                patch.object(data, "get_client", return_value=FakeUniverseClient(self.daily, self.factors)),
+                patch.object(data, "load_daily", wraps=data.load_daily) as spy,
+            ):
+                self.scan(codes, start="2025-01-06", end="2025-01-10")
+                self.assertEqual([call.args[0] for call in spy.call_args_list], [self.DELISTED])
+                # 同一交易日内过了 TTL（+8h）也不重试永久失败。
+                with (
+                    patch.object(data, "_now", return_value=fixed + pd.Timedelta(hours=8)),
+                    patch.object(data, "load_daily", side_effect=AssertionError("永久失败不应重试")),
+                    patch.object(data, "build_daily_dataset", side_effect=AssertionError("不该重建")),
+                ):
+                    self.scan(codes, start="2025-01-06", end="2025-01-10")
+        record = self.read_meta()["excluded"][self.DELISTED]
+        self.assertEqual(record["failure_kind"], "permanent")
+        self.assertEqual(record["attempted_at"], "2025-01-10T09:30:00")  # 没被刷新
+
+    def test_scan_use_threads_env_defaults_to_serial(self):
+        """use_threads 支持 env/auto：默认/auto/serial → 串行，threads → 多线程。"""
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("ASTOCK_SCAN_USE_THREADS", None)
+            self.assertFalse(data._scan_use_threads())
+        cases = {
+            "auto": False,
+            "serial": False,
+            "0": False,
+            "false": False,
+            "off": False,
+            "threads": True,
+            "1": True,
+            "true": True,
+            "on": True,
+            "bogus": False,  # 未知值回落 auto（串行）
+        }
+        for raw, expected in cases.items():
+            with patch.dict(os.environ, {"ASTOCK_SCAN_USE_THREADS": raw}):
+                self.assertEqual(data._scan_use_threads(), expected, raw)
+
+    def test_scan_dataset_passes_env_thread_flag_to_pyarrow(self):
+        """_scan_dataset 把 env 策略传给 pyarrow，而不是硬编码 use_threads。"""
+        seen: list[bool] = []
+
+        class FakeTable:
+            def to_pandas(self):
+                return pd.DataFrame({"trade_date": [], "ts_code": []})
+
+        class FakeDataset:
+            def to_table(self, filter=None, use_threads=None):
+                seen.append(use_threads)
+                return FakeTable()
+
+        meta = {"build": "test-build"}
+        with patch.object(data.pds, "dataset", return_value=FakeDataset()):
+            with patch.dict(os.environ, {"ASTOCK_SCAN_USE_THREADS": "threads"}):
+                data._scan_dataset(meta, "qfq", None, pd.Timestamp("2025-01-02"), pd.Timestamp("2025-01-09"))
+            os.environ.pop("ASTOCK_SCAN_USE_THREADS", None)
+            data._scan_dataset(meta, "qfq", None, pd.Timestamp("2025-01-02"), pd.Timestamp("2025-01-09"))
+        self.assertEqual(seen, [True, False])
 
     def test_empty_window_with_columns_returns_empty_frame(self):
         """空结果 + columns 不能把合法列判成未知列（空帧没有列可校验）。"""
