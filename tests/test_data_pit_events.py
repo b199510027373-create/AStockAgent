@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -1030,6 +1031,62 @@ class DailyDatasetTests(unittest.TestCase):
         self.assertEqual(len(out), len(self.CODES) * 4)
         self.assertTrue(status["usable"])
         self.assertEqual(status["unfetchable_codes"], [ghost])  # 没有缓存签名也不影响容忍
+        self.assertTrue(again.equals(out))
+
+    def test_same_day_rebuild_carries_unfetchable_gap(self):
+        """同日重建（缓存被别处刷新）要把当天缺口带进新 meta，不能把整池降级回逐股 load。"""
+        ghost = "300750.SZ"
+        with self.env():
+            self.seed(self.CODES, end="2025-01-10")
+            with patch.object(data, "get_client", return_value=FakeUniverseClient(self.daily, self.factors)):
+                first = self.scan((*self.CODES, ghost), start="2025-01-06", end="2025-01-10")
+            build_before = self.read_meta()["build"]
+            # 逐股缓存被改写（文件签名变化）→ 数据集必须重建；当天缺口应被携带。
+            cache_file = data._cache_paths(self.CODES[0], "qfq")[0]
+            stamp = cache_file.stat().st_mtime_ns
+            os.utime(cache_file, ns=(stamp + 1_000_000_000, stamp + 1_000_000_000))
+            data._DAILY_MEM.clear()
+            with (
+                patch.object(data, "load_daily", wraps=data.load_daily) as wrapped,
+                patch.object(data, "get_client", side_effect=AssertionError("不该联网")),
+            ):
+                out = self.scan((*self.CODES, ghost), start="2025-01-06", end="2025-01-10")
+            refetched = [call.args[0] for call in wrapped.call_args_list]
+            status = data.dataset_status("qfq")
+        self.assertTrue(out.equals(first))
+        self.assertNotEqual(status["build"], build_before)
+        self.assertEqual(refetched, [])  # 缺口缓存没变：当天不再重抓
+        self.assertTrue(status["usable"])
+        self.assertEqual(status["unfetchable_codes"], [ghost])
+
+    def test_unfetchable_gap_is_retried_on_next_day(self):
+        """跨日整份 meta 作废：缺口重新尝试一次，随后当天扫描直接命中数据集。"""
+        ghost = "300750.SZ"
+        with self.env():
+            self.daily, self.factors = _universe_frames((*self.CODES, ghost), days=9)
+            self.daily.pop(ghost)  # 该代码没有任何行情
+            self.factors.pop(ghost)
+            self.seed(self.CODES, end="2025-01-10")
+            client = FakeUniverseClient(self.daily, self.factors)
+            with patch.object(data, "get_client", return_value=client):
+                self.scan((*self.CODES, ghost), start="2025-01-06", end="2025-01-10")
+                with patch.object(data, "_today", return_value=pd.Timestamp("2025-01-13")):
+                    with patch.object(data, "load_daily", wraps=data.load_daily) as wrapped:
+                        out = self.scan((*self.CODES, ghost), start="2025-01-06", end="2025-01-13")
+                    refetched = [call.args[0] for call in wrapped.call_args_list]
+                    status = data.dataset_status("qfq")
+                    with (
+                        patch.object(data, "build_daily_dataset", side_effect=AssertionError("不该重建")),
+                        patch.object(data, "load_daily", side_effect=AssertionError("不该逐股重拉")),
+                        patch.object(data, "get_client", side_effect=AssertionError("不该联网")),
+                    ):
+                        again = self.scan((*self.CODES, ghost), start="2025-01-06", end="2025-01-13")
+        self.assertEqual(refetched.count(ghost), 1)  # 跨日重试恰好一次
+        self.assertEqual(status["built_day"], "2025-01-13")
+        self.assertEqual(status["unfetchable_codes"], [ghost])
+        self.assertEqual(set(out["ts_code"]), set(self.CODES))
+        self.assertEqual(len(out), len(self.CODES) * 6)
+        self.assertTrue(status["usable"])
         self.assertTrue(again.equals(out))
 
     def test_empty_window_with_columns_returns_empty_frame(self):

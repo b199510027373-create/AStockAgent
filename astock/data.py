@@ -694,9 +694,9 @@ def build_daily_dataset(
         end: 请求截止日；实际按最近已收盘交易日 ``end_eff`` 切片。
         adj: ``qfq``/``hfq``/``None``（原始价），与逐股缓存口径一一对应。
         write: ``False`` 时只统计不落盘（预估行数/可纳入代码）。
-        unfetchable: 本次 ``scan_daily`` 已尝试补抓但失败的代码（退市早于请求
-            start、代码不存在等）。它们以 ``unfetchable`` 缺口记入 ``excluded``，
-            当天不再重拉；缓存被改写或跨日会重新尝试。
+        unfetchable: ``scan_daily`` 本次补抓失败、或当天已确认抓不到的代码（退市早于
+            请求 start、代码不存在等）。它们以 ``unfetchable`` 缺口记入 ``excluded``，
+            当天不再重拉、也不让整池退化；缓存被改写或跨日会重新尝试。
 
     Returns:
         含 ``build``（未写出为 ``None``）、``start``/``end``/``end_eff``、
@@ -888,14 +888,11 @@ def _dataset_usable(
     table = meta.get("codes") or {}
     # 已知缺口（缓存没覆盖 end_eff 的停牌/退市股、窗口内无行的代码、补抓失败的代码）
     # 不参与行数据，但只要逐股缓存没变就容忍——否则一只停牌股会让整个横截面每次
-    # 扫描都重建+联网。``unfetchable`` 只容忍当天（attempted_at==built_day），跨日
-    # 或缓存被改写都会重建以重新尝试。
+    # 扫描都重建+联网。unfetchable 的跨日重试由上面的 built_day 闸门保证（不是今天
+    # 构建的整份 meta 作废）；attempted_at 只用于同日重建时携带缺口与 status 展示。
     known_gaps: dict[str, dict[str, Any]] = {}
     for code, record in (meta.get("excluded") or {}).items():
-        reason = record.get("reason")
-        if reason not in USABLE_GAPS:
-            continue
-        if reason == UNFETCHABLE_GAP and record.get("attempted_at") != meta.get("built_day"):
+        if record.get("reason") not in USABLE_GAPS:
             continue
         known_gaps[code] = record
     wanted = _normalize_codes(codes) if codes is not None else None
@@ -926,6 +923,28 @@ def _dataset_usable(
             # 缓存被刷新过：重建即可把它纳入（或重新确认缺口）。
             return False
     return True
+
+
+def _carry_unfetchable(meta: dict, adj: str | None) -> list[str]:
+    """把「今天已确认补抓失败、且逐股缓存自那以后没变」的缺口带到下一次重建。
+
+    ``build_daily_dataset`` 只从逐股缓存重建；没有缓存文件的代码会退回
+    ``missing_cache``（不在 ``USABLE_GAPS``），让数据集重建后再次不可用、整个
+    股票池退化成逐股 ``load_daily``。重建时把这些缺口原样带上，同一天只补抓
+    一次。跨日（``attempted_at`` 不是今天）或缓存被改写时不携带，交给重建重新尝试。
+    """
+    today = _today().strftime("%Y-%m-%d")
+    carried: list[str] = []
+    for code, record in (meta.get("excluded") or {}).items():
+        if record.get("reason") != UNFETCHABLE_GAP or record.get("attempted_at") != today:
+            continue
+        signature = _file_signature(_cache_paths(code, adj)[0])
+        if signature is None:
+            if record.get("mtime_ns") is None and record.get("size") is None:
+                carried.append(code)  # 本来就没有缓存文件：继续按缺口处理
+        elif signature["mtime_ns"] == record.get("mtime_ns") and signature["size"] == record.get("size"):
+            carried.append(code)  # 缓存没变：今天不必再抓一次
+    return sorted(carried)
 
 
 def _scan_dataset(
@@ -1019,7 +1038,7 @@ def dataset_status(adj: str | None = "qfq") -> dict[str, Any]:
         "unfetchable_codes": sorted(
             code
             for code, record in (meta.get("excluded") or {}).items()
-            if record.get("reason") == UNFETCHABLE_GAP and record.get("attempted_at") == meta.get("built_day")
+            if record.get("reason") == UNFETCHABLE_GAP
         ),
         "usable": False,
     }
@@ -1071,7 +1090,10 @@ def scan_daily(
         ``stale_end`` 缺口会针对该 code 补抓一次：抓到了就 ``meta.end`` 覆盖到
         ``end_eff``、下次扫描入集；抓不到（退市日早于请求 start、代码不存在、
         本来就没有缓存）则记为 ``unfetchable``，当天的后续扫描不再重拉、也不再
-        整池重建（``attempted_at`` 跨日或缓存文件被改写后自动重试）。
+        整池重建（跨日由 ``built_day`` 闸门整份作废后重新尝试；缓存文件被改写时
+        立即重试）。同一天内的重建（缓存在别处被刷新、build 目录被另一进程清理）
+        会携带当天已确认的 ``unfetchable`` 缺口，避免一只永久抓不到的代码把整池
+        又降级回逐股 ``load_daily``。
         ``no_rows_in_window``/``empty`` 重拉也修不好，不重拉。``codes=None`` 时缺口
         可在 :func:`dataset_status`（``skipped``/``unfetchable_codes``）里看到，
         不会静默消失。
@@ -1093,10 +1115,13 @@ def scan_daily(
 
     with _DATASET_LOCK:
         meta = _read_dataset_meta(adj)
+        # 当天已确认抓不到的代码要带进重建：重建只读逐股缓存，无缓存的代码会退回
+        # missing_cache（不在 USABLE_GAPS），让整池每天首次扫描都退化一次。
+        carry = _carry_unfetchable(meta, adj)
         usable = not refresh and _dataset_usable(meta, adj, requested, start_eff, end_eff)
         if not usable:
             scope = requested if requested is not None else _iter_cache_codes(adj)
-            meta = build_daily_dataset(scope, start=_fmt(start_eff), end=end, adj=adj)
+            meta = build_daily_dataset(scope, start=_fmt(start_eff), end=end, adj=adj, unfetchable=carry)
             usable = _dataset_usable(meta, adj, requested, start_eff, end_eff)
         if usable:
             try:
@@ -1105,19 +1130,19 @@ def scan_daily(
                 # jobs 是独立进程：另一进程的 cleanup 可能刚删掉这个 build。
                 # 重建一次再扫，而不是把裸 pyarrow 异常抛给调用方（CACHE-01）。
                 scope = requested if requested is not None else _iter_cache_codes(adj)
-                meta = build_daily_dataset(scope, start=_fmt(start_eff), end=end, adj=adj)
+                meta = build_daily_dataset(scope, start=_fmt(start_eff), end=end, adj=adj, unfetchable=carry)
                 frame = _scan_dataset(meta, adj, requested, start_eff, end_eff)
             frames.append(frame)
             used_dataset = True
             present = set(frame["ts_code"].astype(str)) if not frame.empty else set()
     # 只有「重拉也修不好」的缺口才抑制重拉；stale_end 必须补抓一次，否则一只
     # 昨日缓存的活跃股会永久缺席横截面（ADR-007 只容忍真的没有行）。补抓失败的
-    # code 记成 unfetchable（attempted_at=当天），当天的后续扫描不再重复失败。
+    # code 记成 unfetchable（attempted_at=当天），当天的后续扫描不再重复失败；
+    # 跨日重试由 _dataset_usable 的 built_day 闸门保证（整份 meta 作废后重建）。
     known = {
         code: record
         for code, record in (meta.get("excluded") or {}).items()
-        if record.get("reason") in TOLERATED_GAPS
-        or (record.get("reason") == UNFETCHABLE_GAP and record.get("attempted_at") == meta.get("built_day"))
+        if record.get("reason") in (*TOLERATED_GAPS, UNFETCHABLE_GAP)
     }
     candidates = requested if requested is not None else _iter_cache_codes(adj)
     missing = [code for code in candidates if code not in present and (refresh or code not in known)]
@@ -1143,10 +1168,12 @@ def scan_daily(
         if loaded or failed:
             # 补齐的缓存重新落盘、补抓失败的 code 记成 unfetchable 缺口，让下一次
             # 横截面扫描直接命中数据集（失败不影响本次结果）。
-            # scope 取「现有缓存里的全部代码」，避免一次窄请求把数据集缩成单只股票。
+            # scope 取「现有缓存里的全部代码」，避免一次窄请求把数据集缩成单只股票；
+            # 当天既有的 unfetchable 缺口一并带上，避免重建后整池再次退化。
             scope = sorted(set(_iter_cache_codes(adj)) | set(loaded) | set(failed))
+            known_failed = sorted(set(_carry_unfetchable(meta, adj)) | set(failed))
             with contextlib.suppress(Exception), _DATASET_LOCK:
-                build_daily_dataset(scope, start=_fmt(start_eff), end=end, adj=adj, unfetchable=failed)
+                build_daily_dataset(scope, start=_fmt(start_eff), end=end, adj=adj, unfetchable=known_failed)
 
     if not frames:
         if diagnostics:
