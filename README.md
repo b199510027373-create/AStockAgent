@@ -20,7 +20,7 @@ A 股智能投顾本地系统，基于 Gradio + Tushare + DeepSeek。在原有�
 - **台账**：新增 SQLite `data/astock.db`，推荐/证据双写，调度任务以 `jobs` 表为准；`python -m astock.ledger stats` 可查。
 - **PIT 指数池**：新增 `astock/pit.py`，用 `index_weight` 历史成分 + `stock_basic(D)` 退市过滤 + `bak_basic` 历史行业；因子 IC 支持 PIT沪深300/中证500/中证1000。
 
-测试从 18 个增加到 953 个（2026-11-27 实测：953 passed + 3 skipped，`pytest tests -q -m "not png"`）。
+测试从 18 个增加到 1048 个（2026-11-29 实测：1048 passed + 3 skipped，`pytest tests -q -m "not png"`）。
 
 文档分工：
 
