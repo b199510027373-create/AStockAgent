@@ -13,7 +13,7 @@ precision = 2
 # 覆盖率门槛按实测重设（plan-20261103-012），旧值 50% 早已低于实际水平，形同虚设。
 #
 # 实测基线（同一 commit，`coverage run -m pytest tests -q -m "not png"`）：
-#   本 PR CI Linux（2026-11-29, run pending）：13773 stmts / 2493 miss = 81.90%（门禁按 80.56%）；1047 passed
+#   本 PR CI Linux（2026-11-29, run 46171968986）：13773 stmts / 2493 miss = 81.90%（门禁按 80.56%）；1047 passed
 #   本地 Windows（Python 3.13.5，同一 commit，1048 passed）：13773 / 2489 = 81.93%
 #   旧本地基线（plan-20261103-012，610 passed）：9248 / 2157 = 76.68%（仅作对照）
 #   旧 CI Linux（2026-11-17, run 43935079016）：9248 stmts / 2178 miss = 76.45%（仅作对照）

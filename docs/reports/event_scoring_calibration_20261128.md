@@ -198,7 +198,7 @@ fixture 与复算：
 - `pytest tests/test_research_semantics.py tests/test_contracts.py tests/test_recommend.py tests/test_data_pit_events.py tests/test_architecture_gate.py tests/test_ci_quality_gates.py -q`：184 passed。
 - `pytest tests -q -m "not png"`：1048 passed, 3 skipped, 6 deselected。
 - 本地全量 coverage：13773 statements / 2489 miss = 81.93%；`astock/scoring.py` 98.01%（302 statements / 6 miss）。
-- PR #55 CI：待本次提交后回填（上一轮 run `46158602644` 为 978 passed、81.51%）。
+- PR #55 CI：run `46171968986` 的 `test` 与 `png-export` 均 success；`test` 为 1047 passed / 4 skipped、覆盖率 13773/2493 = 81.90%、`astock/scoring.py` 98.01%。
 - `mypy astock/scoring.py astock/events.py astock/recommend.py`：Success。
 - `ruff check` 上述 Python 文件：All checks passed。
 
