@@ -26,16 +26,20 @@ import gradio as gr
 from astock.agent.chat import (
     AgentChatController,
     Attachment,
+    ChartIssue,
     Citation,
     Figure,
     attachment_summary,
+    collect_chart_issues,
     collect_citations,
     collect_figures,
     export_figures,
     ingest_attachments,
+    render_chart_issues_html,
     render_citations_html,
     render_figures_html,
     render_steps_html,
+    replay_figure,
 )
 from astock.agent.types import AgentRunResult, StepRecord
 
@@ -53,6 +57,7 @@ _FILE_TYPES = [".pdf", ".docx", ".xlsx", ".xls", ".csv", ".txt", ".md"]
 
 _EMPTY_FIGURES = render_figures_html([])
 _EMPTY_CITATIONS = render_citations_html([])
+_EMPTY_ISSUES = render_chart_issues_html([])
 #: 图表导出目录：只放本轮可下载的 HTML/PNG；同一 artifact 重绘时覆盖同名文件。
 #: 可用 ``ASTOCK_AGENT_EXPORT_DIR`` 覆盖（测试/部署隔离），默认在系统临时目录。
 _DEFAULT_EXPORT_DIR = Path(tempfile.gettempdir()) / "astock-agent-exports"
@@ -126,6 +131,7 @@ def build_agent_chat_tab(
     controller: AgentChatController | None = None,
     context_provider: Callable[[str], str] | None = None,
     db_path: str | Path | None = None,
+    artifact_root: str | Path | None = None,
 ) -> dict[str, Any]:
     """装配 AI 对话 Tab，返回关键组件（供 app.py 与其他 Tab 联动/测试）。
 
@@ -145,12 +151,14 @@ def build_agent_chat_tab(
                 height=520,
                 render_markdown=True,
             )
+            chart_issues_html = gr.HTML(value=_EMPTY_ISSUES)
             figures_html = gr.HTML(value=_EMPTY_FIGURES)
             export_files = gr.File(
                 label="图表导出（HTML / PNG，可多选下载）",
                 file_count="multiple",
                 interactive=False,
             )
+            replay = gr.Button("🔁 按记录重放最近图表", size="sm")
             with gr.Row():
                 message = gr.Textbox(
                     label="问题",
@@ -176,6 +184,7 @@ def build_agent_chat_tab(
             citations_html = gr.HTML(value=_EMPTY_CITATIONS)
 
     attachments_state = gr.State(value=[])
+    figures_state = gr.State(value=[])
 
     def handle_uploads(files: Any) -> tuple[list[Attachment], str]:
         paths = _paths(files)
@@ -201,12 +210,15 @@ def build_agent_chat_tab(
                 gr.skip(),
                 "请先输入问题。",
                 gr.skip(),
+                gr.skip(),
+                gr.skip(),
             )
             return
         chat.append({"role": "user", "content": text})
         chat.append({"role": "assistant", "content": ""})
         steps: list[StepRecord] = []
         figures: list[Figure] = []
+        issues: list[ChartIssue] = []
         exports_list: list[str] = []
         citations: list[Citation] = []
         # 引用定位要读盘/扫目录，只在引用集合变化时重算（评审 iss-mwmtt39d）。
@@ -232,6 +244,8 @@ def build_agent_chat_tab(
             citations_block(),
             "正在分析问题…",
             [],
+            _EMPTY_ISSUES,
+            [],
         )
         try:
             for event in controller.ask(
@@ -240,6 +254,7 @@ def build_agent_chat_tab(
                 if event.kind == "step" and event.step is not None:
                     steps.append(event.step)
                     figures = collect_figures(steps)
+                    issues = collect_chart_issues(steps)
                     citations = collect_citations(steps, "")
                     timeline = render_steps_html(steps, pending="继续分析…")
                     status_text = f"已调用 {event.step.tool}，继续分析…"
@@ -254,6 +269,7 @@ def build_agent_chat_tab(
                     result: AgentRunResult | None = event.result
                     if result is not None:
                         figures = collect_figures(result.steps)
+                        issues = collect_chart_issues(result.steps)
                         citations = collect_citations(result.steps, result.answer)
                         if result.answer and not event.stopped:
                             # 流式阶段点过「停止输出」时，界面保留已产出的片段，
@@ -281,6 +297,8 @@ def build_agent_chat_tab(
                     citations_block(),
                     status_text,
                     exports_list,
+                    render_chart_issues_html(issues),
+                    figures,
                 )
         except Exception as exc:  # noqa: BLE001 - 页面不能因为一轮对话而白屏
             yield (
@@ -291,6 +309,8 @@ def build_agent_chat_tab(
                 citations_block(),
                 f"⚠️ 本轮出错：{type(exc).__name__}: {exc}",
                 exports_list,
+                render_chart_issues_html(issues),
+                figures,
             )
 
     outputs = [
@@ -301,7 +321,27 @@ def build_agent_chat_tab(
         citations_html,
         status,
         export_files,
+        chart_issues_html,
+        figures_state,
     ]
+
+    def replay_last(figures: Sequence[Figure] | None) -> tuple[Any, Any, str]:
+        """按审计库记录重放本轮最后一张图；失败时把原因与缺失输入写进状态栏。"""
+        if not figures:
+            return (
+                gr.skip(),
+                gr.skip(),
+                "没有可重放的图表：本轮还没有生成图，或表格查询没有返回可绘制数据。",
+            )
+        result = replay_figure(
+            figures[-1],
+            db_path=controller.db_path,
+            out_dir=agent_export_dir(),
+            root=artifact_root,
+        )
+        if result.figure is None:
+            return gr.skip(), gr.skip(), f"⚠️ 重放失败：{result.error}"
+        return render_figures_html([result.figure]), list(result.paths), result.status
 
     send.click(respond, [message, chatbot, attachments_state, uploader], outputs)
     message.submit(respond, [message, chatbot, attachments_state, uploader], outputs)
@@ -314,6 +354,12 @@ def build_agent_chat_tab(
         queue=False,
     )
     uploader.change(handle_uploads, [uploader], [attachments_state, upload_status])
+    replay.click(
+        replay_last,
+        [figures_state],
+        [figures_html, export_files, status],
+        queue=False,
+    )
     clear.click(
         lambda: (
             [],
@@ -322,6 +368,8 @@ def build_agent_chat_tab(
             render_figures_html([]),
             render_citations_html([]),
             "已清空对话与上下文。",
+            [],
+            _EMPTY_ISSUES,
             [],
         ),
         None,
@@ -341,10 +389,14 @@ def build_agent_chat_tab(
         "uploader": uploader,
         "upload_status": upload_status,
         "attachments_state": attachments_state,
+        "figures_state": figures_state,
         "steps_html": steps_html,
         "figures_html": figures_html,
+        "chart_issues_html": chart_issues_html,
         "citations_html": citations_html,
         "export_files": export_files,
+        "replay": replay,
         "respond": respond,
+        "replay_last": replay_last,
         "handle_uploads": handle_uploads,
     }

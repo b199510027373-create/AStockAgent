@@ -12,11 +12,13 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import html
 import json
 import queue
 import re
 import shutil
+import sqlite3
 import threading
 import time
 import uuid
@@ -40,21 +42,26 @@ __all__ = [
     "ANSWER_CHUNK_CHARS",
     "AgentChatController",
     "Attachment",
+    "ChartIssue",
     "ChatEvent",
     "Citation",
     "CitationDetail",
     "Figure",
+    "ReplayResult",
     "attachment_note",
     "attachment_summary",
+    "collect_chart_issues",
     "collect_citations",
     "collect_figures",
     "export_figures",
     "figure_embed_html",
     "ingest_attachments",
     "iter_answer_chunks",
+    "render_chart_issues_html",
     "render_citations_html",
     "render_figures_html",
     "render_steps_html",
+    "replay_figure",
     "resolve_citation",
     "stop_reason_label",
 ]
@@ -289,6 +296,13 @@ def _mapping(value: Any) -> dict[str, Any]:
     return dict(value) if isinstance(value, dict) else {}
 
 
+def _int_or_none(value: Any) -> int | None:
+    try:
+        return int(value) if value not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
 @dataclass(frozen=True)
 class Figure:
     """一次工具调用产出的图表（含 spec 与来源，供「点开看」）。"""
@@ -303,6 +317,8 @@ class Figure:
     data_time: str = ""
     artifact_id: str = ""
     artifact_path: str = ""
+    #: 审计库里的 artifact 版本号（回放时用它定位记录版本）。
+    artifact_version: int | None = None
     #: chart_service 真实导出的 PNG 绝对路径；``auto`` 降级或旧产物为空。
     png_path: str = ""
     #: 该工具是否请求过 PNG。K 线固定 ``export_png=False``，不能把「不导出」
@@ -379,6 +395,9 @@ def collect_figures(steps: Sequence[StepRecord]) -> list[Figure]:
                 ),
                 artifact_path=str(
                     metadata.get("artifact_path") or chart.get("artifact_path") or ""
+                ),
+                artifact_version=_int_or_none(
+                    metadata.get("artifact_version") or chart.get("artifact_version")
                 ),
                 png_path=png_path,
                 png_requested=png_requested,
@@ -514,6 +533,7 @@ def figure_embed_html(figure: Figure, *, div_id: str | None = None) -> str:
         f"<details><summary>查看图表 spec / 来源</summary>{spec_block}"
         f"<p class=\"astock-muted\">来源：{_esc(figure.source or '未标注')}"
         f"｜artifact：{_esc(figure.artifact_id or '未生成')}"
+        f"{f'（v{figure.artifact_version}）' if figure.artifact_version else ''}"
         f"｜路径：{_esc(figure.artifact_path or '—')}"
         f"｜{png_note}</p>{warnings}</details>"
         "</figure>"
@@ -528,6 +548,335 @@ def render_figures_html(figures: Sequence[Figure]) -> str:
             "可展开查看 ChartSpec 与数据来源，并在下方下载 HTML/PNG。</p>"
         )
     return "".join(figure_embed_html(item) for item in figures)
+
+
+# ---------------------------------------------------------------------------
+# 图表降级说明（验收 4：失败时说明原因与缺失输入，不静默降级）
+# ---------------------------------------------------------------------------
+
+_CHART_TOOLS = frozenset({"table_chart", "kline"})
+_TABLE_REQUIRED = ("file_id", "sheet", "columns", "group_by", "metric")
+_KIND_LABELS = {
+    "failed": "图表未生成",
+    "empty": "图表未生成",
+    "png": "PNG 未导出",
+}
+
+
+@dataclass(frozen=True)
+class ChartIssue:
+    """一次图表请求没有产出可用 figure 的原因。"""
+
+    step: int
+    tool: str
+    kind: str
+    reason: str
+    missing: str = ""
+
+    @property
+    def label(self) -> str:
+        return _KIND_LABELS.get(self.kind, "图表降级")
+
+
+def _missing_chart_inputs(arguments: Any, tool: str) -> str:
+    args = _mapping(arguments)
+    if tool == "table_chart":
+        missing = [key for key in _TABLE_REQUIRED if args.get(key) in (None, "", [], {})]
+        if missing:
+            return "缺少必要参数：" + "、".join(missing)
+        return "参数齐全，但没有可绘制的数据行（核对工作表、列名与过滤条件）"
+    if tool == "kline":
+        return "参数齐全；核对标的代码、周期与行情区间是否可用"
+    return "核对工具参数与数据源是否可用"
+
+
+def collect_chart_issues(steps: Sequence[StepRecord]) -> list[ChartIssue]:
+    """收集本轮「要求画图但没画出来」的步骤，供界面明说原因与缺失输入。"""
+    issues: list[ChartIssue] = []
+    for step in steps:
+        tool = str(step.tool or "")
+        if tool not in _CHART_TOOLS:
+            continue
+        result = step.result
+        metadata = _mapping(getattr(result, "metadata", None))
+        error = str(getattr(result, "error", "") or "").strip()
+        if error:
+            issues.append(
+                ChartIssue(
+                    step=step.index,
+                    tool=tool,
+                    kind="failed",
+                    reason=error,
+                    missing=_missing_chart_inputs(step.arguments, tool),
+                )
+            )
+            continue
+        figure = getattr(result, "figure", None)
+        if tool == "table_chart" and not figure:
+            warnings = [str(item).strip() for item in (metadata.get("warnings") or ())]
+            reason = "；".join(item for item in warnings if item) or "查询没有返回可绘制数据"
+            issues.append(
+                ChartIssue(
+                    step=step.index,
+                    tool=tool,
+                    kind="empty",
+                    reason=reason,
+                    missing=_missing_chart_inputs(step.arguments, tool),
+                )
+            )
+            continue
+        if (
+            figure
+            and tool == "table_chart"
+            and "png_path" in metadata
+            and not metadata.get("png_path")
+        ):
+            issues.append(
+                ChartIssue(
+                    step=step.index,
+                    tool=tool,
+                    kind="png",
+                    reason="图已生成，但 PNG 未导出（kaleido/Chrome 不可用）",
+                    missing="PNG 渲染环境（kaleido 或 Chrome）；HTML 下载不受影响",
+                )
+            )
+    return issues
+
+
+def render_chart_issues_html(issues: Sequence[ChartIssue], *, limit: int = 5) -> str:
+    if not issues:
+        return ""
+    items: list[str] = []
+    for issue in issues[:limit]:
+        missing = (
+            f'<span class="astock-muted">缺失输入/条件：{_esc(issue.missing)}</span>'
+            if issue.missing
+            else ""
+        )
+        items.append(
+            "<li>"
+            f"<strong>{_esc(issue.label)}</strong>"
+            f"（步骤 {issue.step} · {_esc(issue.tool)}）：{_esc(issue.reason)}{missing}"
+            "</li>"
+        )
+    more = (
+        f'<p class="astock-muted">另有 {len(issues) - limit} 条降级说明未显示。</p>'
+        if len(issues) > limit
+        else ""
+    )
+    return (
+        '<div class="astock-chart-issues" role="alert">'
+        f"<h4>⚠️ 图表没有按预期生成（{len(issues)}）</h4>"
+        f"<ul>{''.join(items)}</ul>{more}</div>"
+    )
+
+
+# ---------------------------------------------------------------------------
+# 一次可重放（ADR-017：按审计库记录还原，篡改/缺失必须报错）
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ReplayResult:
+    """一次图表回放的结果；失败时带原因与缺失输入，界面可直接显示。"""
+
+    ok: bool
+    mode: str
+    artifact_id: str = ""
+    version: int | None = None
+    figure: Figure | None = None
+    paths: tuple[str, ...] = ()
+    notes: tuple[str, ...] = ()
+    error: str = ""
+
+    @property
+    def status(self) -> str:
+        if not self.ok:
+            return f"⚠️ 重放失败：{self.error}"
+        where = "、".join(Path(path).name for path in self.paths) or "未写文件"
+        tail = "；".join(self.notes)
+        label = f"{self.artifact_id}（{self.mode}）"
+        return f"🔁 已按记录重放 {label}：{where}" + (f"；{tail}" if tail else "")
+
+
+def replay_figure(
+    figure: Figure,
+    *,
+    db_path: str | Path | None,
+    out_dir: str | Path,
+    mode: str = "as_recorded",
+    root: str | Path | None = None,
+    conn: sqlite3.Connection | None = None,
+) -> ReplayResult:
+    """按审计库记录重放一张图：校验摘要 → 写一份新的 HTML（PNG 可用时一并复制）。
+
+    失败时返回带原因与缺失输入的 :class:`ReplayResult`，不抛异常、不静默降级；
+    被篡改的记录（content_digest / meta_digest / PNG 摘要不符）一律拒绝重放。
+    """
+    if mode not in {"as_recorded", "recomputed"}:
+        return ReplayResult(
+            False,
+            mode,
+            figure.artifact_id,
+            error=f"未知回放模式 {mode!r}；可选 as_recorded / recomputed。",
+        )
+    if not figure.artifact_id:
+        return ReplayResult(
+            False,
+            mode,
+            error=(
+                "该图表没有 artifact_id（没有落审计库），无法重放。"
+                "缺失输入：artifact_id；请确认本轮通过 Agent 运行时渲染且配置了 db_path。"
+            ),
+        )
+    if conn is None and db_path is None:
+        return ReplayResult(
+            False,
+            mode,
+            figure.artifact_id,
+            error="未配置审计库 db_path，无法重放。缺失输入：db_path（或已存在的审计库连接）。",
+        )
+    if conn is None and db_path is not None and not Path(db_path).is_file():
+        return ReplayResult(
+            False,
+            mode,
+            figure.artifact_id,
+            error=(
+                f"审计库不存在：{db_path}。缺失输入：已落库的图表记录；"
+                "请先运行一次带 db_path 的 Agent 会话。"
+            ),
+        )
+
+    from astock.agent import chart_service
+    from astock.agent import store as agent_store
+
+    owned = conn is None
+    connection = conn if conn is not None else agent_store.connect(db_path)
+    try:
+        payload = chart_service.load_chart_artifact(
+            connection,
+            figure.artifact_id,
+            version=figure.artifact_version,
+            mode=mode,
+            root=root,
+        )
+    except KeyError as exc:
+        return ReplayResult(
+            False,
+            mode,
+            figure.artifact_id,
+            version=figure.artifact_version,
+            error=f"审计库里没有该 artifact：{exc}。缺失输入：已落库的图表记录（库路径 {db_path}）。",
+        )
+    except FileNotFoundError as exc:
+        return ReplayResult(
+            False,
+            mode,
+            figure.artifact_id,
+            version=figure.artifact_version,
+            error=(
+                f"artifact 文件缺失：{exc}。缺失输入：磁盘上的图表产物"
+                "（可能被清理，或本轮用了不同的 artifact_root）。"
+            ),
+        )
+    except agent_store.ArtifactDigestMismatch as exc:
+        return ReplayResult(
+            False,
+            mode,
+            figure.artifact_id,
+            version=figure.artifact_version,
+            error=f"内容摘要校验失败：{exc}。为避免展示被篡改的结果，已拒绝重放。",
+        )
+    except agent_store.ArtifactReplayUnavailable as exc:
+        return ReplayResult(
+            False,
+            mode,
+            figure.artifact_id,
+            version=figure.artifact_version,
+            error=f"记录不满足重放条件：{exc}。缺失输入：完整的 meta_digest 与数据快照。",
+        )
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        return ReplayResult(
+            False,
+            mode,
+            figure.artifact_id,
+            version=figure.artifact_version,
+            error=f"读取审计库失败：{type(exc).__name__}: {exc}",
+        )
+    finally:
+        if owned:
+            connection.close()
+
+    version = _int_or_none(payload.get("version")) or figure.artifact_version
+    notes = [str(item) for item in (payload.get("warnings") or ())]
+    paths: list[str] = []
+    png_path = ""
+    html = str(payload.get("html") or "")
+    try:
+        base = Path(out_dir)
+        base.mkdir(parents=True, exist_ok=True)
+        _prune_exports(base)
+        stem = f"{_export_stem(figure)}.replay"
+        html_path = base / f"{stem}.html"
+        html_path.write_text(html, encoding="utf-8")
+        paths.append(str(html_path))
+        meta = _mapping(payload.get("meta"))
+        recorded_png = str(meta.get("png_path") or "")
+        if mode == "recomputed":
+            notes.append("recomputed 用数据快照与当前代码重算，只作对照，不改写记录。")
+        elif recorded_png:
+            source = Path(recorded_png)
+            if not source.is_file():
+                notes.append(f"记录的 PNG 已缺失：{source.name}；本次重放只还原 HTML。")
+            else:
+                digest = str(meta.get("png_digest") or "")
+                actual = hashlib.sha256(source.read_bytes()).hexdigest()
+                if digest and digest != actual:
+                    notes.append("PNG 摘要与记录不一致，已拒绝复制；HTML 已按记录还原。")
+                else:
+                    target = base / f"{stem}.png"
+                    shutil.copyfile(source, target)
+                    png_path = str(target)
+                    paths.append(str(target))
+        else:
+            notes.append("记录中没有 PNG（渲染时未导出），本次重放只还原 HTML。")
+    except OSError as exc:
+        return ReplayResult(
+            False,
+            mode,
+            figure.artifact_id,
+            version=version,
+            paths=tuple(paths),
+            notes=tuple(notes),
+            error=f"写出重放文件失败：{exc}",
+        )
+
+    replayed = Figure(
+        step=figure.step,
+        tool=figure.tool,
+        html=html,
+        title=figure.title,
+        spec=dict(payload.get("spec") or figure.spec or {}),
+        source=figure.source,
+        data_as_of=str(payload.get("data_as_of") or figure.data_as_of),
+        data_time=str(payload.get("data_time") or figure.data_time),
+        artifact_id=str(payload.get("artifact_id") or figure.artifact_id),
+        artifact_path=figure.artifact_path,
+        artifact_version=version,
+        png_path=png_path,
+        png_requested=figure.png_requested or bool(png_path),
+        png_mode=figure.png_mode,
+        warnings=tuple(notes),
+    )
+    return ReplayResult(
+        True,
+        mode,
+        replayed.artifact_id,
+        version,
+        replayed,
+        tuple(paths),
+        tuple(notes),
+    )
 
 
 # ---------------------------------------------------------------------------
