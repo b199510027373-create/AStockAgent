@@ -48,7 +48,7 @@
   - `stock_basic(D)` 退市过滤
   - `bak_basic` 逐日行业（2016-11+）
   - SW2014 L1 历史成员（2016 年前，7,558 条）
-- 测试：953 passed + 3 skipped（2026-11-27 实测，`pytest tests -q -m "not png"`；本地覆盖率 80.80%，CI Linux 80.56%，门槛 80.56%）。
+- 测试：1048 passed + 3 skipped（2026-11-29 本地实测，`pytest tests -q -m "not png"`；CI Linux 1047 passed + 4 skipped；本地覆盖率 81.93%，CI Linux 81.90%，门槛 80.56%）。
 
 ## 4. 产物位置
 

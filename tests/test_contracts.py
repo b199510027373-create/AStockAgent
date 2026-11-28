@@ -438,16 +438,85 @@ class RecommendEntryContractTests(unittest.TestCase):
                 "2025-01-07",
                 "run-20250106-abc",
                 "2025-01-06T15:30:00",
+                params=recommend._build_run_params(5, 15, 7, True),
             )
         payload = json.loads(Path(json_path).read_text(encoding="utf-8"))
         self.assertEqual(payload["schema_version"], 2)
         self.assertEqual(payload["evidence"]["600519.SH"][0]["pub_time"], "2025-01-05T09:00:00")
+        params = payload["params"]
+        self.assertEqual(params["composite_weights"], {"technical": 0.65, "event": 0.35})
+        self.assertEqual(
+            params["event_scoring"]["type_weights"],
+            {"公告": 1.2, "研报": 0.8, "新闻": 0.4, "政策": 0.6},
+        )
+        self.assertEqual(params["event_scoring"]["calibration"]["samples"], 153)
+        self.assertEqual(
+            params["event_scoring"]["calibration"]["evaluation"],
+            "in_sample+5fold_grouped_holdout",
+        )
         csv_text = Path(csv_path).read_text(encoding="utf-8-sig").splitlines()[0]
         header = csv_text.split(",")
         self.assertIn("技术分位", header)
         self.assertIn("技术面", header)
         self.assertNotIn("建议", header)
         self.assertIn("技术面强", Path(csv_path).read_text(encoding="utf-8-sig"))
+
+    def test_generate_recommendation_passes_event_params_to_save(self):
+        captured: dict = {}
+        daily = pd.DataFrame(
+            {
+                "trade_date": pd.to_datetime(["2026-11-27"]),
+                "close": [10.0],
+            }
+        )
+
+        def fake_save(*args, **kwargs):
+            captured.update(kwargs)
+            return "out.csv", "out.json"
+
+        with patch.multiple(
+            recommend,
+            parse_universe=lambda _text: ["600519.SH"],
+            stock_basic=lambda: pd.DataFrame(
+                {
+                    "ts_code": ["600519.SH"],
+                    "name": ["贵州茅台"],
+                    "industry": ["白酒"],
+                }
+            ),
+            load_many=lambda *args, **kwargs: {"600519.SH": daily},
+            load_trade_cal=lambda: pd.DataFrame(
+                {
+                    "cal_date": pd.to_datetime([]),
+                    "is_open": pd.Series([], dtype=int),
+                }
+            ),
+            last_completed_trade_date=lambda _now: None,
+            next_open_date=lambda _date: None,
+            technical_score=lambda _df: {
+                "technical_score": 80.0,
+                "close": 10.0,
+                "ret20": 0.01,
+                "rsi": 55.0,
+            },
+            fetch_announcements=lambda *args, **kwargs: pd.DataFrame(),
+            fetch_reports=lambda *args, **kwargs: pd.DataFrame(),
+            fetch_news=lambda *args, **kwargs: pd.DataFrame(),
+            fetch_major_news=lambda *args, **kwargs: pd.DataFrame(),
+            fetch_policy=lambda *args, **kwargs: pd.DataFrame(),
+            evidence_for_stock=lambda *args, **kwargs: [],
+            _market_snapshot=lambda *args, **kwargs: "市场平稳",
+            _save=fake_save,
+        ):
+            result = recommend.generate_recommendation(
+                "600519.SH", top_n=1, candidate_n=1, use_llm=False
+            )
+
+        self.assertEqual(result.run_id[:4], "rec_")
+        params = captured["params"]
+        self.assertEqual(params["event_scoring"]["version"], "event-score-v2-20261128")
+        self.assertEqual(params["event_scoring"]["calibration"]["samples"], 153)
+        self.assertIn("holdout", params["event_scoring"]["calibration"])
 
 
 class ReviewRegressionTests(unittest.TestCase):

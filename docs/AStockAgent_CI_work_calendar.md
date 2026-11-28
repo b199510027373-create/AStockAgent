@@ -180,11 +180,13 @@ https://github.com/b199510027373-create/AStockAgent/actions/runs/41402554097
 - 本地 `HEAD`、`origin/main`、远端 `refs/heads/main` 均为 `e8cd9af`；该提交时 `git status --short` 为空。
 - **当前工作区已有 v1.2 未提交改动**（SQLite ledger、PIT 快照、原始价/ST、研究语义等）；推送后需要重新跑 GitHub Actions，不能沿用 `e8cd9af` 的 CI 结果。
 - GitHub Actions API 核验：run `41402554097` 为 `completed / success`，`head_sha=e8cd9af`。
+- 2026-11-28 PR #55 复核：run `46158602644` 的 `test` 与 `png-export` 均 success；`test` 为 978 passed / 4 skipped / 6 deselected，覆盖率 12754/2358 = 81.51%，`astock/scoring.py` 98.01%。
+- 2026-11-29 PR #55 follow-up：run `46171968986` 的 `test` 与 `png-export` 均 success；`test` 为 1047 passed / 4 skipped / 6 deselected，覆盖率 13773/2493 = 81.90%，`astock/scoring.py` 98.01%（302/6）。
 - 历史基线（2026-11-02）：当时曾比对根项目与 `release/AStockAgent` 的 `app.py`、`astock/*.py`、`tests/*.py`、`requirements.txt` 哈希；该「双目录同步」做法已于 2026-11-21 废弃。现在只以仓库根为唯一真源，`release/AStockAgent` 仅保留旧提交供查阅，不再比较或同步。
 - `git ls-files` 未发现 `.env`、`env.env`、`.venv/`、`cache/`、`data/recommendations/`、`__pycache__/`、`*.pyc`；`.env.example` 已跟踪。
 - CI 覆盖「依赖安装（精确锁定）+ 敏感文件检查 + 语法编译 + 全仓 `ruff check astock tests` + `mypy astock app.py` + pytest + 覆盖率门槛（`.coveragerc`，当前 80.56%）」；UI/图表模块在 `.coveragerc` 中排除。
 - 历史基线（2026-11-03，已被取代）：`mypy` 覆盖 22 个源文件；覆盖率 57%（3492 statements / 1493 miss）。
-- 当前基线（2026-11-27 复核，plan-20261117-001，CI run 46047574586）：`mypy astock app.py` = 46 source files Success；`pytest tests -q -m "not png"` 本地 953 passed / 3 skipped / 6 deselected（CI Linux 952 passed / 4 skipped）；覆盖率 CI Linux 12474/2425 = 80.56%（门禁权威值）、本地 12474/2395 = 80.80%。
+- 当前基线（2026-11-29 更新，main `0ff93aa` 合并后）：`mypy astock app.py` = 47 source files Success；`pytest tests -q -m "not png"` 本地 1048 passed / 3 skipped / 6 deselected、CI Linux 1047 passed / 4 skipped；覆盖率本地 13773/2489 = 81.93%、CI Linux 13773/2493 = 81.90%（PR #55 run 46171968986，门禁 80.56%），`astock/scoring.py` 98.01%。
 
 ## 5. 安全红线
 

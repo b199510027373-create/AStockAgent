@@ -134,15 +134,15 @@ CI 内容（2026-11-17 按 plan-20261103-012 更新到当前形态）：
 5. `ruff check astock tests` 全仓 blocking（规则集固定在 `ruff.toml`）
 6. `mypy astock app.py`（全部非 UI 模块）
 7. 运行全部测试
-8. 覆盖率门槛 80.56%（`.coveragerc`；=CI Linux 实测显示值，本地 80.80%，分阶段目标 80%（已达成）/ 85%）
+8. 覆盖率门槛 80.56%（`.coveragerc`；本地 2026-11-29 实测 81.93%，分阶段目标 80%（已达成）/ 85%）
 
-本地验证结果（2026-11-27 实测）：
+本地验证结果（2026-11-28 实测）：
 
 ```text
-pytest tests -m "not png": 953 passed, 3 skipped, 6 deselected
-mypy astock app.py: Success, no issues found in 46 source files
+pytest tests -m "not png": 1048 passed, 3 skipped, 6 deselected
+mypy astock app.py: Success, no issues found in 47 source files
 ruff check astock tests: All checks passed!
-coverage: 12474 statements / 2395 miss = 80.80%（CI Linux 12474/2425 = 80.56%，门禁 80.56%）
+coverage: 13773 statements / 2489 miss = 81.93%（13773/2489 = 81.93%；CI Linux 13773/2493 = 81.90%，1047 passed；门禁 80.56%；astock/scoring.py 98.01%）
 ```
 
 ## 5. 已完成的主要开发内容
