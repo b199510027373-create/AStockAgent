@@ -917,9 +917,10 @@ class DailyDatasetTests(unittest.TestCase):
         self.assertTrue(again.equals(out))
 
     def test_window_without_rows_is_a_gap_and_not_refetched(self):
-        """区间内完全没有行的代码记 no_rows_in_window：重拉也修不好，不联网。"""
+        """缓存已按本次 end_eff 拉过、区间内确实没行：记 no_rows_in_window，不重拉。"""
         with self.env():
-            self.seed(end="2025-01-09")
+            # 按 end=2025-01-11 拉过（行情到 01-09 就没了）→ 缓存自证覆盖 end_eff。
+            self.seed(end="2025-01-11")
             summary = data.build_daily_dataset(list(self.CODES), start="2025-01-11", end="2025-01-11", adj="qfq")
             with (
                 patch.object(data, "load_daily", wraps=data.load_daily) as load_spy,
@@ -930,7 +931,31 @@ class DailyDatasetTests(unittest.TestCase):
         self.assertEqual(summary["skipped"], dict.fromkeys(self.CODES, "no_rows_in_window"))
         self.assertEqual({rec["reason"] for rec in summary["excluded"].values()}, {"no_rows_in_window"})
         self.assertTrue(out.empty)
-        self.assertEqual(refetched, [])  # 区间内没行 ≠ 需要重拉
+        self.assertEqual(refetched, [])  # 缓存已覆盖 end_eff：区间内没行 ≠ 需要重拉
+
+    def test_stale_cache_with_window_after_last_bar_is_refetched(self):
+        """旧缓存 + 请求窗口整个落在最后 bar 之后：必须补抓一次并返回新行。"""
+        with self.env():
+            # 行情本身有 01-10，但缓存只拉到 01-09（模拟昨日缓存）。
+            self.daily, self.factors = _universe_frames(self.CODES, days=7)
+            self.seed(end="2025-01-09")
+            with (
+                patch.object(data, "get_client", return_value=FakeUniverseClient(self.daily, self.factors)),
+                patch.object(data, "load_daily", wraps=data.load_daily) as load_spy,
+            ):
+                out = self.scan(start="2025-01-10", end="2025-01-10")
+                refetched = [c.args[0] for c in load_spy.call_args_list]
+        self.assertEqual(sorted(refetched), sorted(self.CODES))
+        self.assertEqual(len(out), len(self.CODES))
+        self.assertEqual(pd.Timestamp(out["trade_date"].min()), pd.Timestamp("2025-01-10"))
+        self.assertEqual(pd.Timestamp(out["trade_date"].max()), pd.Timestamp("2025-01-10"))
+
+    def test_empty_window_with_columns_returns_empty_frame(self):
+        """空结果 + columns 不能把合法列判成未知列（空帧没有列可校验）。"""
+        with self.env():
+            self.seed(end="2025-01-11")
+            out = self.scan(start="2025-01-11", end="2025-01-11", columns=["close"])
+        self.assertTrue(out.empty)
 
     def test_empty_codes_returns_empty_frame(self):
         """空股票池必须返回空帧：不能让 isin([]) 退化成「不过滤 = 全市场」。"""

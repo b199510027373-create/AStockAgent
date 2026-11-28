@@ -737,10 +737,14 @@ def build_daily_dataset(
         requested_end = pd.Timestamp(meta["end"]).normalize() if meta.get("end") else None
         fresh_for_end = bool(fetched_today and requested_end is not None and requested_end >= end_eff)
         if window.empty:
-            skipped[code] = "no_rows_in_window"
+            # 「区间内没有行」只有在缓存确实按本次 end_eff 拉过时才算已知缺口（重拉
+            # 也修不好）；缓存停在更早日期时说明请求窗口整个落在缓存之后，必须记
+            # stale_end 让 scan_daily 补抓一次，否则会静默返回空帧（与 load_daily 不一致）。
+            reason = "no_rows_in_window" if fresh_for_end else "stale_end"
+            skipped[code] = reason
             excluded[code] = {
                 **signature,
-                "reason": "no_rows_in_window",
+                "reason": reason,
                 "fetched_at": meta.get("fetched_at"),
                 "last_bar": last_bar.strftime("%Y%m%d"),
             }
@@ -1100,7 +1104,8 @@ def scan_daily(
 
     out = pd.concat(frames, ignore_index=True)
     out = _finalize_scan(out, adj, meta, from_dataset=used_dataset and not loaded)
-    if columns is not None:
+    if columns is not None and not out.empty:
+        # 空结果没有列可校验：窗口内没有行 ≠ 请求了未知列，直接返回空帧。
         requested_columns = [str(c) for c in columns]
         unknown = [c for c in requested_columns if c not in out.columns]
         if unknown:
