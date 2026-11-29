@@ -338,8 +338,13 @@ def compute_ic(
             )
 
     ic_table = pd.DataFrame(rows)
-    ic_table["_abs_icir"] = ic_table["ICIR"].abs().fillna(0)
-    ic_table = ic_table.sort_values("_abs_icir", ascending=False).drop(columns=["_abs_icir"]).reset_index(drop=True)
+    # 小股票池（每日横截面不足 10 只）时所有因子都走“无 IC”分支，ic_table 只有
+    # 因子/IC均值/样本日数/有效样本/缺失率 五列，不能直接按 ICIR 排序。
+    if "ICIR" in ic_table.columns:
+        ic_table["_abs_icir"] = ic_table["ICIR"].abs().fillna(0)
+        ic_table = ic_table.sort_values("_abs_icir", ascending=False).drop(columns=["_abs_icir"]).reset_index(drop=True)
+    else:
+        ic_table = ic_table.reset_index(drop=True)
     if "p值" in ic_table.columns:
         adjusted = benjamini_hochberg(list(ic_table["p值"]))
         ic_table["p值(BH)"] = [
@@ -386,6 +391,8 @@ def compute_ic(
     )
     if max_eff < 10:
         status += " 有效独立样本 <10，p 值已隐藏。"
+    if usable == 0:
+        status += " 每日横截面不足 10 只股票，IC 未能计算；覆盖度与缺失率仍可见。"
     status += " 股票池较小时 IC 噪声较大，仅作研究。"
     return FactorResult(
         ic_table=ic_table,
