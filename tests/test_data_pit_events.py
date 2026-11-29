@@ -1216,6 +1216,48 @@ class DailyDatasetTests(unittest.TestCase):
             self.assertEqual([item["code"] for item in coverage["dropped"]], [ghost])
             self.assertIn("无行情数据", coverage["dropped"][0]["reason"])
 
+    def test_forced_refresh_recovery_rejoins_dataset_and_clears_gap(self):
+        """refresh=True 重试当天缺口成功后，新数据必须入数据集而不是继续被旧缺口挡住。"""
+        ghost = "300750.SZ"
+        with self.env():
+            # 先制造永久缺口：ghost 无任何行情，补抓失败后记成 unfetchable。
+            self.seed(self.CODES, end="2025-01-10")
+            with patch.object(data, "get_client", return_value=FakeUniverseClient(self.daily, self.factors)):
+                first = self.scan((*self.CODES, ghost), start="2025-01-06", end="2025-01-10")
+            failed_meta = self.read_meta()
+            self.assertNotIn(ghost, set(first["ts_code"]))
+            self.assertIn(ghost, failed_meta["excluded"])
+            self.assertEqual(failed_meta["excluded"][ghost]["failure_kind"], "permanent")
+
+            # 上游恢复：ghost 已有行情，强制刷新应把它抓回并写进数据集。
+            self.daily, self.factors = _universe_frames((*self.CODES, ghost), days=6)
+            coverage: dict = {}
+            with patch.object(data, "get_client", return_value=FakeUniverseClient(self.daily, self.factors)):
+                recovered = data.load_daily_panel(
+                    (*self.CODES, ghost),
+                    start="2025-01-06",
+                    end="2025-01-10",
+                    refresh=True,
+                    coverage=coverage,
+                )
+                status = data.dataset_status("qfq")
+            recovered_meta = self.read_meta()
+            # 恢复后的下一次扫描直接命中数据集：不重抓、不重建。
+            with (
+                patch.object(data, "build_daily_dataset", side_effect=AssertionError("恢复后不该重建")),
+                patch.object(data, "load_daily", side_effect=AssertionError("恢复后不该逐股重抓")),
+                patch.object(data, "get_client", side_effect=AssertionError("恢复后不该联网")),
+            ):
+                again = self.scan((*self.CODES, ghost), start="2025-01-06", end="2025-01-10")
+        self.assertEqual(set(recovered), {*self.CODES, ghost})
+        self.assertEqual(len(again), 3 * 4)
+        self.assertIn(ghost, set(again["ts_code"]))
+        self.assertEqual(status["unfetchable_codes"], [])
+        self.assertNotIn(ghost, recovered_meta["excluded"])
+        self.assertEqual(coverage["requested_codes"], 3)
+        self.assertEqual(coverage["loaded_codes"], 3)
+        self.assertEqual(coverage["dropped_codes"], 0)
+
     def test_permanent_failure_is_not_retried_after_ttl_same_day(self):
         """永久失败（无行情/退市）不受 TTL 影响：同一交易日内过多久都不重复请求。"""
         codes = (*self.CODES, self.DELISTED)

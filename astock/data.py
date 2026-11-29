@@ -1449,6 +1449,12 @@ def scan_daily(
             # 当天既有的 unfetchable 缺口一并带上，避免重建后整池再次退化。
             scope = sorted(set(_iter_cache_codes(adj)) | set(loaded) | set(failed))
             known_failed = _merge_unfetchable(meta, adj, failed)
+            # refresh=True 会重试当天的已知缺口；本次已成功抓回的代码必须从旧缺口里
+            # 剔除，否则 build_daily_dataset 仍按 carry 记录把它排除出数据集：新数据
+            # 滞留在逐股缓存里，缺口还会按新签名续期，直到 TTL 到期才恢复
+            # （review rev-20261129-003 r2，iss-mx1zqr0u-0a298f）。
+            for code in loaded:
+                known_failed.pop(code, None)
             with contextlib.suppress(Exception), _DATASET_LOCK:
                 build_daily_dataset(scope, start=_fmt(start_eff), end=end, adj=adj, unfetchable=known_failed)
 
