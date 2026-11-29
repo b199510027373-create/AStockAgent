@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import socket
@@ -39,11 +40,13 @@ from astock.agent.chat import (
     _CITATION_SNIPPET_CHARS,
     AgentChatController,
     Attachment,
+    ChartIssue,
     ChatEvent,
     Citation,
     Figure,
     attachment_note,
     attachment_summary,
+    collect_chart_issues,
     collect_citations,
     collect_figures,
     export_figures,
@@ -51,9 +54,11 @@ from astock.agent.chat import (
     ingest_attachments,
     iter_answer_chunks,
     parse_citation,
+    render_chart_issues_html,
     render_citations_html,
     render_figures_html,
     render_steps_html,
+    replay_figure,
     resolve_citation,
     stop_reason_label,
 )
@@ -387,9 +392,10 @@ class FigureTests(unittest.TestCase):
                 },
                 "artifact_id": "art_table",
                 "artifact_path": "data/agent/artifacts/art_table.html",
+                "artifact_version": 3,
                 "png_path": png_path,
                 "png_mode": "auto",
-                "warnings": ["PNG 导出失败：Chrome 不可用"],
+                "warnings": ["PNG 导出降级：Chrome 启动超时（仅 HTML artifact）"],
             },
         )
         return step_with(result, tool="table_chart")
@@ -402,8 +408,10 @@ class FigureTests(unittest.TestCase):
         self.assertEqual(figure.png_path, "/tmp/art_table.png")
         self.assertTrue(figure.png_requested)
         self.assertEqual(figure.png_mode, "auto")
+        self.assertEqual(figure.artifact_version, 3)
+        self.assertIn("（v3）", figure_embed_html(figure))
         self.assertEqual(figure.data_as_of, "2026-03-31")
-        self.assertIn("PNG 导出失败", figure.warnings[0])
+        self.assertIn("PNG 导出降级", figure.warnings[0])
 
     def test_export_figures_does_not_report_png_degradation_for_kline(self) -> None:
         """K 线固定不导出 PNG，不能把设计选择写成 kaleido/Chrome 降级。"""
@@ -459,6 +467,351 @@ class FigureTests(unittest.TestCase):
             self.assertIn("PNG：art_table.png", markup)
         missing = figure_embed_html(collect_figures([self._table_chart_step()])[0])
         self.assertIn("PNG：未生成", missing)
+
+
+class ChartIssueTests(unittest.TestCase):
+    def test_failed_and_empty_table_chart_are_explained(self) -> None:
+        failed = step_with(
+            ToolResult(error="缺少参数 file_id"),
+            tool="table_chart",
+            arguments={"sheet": "Sheet1"},
+        )
+        empty = step_with(
+            ToolResult(
+                text="查询没有返回可绘制数据。",
+                metadata={
+                    "chart_spec": None,
+                    "png_path": "",
+                    "warnings": ["没有可绘制的数据"],
+                },
+            ),
+            tool="table_chart",
+            arguments={
+                "file_id": "f_x",
+                "sheet": "Sheet1",
+                "columns": ["月份", "金额"],
+                "group_by": "月份",
+                "metric": "金额",
+            },
+        )
+        issues = collect_chart_issues([failed, empty])
+        self.assertEqual([item.kind for item in issues], ["failed", "empty"])
+        self.assertIn("缺少必要参数：file_id", issues[0].missing)
+        self.assertEqual(issues[1].reason, "没有可绘制的数据")
+        html = render_chart_issues_html(issues)
+        self.assertIn("图表未生成", html)
+        self.assertIn("缺失输入/条件", html)
+        self.assertIn("没有可绘制的数据", html)
+
+    def test_render_escapes_reason_and_truncates(self) -> None:
+        issues = [
+            ChartIssue(index, "table_chart", "failed", "<script>x</script>", "<b>")
+            for index in range(6)
+        ]
+        html = render_chart_issues_html(issues)
+        self.assertNotIn("<script>", html)
+        self.assertIn("&lt;script&gt;", html)
+        self.assertIn("另有 1 条", html)
+        self.assertEqual(render_chart_issues_html([]), "")
+
+    def test_png_missing_keeps_figure_and_flags_degradation(self) -> None:
+        step = FigureTests()._table_chart_step("")
+        issues = collect_chart_issues([step])
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0].kind, "png")
+        # 真实 warnings 透传（不再写死 kaleido/Chrome）。
+        self.assertIn("Chrome 启动超时", issues[0].reason)
+        html = render_chart_issues_html(issues)
+        self.assertIn("PNG 未导出", html)
+        self.assertIn("图表已生成，但导出降级", html)
+        # 图仍然在：PNG 缺失只是降级说明，不是把图换成文字。
+        self.assertEqual(len(collect_figures([step])), 1)
+
+    def test_successful_chart_and_kline_have_no_issue(self) -> None:
+        with _tempdir() as tmp:
+            png = Path(tmp) / "ok.png"
+            png.write_bytes(b"\x89PNG")
+            step = FigureTests()._table_chart_step(str(png))
+        self.assertEqual(collect_chart_issues([step]), [])
+        # K 线固定不导出 PNG，不能报「PNG 未导出」（评审 iss-mwn7nzfl 同类）。
+        self.assertEqual(collect_chart_issues([FigureTests()._figure_step()]), [])
+
+
+class ReplayTests(unittest.TestCase):
+    """验收 3：图表/结果支持 PNG/HTML 导出与一次可重放。"""
+
+    def _chart(self, tmp: Path) -> tuple[Path, Path, Any, Figure]:
+        from astock.agent.chart_service import render_chart
+
+        db = tmp / "agent.db"
+        root = tmp / "artifacts"
+        rendered = render_chart(
+            {
+                "version": 1,
+                "kind": "bar",
+                "title": "月度销售",
+                "data": {
+                    "source": "inline",
+                    "fields": ["month", "amount"],
+                    "rows": [
+                        {"month": "1月", "amount": 10.0},
+                        {"month": "2月", "amount": 12.0},
+                    ],
+                    "time_semantics": "none",
+                },
+                "encode": {"x": "month", "y": "amount"},
+            },
+            db_path=db,
+            artifact_root=root,
+            include_plotlyjs="cdn",
+            export_png=False,
+        )
+        figure = Figure(
+            step=0,
+            tool="table_chart",
+            html=rendered.html,
+            title="月度销售",
+            spec=dict(rendered.spec),
+            data_as_of=rendered.data_as_of,
+            data_time=rendered.data_time,
+            artifact_id=rendered.artifact_id,
+            artifact_version=rendered.artifact_version,
+        )
+        return db, root, rendered, figure
+
+    def test_replay_as_recorded_writes_html_and_reports_missing_png(self) -> None:
+        with _tempdir() as tmp:
+            db, root, rendered, figure = self._chart(tmp)
+            result = replay_figure(
+                figure, db_path=db, out_dir=Path(tmp) / "exports", root=root
+            )
+            self.assertTrue(result.ok, result.error)
+            self.assertEqual(result.version, rendered.artifact_version)
+            html_path = Path(result.paths[0])
+            self.assertTrue(html_path.is_file())
+            self.assertEqual(
+                html_path.read_text(encoding="utf-8"), rendered.html
+            )
+            self.assertIn("已按记录重放", result.status)
+            self.assertIn("没有 PNG", "；".join(result.notes))
+            self.assertIsNotNone(result.figure)
+            self.assertEqual(result.figure.artifact_id, rendered.artifact_id)
+            self.assertEqual(result.figure.artifact_version, rendered.artifact_version)
+
+    def test_replay_recomputed_marks_comparison_mode(self) -> None:
+        with _tempdir() as tmp:
+            db, root, _rendered, figure = self._chart(tmp)
+            result = replay_figure(
+                figure,
+                db_path=db,
+                out_dir=Path(tmp) / "exports",
+                root=root,
+                mode="recomputed",
+            )
+            self.assertTrue(result.ok, result.error)
+            self.assertTrue(any("recomputed" in note for note in result.notes))
+            self.assertIn("<html", result.figure.html.lower())
+
+    def test_replay_pins_recorded_artifact_version(self) -> None:
+        """重放按记录版本读取，不能静默取最新版本。"""
+        figure = Figure(
+            step=0,
+            tool="table_chart",
+            html="<html></html>",
+            artifact_id="art_versioned",
+            artifact_version=3,
+        )
+        payload = {
+            "artifact_id": "art_versioned",
+            "version": 3,
+            "mode": "as_recorded",
+            "spec": {"version": 1, "kind": "bar"},
+            "html": "<html>v3</html>",
+            "meta": {"warnings": []},
+            "data_as_of": "2026-03-31",
+            "data_time": "2026-03-31 00:00",
+            "warnings": [],
+        }
+        with _tempdir() as tmp:
+            db = Path(tmp) / "agent.db"
+            sqlite3.connect(db).close()
+            with mock.patch(
+                "astock.agent.chart_service.load_chart_artifact",
+                return_value=payload,
+            ) as loader:
+                result = replay_figure(figure, db_path=db, out_dir=Path(tmp) / "exports")
+        self.assertTrue(result.ok, result.error)
+        self.assertEqual(loader.call_args.kwargs["version"], 3)
+        self.assertEqual(result.figure.artifact_version, 3)
+
+    def test_replay_notes_when_version_not_recorded(self) -> None:
+        figure = Figure(
+            step=0, tool="table_chart", html="<html></html>", artifact_id="art_legacy"
+        )
+        payload = {
+            "artifact_id": "art_legacy",
+            "version": 2,
+            "mode": "as_recorded",
+            "spec": {"version": 1, "kind": "bar"},
+            "html": "<html>legacy</html>",
+            "meta": {"warnings": []},
+            "data_as_of": "",
+            "data_time": "",
+            "warnings": [],
+        }
+        with _tempdir() as tmp:
+            db = Path(tmp) / "agent.db"
+            sqlite3.connect(db).close()
+            with mock.patch(
+                "astock.agent.chart_service.load_chart_artifact",
+                return_value=payload,
+            ):
+                result = replay_figure(figure, db_path=db, out_dir=Path(tmp) / "exports")
+        self.assertTrue(result.ok, result.error)
+        self.assertTrue(any("未标注版本" in note for note in result.notes))
+        self.assertIn("未标注版本", result.status)
+
+    def test_replay_reports_unusable_audit_db(self) -> None:
+        """库损坏或表结构不是 agent_* 时返回可读失败原因，不向外抛异常。"""
+        figure = Figure(
+            step=0, tool="table_chart", html="<html></html>", artifact_id="art_x"
+        )
+        with _tempdir() as tmp:
+            broken = Path(tmp) / "broken.db"
+            conn = sqlite3.connect(broken)
+            conn.execute("CREATE TABLE agent_runs (x INTEGER)")
+            conn.execute("CREATE TABLE agent_artifacts (y INTEGER)")
+            conn.commit()
+            conn.close()
+            result = replay_figure(figure, db_path=broken, out_dir=Path(tmp) / "e")
+            self.assertFalse(result.ok)
+            self.assertIn("审计库不可用", result.error)
+            self.assertIn("缺失输入", result.error)
+            self.assertIn("重放失败", result.status)
+
+            corrupt = Path(tmp) / "corrupt.db"
+            corrupt.write_bytes(b"this is not sqlite")
+            bad = replay_figure(figure, db_path=corrupt, out_dir=Path(tmp) / "e")
+            self.assertFalse(bad.ok)
+            self.assertIn("读取审计库失败", bad.error)
+            self.assertIn("缺失输入", bad.error)
+
+    def test_replay_failures_name_reason_and_missing_inputs(self) -> None:
+        figure = Figure(
+            step=0, tool="table_chart", html="<html></html>", artifact_id="art_missing"
+        )
+        with _tempdir() as tmp:
+            no_db = replay_figure(figure, db_path=None, out_dir=Path(tmp) / "e")
+            self.assertFalse(no_db.ok)
+            self.assertIn("db_path", no_db.error)
+            self.assertIn("缺失输入", no_db.error)
+            self.assertIn("重放失败", no_db.status)
+
+            absent = replay_figure(
+                figure, db_path=Path(tmp) / "none.db", out_dir=Path(tmp) / "e"
+            )
+            self.assertIn("审计库不存在", absent.error)
+
+            no_artifact_id = replay_figure(
+                Figure(step=0, tool="table_chart", html="<html></html>"),
+                db_path=None,
+                out_dir=Path(tmp) / "e",
+            )
+            self.assertIn("artifact_id", no_artifact_id.error)
+
+            db, root, _rendered, _real = self._chart(tmp)
+            unknown = replay_figure(
+                Figure(
+                    step=0,
+                    tool="table_chart",
+                    html="<html></html>",
+                    artifact_id="art_nope",
+                ),
+                db_path=db,
+                out_dir=Path(tmp) / "e",
+                root=root,
+            )
+            self.assertIn("审计库里没有该 artifact", unknown.error)
+            self.assertIn("缺失输入", unknown.error)
+
+    def test_replay_refuses_tampered_artifact(self) -> None:
+        from astock.agent.chart_service import artifact_file
+
+        with _tempdir() as tmp:
+            db, root, rendered, figure = self._chart(tmp)
+            html_file = Path(artifact_file(rendered, root=root))
+            html_file.write_text("<html>被篡改</html>", encoding="utf-8")
+            result = replay_figure(
+                figure, db_path=db, out_dir=Path(tmp) / "exports", root=root
+            )
+            self.assertFalse(result.ok)
+            self.assertIn("内容摘要校验失败", result.error)
+            self.assertIn("拒绝重放", result.error)
+            self.assertFalse(
+                (Path(tmp) / "exports" / f"{figure.artifact_id}.replay.html").exists()
+            )
+
+    def test_replay_copies_png_and_refuses_tampered_png(self) -> None:
+        from astock.agent import chart_service, store
+
+        with _tempdir() as tmp:
+            db = Path(tmp) / "agent.db"
+            conn = store.connect(db)
+            store.ensure_schema(conn)
+            png = Path(tmp) / "recorded.png"
+            png.write_bytes(b"png-bytes")
+            payload = {
+                "artifact_id": "art_png",
+                "version": 1,
+                "mode": "as_recorded",
+                "spec": {"version": 1, "kind": "bar"},
+                "html": "<html>png</html>",
+                "meta": {
+                    "png_path": str(png),
+                    "png_digest": hashlib.sha256(b"png-bytes").hexdigest(),
+                    "warnings": [],
+                },
+                "data_as_of": "2026-03-31",
+                "data_time": "2026-03-31 00:00",
+                "warnings": [],
+            }
+            figure = Figure(
+                step=0,
+                tool="table_chart",
+                html="<html>png</html>",
+                artifact_id="art_png",
+                artifact_version=1,
+                png_requested=True,
+            )
+            try:
+                with mock.patch.object(
+                    chart_service, "load_chart_artifact", return_value=payload
+                ):
+                    good = replay_figure(
+                        figure,
+                        db_path=db,
+                        out_dir=Path(tmp) / "exports",
+                        conn=conn,
+                    )
+                self.assertTrue(good.ok, good.error)
+                self.assertEqual(len(good.paths), 2)
+                self.assertEqual(Path(good.paths[1]).read_bytes(), b"png-bytes")
+
+                png.write_bytes(b"tampered")
+                with mock.patch.object(
+                    chart_service, "load_chart_artifact", return_value=payload
+                ):
+                    bad = replay_figure(
+                        figure,
+                        db_path=db,
+                        out_dir=Path(tmp) / "exports",
+                        conn=conn,
+                    )
+                self.assertTrue(bad.ok, bad.error)
+                self.assertIn("PNG 摘要与记录不一致", "；".join(bad.notes))
+                self.assertFalse(any(path.endswith(".png") for path in bad.paths))
+            finally:
+                conn.close()
 
 
 class CitationTests(unittest.TestCase):
@@ -990,6 +1343,7 @@ class UiBuilderTests(unittest.TestCase):
                     "chart_spec": {"version": 1, "kind": "bar"},
                     "artifact_id": "art_ui_table",
                     "artifact_path": "artifacts/art_ui_table.html",
+                    "artifact_version": 7,
                     "png_path": str(png),
                     "warnings": [],
                 },
@@ -1034,7 +1388,11 @@ class UiBuilderTests(unittest.TestCase):
         self.assertIn("plotly-ui-table", final[3])
         self.assertIn("查看图表 spec / 来源", final[3])
         self.assertIn("PNG：art_ui_table.png", final[3])
-        self.assertEqual(len(final), 7)
+        self.assertEqual(len(final), 9)
+        self.assertEqual(final[7], "")  # 正常图表没有降级说明
+        self.assertEqual(len(final[8]), 1)
+        self.assertEqual(final[8][0].artifact_id, "art_ui_table")
+        self.assertEqual(final[8][0].artifact_version, 7)
         exported = final[6]
         self.assertTrue(any(str(item).endswith("art_ui_table.html") for item in exported))
         self.assertTrue(any(str(item).endswith("art_ui_table.png") for item in exported))
@@ -1086,6 +1444,100 @@ class UiBuilderTests(unittest.TestCase):
         self.assertIn("未生成 PNG", final[5])
         self.assertEqual(final[5].count("（"), 1)
         self.assertEqual(final[5].count("）"), 1)
+        # 图仍然显示，同时单独的降级面板说明原因与缺失环境（验收 4）。
+        self.assertIn("<iframe", final[3])
+        self.assertIn("PNG 未导出", final[7])
+        self.assertIn("Chrome 启动超时", final[7])
+        self.assertIn("图表已生成，但导出降级", final[7])
+
+    def test_replay_button_restores_recorded_figure_without_rerun(self) -> None:
+        import gradio as gr
+
+        from astock.agent_chat_ui import build_agent_chat_tab
+
+        with _tempdir() as tmp:
+            db, root, rendered, figure = ReplayTests()._chart(Path(tmp))
+            export_root = Path(tmp) / "exports"
+
+            class ReplayController:
+                db_path = db
+
+                def model_banner(self) -> str:
+                    return "离线桩"
+
+                def interrupt(self) -> str:
+                    return ""
+
+                def new_session(self) -> None:
+                    return None
+
+            with mock.patch.dict(
+                os.environ, {"ASTOCK_AGENT_EXPORT_DIR": str(export_root)}
+            ):
+                with gr.Blocks():
+                    components = build_agent_chat_tab(
+                        controller=ReplayController(), artifact_root=root
+                    )
+                html, files, status, figures = components["replay_last"]([figure], [])
+                none = components["replay_last"]([], [])
+                replay_file = Path(files[0])
+                self.assertTrue(replay_file.is_file())
+
+        self.assertIn("<iframe", html)
+        self.assertIn("已按记录重放", status)
+        self.assertTrue(any(str(path).endswith(".replay.html") for path in files))
+        self.assertEqual(figures[-1].artifact_id, figure.artifact_id)
+        self.assertEqual(figures[-1].artifact_version, rendered.artifact_version)
+        self.assertIn("没有可重放的图表", none[2])
+        self.assertEqual(none[3], [])
+        self.assertIn("replay", components)
+
+    def test_replay_replaces_only_last_figure_and_keeps_other_exports(self) -> None:
+        """一轮多图时，重放只替换最后一张，其它图与既有下载项必须保留。"""
+        import gradio as gr
+
+        from astock.agent_chat_ui import build_agent_chat_tab
+
+        with _tempdir() as tmp:
+            db, root, _rendered, figure = ReplayTests()._chart(Path(tmp))
+            other = Figure(
+                step=0,
+                tool="kline",
+                html="<html><body>K</body></html>",
+                title="600519.SH 日线",
+                artifact_id="art_kline",
+            )
+            old_export = str(Path(tmp) / "exports" / "art_kline.html")
+
+            class ReplayController:
+                db_path = db
+
+                def model_banner(self) -> str:
+                    return "离线桩"
+
+                def interrupt(self) -> str:
+                    return ""
+
+                def new_session(self) -> None:
+                    return None
+
+            with mock.patch.dict(
+                os.environ, {"ASTOCK_AGENT_EXPORT_DIR": str(Path(tmp) / "exports")}
+            ):
+                with gr.Blocks():
+                    components = build_agent_chat_tab(
+                        controller=ReplayController(), artifact_root=root
+                    )
+                _html, files, status, figures = components["replay_last"](
+                    [other, figure], [old_export]
+                )
+
+        self.assertIn("已按记录重放", status)
+        self.assertEqual(len(figures), 2)
+        self.assertEqual(figures[0].artifact_id, "art_kline")
+        self.assertEqual(figures[1].artifact_id, figure.artifact_id)
+        self.assertIn(old_export, files)
+        self.assertTrue(any(str(path).endswith(".replay.html") for path in files))
 
     def test_kline_without_png_is_not_reported_as_export_degradation(self) -> None:
         """K 线不请求 PNG；状态栏/图注不能误报 kaleido/Chrome 降级。"""

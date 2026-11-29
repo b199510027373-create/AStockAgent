@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -9,7 +10,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
@@ -577,6 +578,7 @@ def _report_markdown(
     as_of: str,
     tradable_from: str = "",
     candidate_n: int = 0,
+    portfolio: dict | None = None,
 ) -> str:
     ai_items = {str(x.get("code")): x for x in (ai.get("items") or []) if isinstance(x, dict)}
     lines = [
@@ -615,6 +617,10 @@ def _report_markdown(
         if risks:
             lines.append("- **风险**：" + "；".join(str(x) for x in risks[:3]))
         lines.append("")
+
+    portfolio_section = _portfolio_markdown(portfolio, level=2)
+    if portfolio_section:
+        lines.extend(["", portfolio_section])
 
     risk_note = ai.get("risk_note") or "以上为量化+文本证据的初筛结果，不构成投资建议；需结合仓位、流动性和自身风险承受能力复核。"
     lines.extend(
@@ -695,6 +701,7 @@ def _save(
     diagnostics: dict | None = None,
     report_md: str = "",
     status_line: str = "",
+    portfolio: dict | None = None,
 ) -> tuple[str, str]:
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     table = pd.DataFrame(
@@ -799,6 +806,9 @@ def _save(
             for code, items in evidence_map.items()
         },
     }
+    if portfolio:
+        # 组合层与推荐同 run 落盘：权重、约束、换手成本与净值都从这一份 JSON 追溯。
+        payload["portfolio"] = portfolio
     payload = _clean_json(payload)
     # 写盘前过 RecommendationRun 契约（DATA-01：schema_version=2、必填字段、
     # 证据字段、无 NaN）；失败抛 ContractError，不再静默产出残缺 JSON 或空结果。
@@ -832,6 +842,1282 @@ def _pick_diverse(rows: list[dict], n: int, max_per_industry: int = 2) -> list[d
         if len(picked) >= n:
             return picked
     return picked
+
+
+# ---------------------------------------------------------------------------
+# 组合层（约束型）：波动率目标 / 行业 / 市值 / beta / 单票上限 / 换手与成本
+#
+# 口径（plan-20261128-003）：
+# 1. 只做约束型组合——等权起点 + 上限裁剪 + beta 区间平移 + 波动率目标缩放 +
+#    换手上限混合；不引入均值方差 / 风险平价优化器（不依赖 scipy.optimize，
+#    也不解二次规划）。先把约束做对。
+# 2. 输入是上游 TopN 的有序列表，组合层只改权重，不重排、不改成员；
+#    weights 的输出顺序与输入一致，便于和 table / items_detail 逐行对齐。
+# 3. holdings / cov / previous_weights / params 与最终权重一起写入 run JSON，
+#    replay_portfolio() 用同一份 inputs 可复算同一组权重与 digest。
+# ---------------------------------------------------------------------------
+
+PORTFOLIO_VERSION = 1
+_TRADING_DAYS = 252
+
+
+@dataclass(frozen=True)
+class PortfolioParams:
+    """组合层参数：全部为显式常量，随 run 一起落盘以便复现。"""
+
+    vol_target: float = 0.15
+    vol_lookback: int = 60
+    beta_lookback: int = 120
+    single_name_cap: float = 0.20
+    industry_cap: float = 0.40
+    small_cap_cap: float = 0.30
+    small_cap_threshold: float = 500_000.0  # 万元，约 50 亿
+    large_cap_threshold: float = 2_000_000.0  # 万元，约 200 亿
+    beta_lo: float = 0.80
+    beta_hi: float = 1.20
+    max_turnover: float = 0.30
+    cost_bps: float = 10.0
+    max_gross: float = 1.00
+
+    def as_dict(self) -> dict:
+        return asdict(self)
+
+
+def _pf_num(value) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _round6(value) -> float:
+    number = _pf_num(value)
+    return 0.0 if number is None else round(number, 6)
+
+
+def _pf_pct(value) -> str:
+    number = _pf_num(value)
+    return "—" if number is None else f"{number * 100:.2f}%"
+
+
+def _pf_ratio(value) -> str:
+    number = _pf_num(value)
+    return "—" if number is None else f"{number:.2f}"
+
+
+def _pf_bp(value: float | None) -> str:
+    number = _pf_num(value)
+    return "—" if number is None else f"{number * 10000:.1f}bp"
+
+
+def _pf_amount(value) -> str:
+    number = _pf_num(value)
+    return "—" if number is None else f"{number:,.0f}"
+
+
+def resolve_portfolio_params(overrides: dict | None = None) -> PortfolioParams:
+    """把（可能来自旧 JSON 或页面输入的）参数收敛到可计算范围。"""
+    raw = dict(overrides or {})
+    base = PortfolioParams()
+
+    def pick(key: str, fallback: float, lo: float, hi: float) -> float:
+        value = _pf_num(raw.get(key))
+        return float(min(hi, max(lo, fallback if value is None else value)))
+
+    def pick_int(key: str, fallback: int, lo: int, hi: int) -> int:
+        value = _pf_num(raw.get(key))
+        return int(min(hi, max(lo, fallback if value is None else round(value))))
+
+    band = raw.get("beta_band")
+    if isinstance(band, (list, tuple)) and len(band) == 2:
+        lo_raw, hi_raw = _pf_num(band[0]), _pf_num(band[1])
+    else:
+        lo_raw, hi_raw = _pf_num(raw.get("beta_lo")), _pf_num(raw.get("beta_hi"))
+    beta_lo = base.beta_lo if lo_raw is None else max(0.05, lo_raw)
+    beta_hi = base.beta_hi if hi_raw is None else hi_raw
+    if beta_hi <= beta_lo:
+        beta_hi = beta_lo + 0.05
+    return PortfolioParams(
+        vol_target=pick("vol_target", base.vol_target, 0.01, 1.0),
+        vol_lookback=pick_int("vol_lookback", base.vol_lookback, 20, 252),
+        beta_lookback=pick_int("beta_lookback", base.beta_lookback, 20, 252),
+        single_name_cap=pick("single_name_cap", base.single_name_cap, 0.01, 1.0),
+        industry_cap=pick("industry_cap", base.industry_cap, 0.01, 1.0),
+        small_cap_cap=pick("small_cap_cap", base.small_cap_cap, 0.01, 1.0),
+        small_cap_threshold=pick("small_cap_threshold", base.small_cap_threshold, 0.0, 1e12),
+        large_cap_threshold=pick("large_cap_threshold", base.large_cap_threshold, 0.0, 1e12),
+        beta_lo=beta_lo,
+        beta_hi=beta_hi,
+        max_turnover=pick("max_turnover", base.max_turnover, 0.0, 1.0),
+        cost_bps=pick("cost_bps", base.cost_bps, 0.0, 200.0),
+        max_gross=pick("max_gross", base.max_gross, 0.0, 1.0),
+    )
+
+
+def cap_bucket(total_mv, params: PortfolioParams) -> str:
+    """市值档：small / mid / large / unknown（缺市值时不猜测）。"""
+    cap = _pf_num(total_mv)
+    if cap is None or cap <= 0:
+        return "unknown"
+    if cap < params.small_cap_threshold:
+        return "small"
+    if cap < params.large_cap_threshold:
+        return "mid"
+    return "large"
+
+
+def _weights_differ(left: dict[str, float], right: dict[str, float], eps: float = 1e-9) -> bool:
+    keys = set(left) | set(right)
+    return any(abs(left.get(k, 0.0) - right.get(k, 0.0)) > eps for k in keys)
+
+
+def _cap_single_name(weights: dict[str, float], cap: float) -> dict[str, float]:
+    """单票上限：超限部分按剩余空间比例再分配，全满时留现金。"""
+    out = dict(weights)
+    for _ in range(64):
+        over = [code for code, weight in out.items() if weight > cap + 1e-12]
+        if not over:
+            break
+        freed = 0.0
+        for code in over:
+            freed += out[code] - cap
+            out[code] = cap
+        room = {code: cap - weight for code, weight in out.items() if weight < cap - 1e-12}
+        total_room = sum(room.values())
+        if total_room <= 1e-12:
+            break
+        add = min(freed, total_room)
+        for code, remainder in room.items():
+            out[code] += add * (remainder / total_room)
+    return out
+
+
+def _cap_groups(
+    weights: dict[str, float],
+    group_of: dict[str, str],
+    group_caps: dict[str, float],
+    single_cap: float,
+    *,
+    block_of: dict[str, str] | None = None,
+    block_caps: dict[str, float] | None = None,
+) -> dict[str, float]:
+    """分组上限（行业 / 市值档）：超额部分按剩余空间分给组外股票。
+
+    block_of/block_caps 给出第二维上限（例如裁剪行业时同时受小市值档约束）：
+    接收方只会拿到“两维都放得下”的权重，避免裁剪一维时撑破另一维。
+    """
+    out = dict(weights)
+    for _ in range(64):
+        totals: dict[str, float] = {}
+        block_totals: dict[str, float] = {}
+        for code, weight in out.items():
+            group = group_of.get(code, "")
+            totals[group] = totals.get(group, 0.0) + weight
+            if block_of is not None:
+                block = block_of.get(code, "")
+                block_totals[block] = block_totals.get(block, 0.0) + weight
+        over = [
+            group
+            for group, total in totals.items()
+            if total > group_caps.get(group, math.inf) + 1e-12
+        ]
+        if not over:
+            break
+        moved = False
+        for group in sorted(over):
+            cap = group_caps[group]
+            scale = cap / totals[group]
+            freed = 0.0
+            for code in [c for c in out if group_of.get(c, "") == group and out[c] > 1e-12]:
+                new_weight = out[code] * scale
+                freed += out[code] - new_weight
+                out[code] = new_weight
+            if freed <= 1e-12:
+                continue
+            room: dict[str, float] = {}
+            block_room: dict[str, float] = {}
+            for code, weight in out.items():
+                if group_of.get(code, "") == group or weight >= single_cap - 1e-12:
+                    continue
+                limit = single_cap - weight
+                if block_of is not None and block_caps is not None:
+                    block = block_of.get(code, "")
+                    block_cap = block_caps.get(block, math.inf)
+                    if not math.isinf(block_cap):
+                        if block not in block_room:
+                            block_room[block] = max(0.0, block_cap - block_totals.get(block, 0.0))
+                        limit = min(limit, block_room[block])
+                if limit > 1e-12:
+                    room[code] = limit
+            total_room = sum(room.values())
+            if total_room <= 1e-12:
+                continue
+            add = min(freed, total_room)
+            shares = {code: add * (limit / total_room) for code, limit in room.items()}
+            # 同一 block 的多个接收方共用一份余量：按 block 压缩后再落权重，避免重复使用额度。
+            blocks: dict[str, str] = block_of if block_of is not None else {}
+            for block, left in block_room.items():
+                block_alloc = sum(
+                    share for code, share in shares.items() if blocks.get(code, "") == block
+                )
+                if block_alloc > left + 1e-12 and block_alloc > 0:
+                    factor = left / block_alloc
+                    for code, share in shares.items():
+                        if blocks.get(code, "") == block:
+                            shares[code] = share * factor
+            for code, share in shares.items():
+                out[code] += share
+            moved = True
+        if not moved:
+            break
+    return out
+
+
+def _weighted_beta(weights: dict[str, float], betas: dict[str, float | None]) -> float | None:
+    total = 0.0
+    weighted = 0.0
+    for code, weight in weights.items():
+        if weight <= 0:
+            continue
+        beta = _pf_num(betas.get(code))
+        if beta is None:
+            continue
+        weighted += weight * beta
+        total += weight
+    return weighted / total if total > 1e-12 else None
+
+
+def _shift_beta(
+    weights: dict[str, float],
+    betas: dict[str, float | None],
+    lo: float,
+    hi: float,
+    single_cap: float,
+) -> dict[str, float]:
+    """beta 区间：从高 beta 股票向低 beta 股票平移权重（反向同理）。
+
+    只平移有 beta 的个票：缺失 beta 的权重保持不变（与报告口径一致，不按 1.0 顶替）。
+    """
+    out = dict(weights)
+    known = {
+        code: value
+        for code, value in ((code, _pf_num(betas.get(code))) for code in out)
+        if value is not None
+    }
+    if len(known) < 2:
+        return out
+    ordered = sorted(known, key=lambda code: (known[code], code))
+    for _ in range(128):
+        beta_now = _weighted_beta(out, betas)
+        if beta_now is None or lo - 1e-9 <= beta_now <= hi + 1e-9:
+            break
+        if beta_now > hi:
+            donors = list(reversed(ordered))
+            receivers = ordered
+            gap = beta_now - hi
+        else:
+            donors = ordered
+            receivers = list(reversed(ordered))
+            gap = lo - beta_now
+        donor = next((code for code in donors if out[code] > 1e-12), None)
+        if donor is None:
+            break
+        receiver = next(
+            (
+                code
+                for code in receivers
+                if code != donor
+                and known[code] != known[donor]
+                and out[code] < single_cap - 1e-12
+            ),
+            None,
+        )
+        if receiver is None:
+            break
+        spread = abs(known[donor] - known[receiver])
+        if spread <= 1e-12:
+            break
+        amount = min(gap / spread, out[donor], single_cap - out[receiver])
+        if amount <= 1e-12:
+            break
+        out[donor] -= amount
+        out[receiver] += amount
+    return out
+
+
+def _cap_breaches(
+    weights: dict[str, float],
+    industry_of: dict[str, str],
+    bucket_of: dict[str, str],
+    params: PortfolioParams,
+) -> list[str]:
+    """硬上限终检：单票 / 行业 / 小市值档越界项（beta 是软约束，单独记录）。"""
+    breaches: list[str] = []
+    industries: dict[str, float] = {}
+    small = 0.0
+    for code, weight in weights.items():
+        if weight <= 1e-9:
+            continue
+        if weight > params.single_name_cap + 1e-6:
+            breaches.append(f"single_name:{code}")
+        industry = industry_of.get(code, "")
+        industries[industry] = industries.get(industry, 0.0) + weight
+        if bucket_of.get(code, "") == "small":
+            small += weight
+    for industry, total in sorted(industries.items()):
+        if total > params.industry_cap + 1e-6:
+            breaches.append(f"industry:{industry}")
+    if small > params.small_cap_cap + 1e-6:
+        breaches.append("market_cap:small")
+    return breaches
+
+
+def _apply_constraints(
+    weights: dict[str, float],
+    industry_of: dict[str, str],
+    bucket_of: dict[str, str],
+    betas: dict[str, float | None],
+    params: PortfolioParams,
+) -> tuple[dict[str, float], dict[str, bool], list[str]]:
+    """单票 → 行业 → 市值档 → beta 交替裁剪；末尾压实硬上限并返回越界项。"""
+    current = dict(weights)
+    binding = {"single_name": False, "industry": False, "market_cap": False, "beta": False}
+    industry_caps = dict.fromkeys(set(industry_of.values()), params.industry_cap)
+    small_caps = {"small": params.small_cap_cap}
+
+    def _cap_industry(state: dict[str, float]) -> dict[str, float]:
+        # 行业裁剪时接收方同时受小市值档剩余空间限制，避免拆东墙补西墙。
+        return _cap_groups(
+            state,
+            industry_of,
+            industry_caps,
+            params.single_name_cap,
+            block_of=bucket_of,
+            block_caps=small_caps,
+        )
+
+    def _cap_small(state: dict[str, float]) -> dict[str, float]:
+        return _cap_groups(
+            state,
+            bucket_of,
+            small_caps,
+            params.single_name_cap,
+            block_of=industry_of,
+            block_caps=industry_caps,
+        )
+
+    for _ in range(6):
+        start = dict(current)
+        current = _cap_single_name(current, params.single_name_cap)
+        binding["single_name"] = binding["single_name"] or _weights_differ(start, current)
+        step_start = dict(current)
+        current = _cap_industry(current)
+        binding["industry"] = binding["industry"] or _weights_differ(step_start, current)
+        step_start = dict(current)
+        current = _cap_small(current)
+        binding["market_cap"] = binding["market_cap"] or _weights_differ(step_start, current)
+        step_start = dict(current)
+        current = _shift_beta(current, betas, params.beta_lo, params.beta_hi, params.single_name_cap)
+        binding["beta"] = binding["beta"] or _weights_differ(step_start, current)
+        if not _weights_differ(start, current):
+            break
+    # 硬上限必须最终成立：beta 平移/换手混合都可能把权重推回上限之外。
+    for _ in range(4):
+        before = dict(current)
+        current = _cap_single_name(current, params.single_name_cap)
+        current = _cap_industry(current)
+        current = _cap_small(current)
+        if not _weights_differ(before, current):
+            break
+    return current, binding, _cap_breaches(current, industry_of, bucket_of, params)
+
+
+def _risk_stats(
+    weights: dict[str, float],
+    cov: pd.DataFrame | None,
+    vols: dict[str, float | None],
+) -> tuple[float | None, str, list[str]]:
+    """组合年化波动率：(sigma, 模型, 缺失波动率的代码)。
+
+    协方差完整时用协方差；否则退化为对角（各票独立）。缺失个票的波动率不再当作 0：
+    全部缺失返回 (None, "unavailable")，部分缺失返回可用个票的下界并标 "partial"。
+    """
+    codes = [code for code, weight in weights.items() if weight > 0]
+    if not codes:
+        return None, "none", []
+    if cov is not None and all(code in cov.index and code in cov.columns for code in codes):
+        sub = cov.loc[codes, codes]
+        if not sub.isna().to_numpy().any():
+            vector = np.array([weights[code] for code in codes], dtype=float)
+            variance = float(vector @ sub.to_numpy(dtype=float) @ vector)
+            return math.sqrt(max(variance, 0.0)), "covariance", []
+    missing = [code for code in codes if _pf_num(vols.get(code)) is None]
+    present = [code for code in codes if code not in missing]
+    if not present:
+        return None, "unavailable", missing
+    variance = sum(
+        (weights[code] * float(_pf_num(vols[code]) or 0.0)) ** 2 for code in present
+    )
+    return math.sqrt(max(variance, 0.0)), ("partial" if missing else "diagonal"), missing
+
+
+def _apply_vol_target(
+    weights: dict[str, float],
+    params: PortfolioParams,
+    cov: pd.DataFrame | None,
+    vols: dict[str, float | None],
+) -> dict:
+    """波动率目标：只向下缩放，不加杠杆；被换手上限拉回后可能高于目标。"""
+    gross = sum(weight for weight in weights.values() if weight > 0)
+    sigma, _, missing_vol = _risk_stats(weights, cov, vols)
+    scale = 1.0
+    if sigma is not None and sigma > 0:
+        scale = min(scale, params.vol_target / sigma)
+    if gross > 0:
+        scale = min(scale, params.max_gross / gross)
+    scaled = dict(weights) if scale >= 1.0 else {code: weight * scale for code, weight in weights.items()}
+    sigma_after, model_after, missing_after = _risk_stats(scaled, cov, vols)
+    breached = bool(
+        sigma_after is not None and sigma_after > params.vol_target * (1 + 1e-6)
+    )
+    return {
+        "weights": scaled,
+        "risk_model": model_after,
+        "vol_missing": sorted(set(missing_vol) | set(missing_after)),
+        "sigma_before_scale": None if sigma is None else round(sigma, 6),
+        "sigma_after": None if sigma_after is None else round(sigma_after, 6),
+        "scale": round(scale, 6),
+        "vol_breached": breached,
+    }
+
+
+def _previous_map(previous_weights: dict[str, float] | None) -> dict[str, float]:
+    return {
+        str(code): number
+        for code, value in (previous_weights or {}).items()
+        if (number := _pf_num(value)) is not None
+    }
+
+
+def _blend_toward_previous(
+    target: dict[str, float],
+    previous_weights: dict[str, float] | None,
+    params: PortfolioParams,
+) -> tuple[dict[str, float], float, bool]:
+    """换手上限：只在当前 TopN 成员内做凸组合，成员始终由上游推荐决定。"""
+    previous = _previous_map(previous_weights)
+    base = {code: float(previous.get(code, 0.0)) for code in target}
+    traded_target = sum(abs(target[code] - base[code]) for code in target)
+    traded_target += sum(
+        abs(weight) for code, weight in previous.items() if code not in target
+    )
+    one_way_target = 0.5 * traded_target
+    capped = bool(previous) and one_way_target > params.max_turnover + 1e-12
+    alpha = params.max_turnover / one_way_target if capped and one_way_target > 0 else 1.0
+    blended = {code: base[code] + alpha * (target[code] - base[code]) for code in target}
+    return blended, alpha, capped
+
+
+def _turnover_stats(
+    final: dict[str, float],
+    previous_weights: dict[str, float] | None,
+    params: PortfolioParams,
+    target: dict[str, float],
+    *,
+    alpha: float,
+    capped: bool,
+    forced: bool,
+    previous_run_id: str | None = None,
+    previous_data_as_of: str | None = None,
+) -> dict:
+    """按最终权重结算换手与成本（换手上限被硬约束推翻时如实记为 relaxed）。"""
+    previous = _previous_map(previous_weights)
+    codes = list(dict.fromkeys([*final, *target, *previous]))
+
+    def _one_way(weights: dict[str, float]) -> tuple[float, float]:
+        traded = sum(
+            abs(float(weights.get(code, 0.0)) - float(previous.get(code, 0.0)))
+            for code in codes
+        )
+        return traded, 0.5 * traded
+
+    traded_target, one_way_target = _one_way(target)
+    traded, one_way = _one_way(final)
+    if one_way > params.max_turnover + 1e-12 and capped:
+        status = "relaxed"
+    elif capped:
+        status = "capped"
+    else:
+        status = "ok"
+    return {
+        "previous_available": bool(previous),
+        "previous_run_id": previous_run_id if previous else None,
+        "previous_data_as_of": previous_data_as_of if previous else None,
+        "one_way_target": round(one_way_target, 6),
+        "one_way": round(one_way, 6),
+        "traded_notional": round(traded, 6),
+        "cost_pct": round(traded * params.cost_bps / 10_000.0, 6),
+        "cost_target_pct": round(traded_target * params.cost_bps / 10_000.0, 6),
+        "capped": capped,
+        "forced_by_constraints": forced,
+        "blend_alpha": round(alpha, 6),
+        "max_turnover": params.max_turnover,
+        "cost_bps": params.cost_bps,
+        "dropped_codes": sorted(code for code in previous if code not in target),
+        "status": status,
+        "basis": "previous_run" if previous else "cash",
+    }
+
+
+def _exposures(
+    weights: dict[str, float],
+    params: PortfolioParams,
+    betas: dict[str, float | None],
+    vols: dict[str, float | None],
+    cov: pd.DataFrame | None,
+    industry_of: dict[str, str],
+    bucket_of: dict[str, str],
+) -> dict:
+    positive = {code: float(weight) for code, weight in weights.items() if weight > 1e-9}
+    gross = sum(positive.values())
+    industries: dict[str, float] = {}
+    buckets: dict[str, float] = {}
+    for code, weight in positive.items():
+        group = industry_of.get(code) or "其他"
+        industries[group] = industries.get(group, 0.0) + weight
+        bucket = bucket_of.get(code) or "unknown"
+        buckets[bucket] = buckets.get(bucket, 0.0) + weight
+    sigma, model, vol_missing = _risk_stats(positive, cov, vols)
+    beta = _weighted_beta(positive, betas)
+    top_industry = max(industries.items(), key=lambda item: item[1]) if industries else ("", 0.0)
+    return {
+        "gross": _round6(gross),
+        "cash": _round6(max(0.0, 1.0 - gross)),
+        "names": len(positive),
+        "max_name": _round6(max(positive.values())) if positive else 0.0,
+        "vol": None if sigma is None else _round6(sigma),
+        "vol_target": params.vol_target,
+        "beta": None if beta is None else _round6(beta),
+        "top_industry": {"name": top_industry[0], "weight": _round6(top_industry[1])},
+        "industries": {key: _round6(value) for key, value in sorted(industries.items())},
+        "cap_buckets": {key: _round6(value) for key, value in sorted(buckets.items())},
+        "risk_model": model,
+        "vol_missing": sorted(vol_missing),
+    }
+
+
+def _cov_digest(cov: pd.DataFrame | None, codes: list[str]) -> dict[str, dict[str, float | None]]:
+    """协方差快照：始终输出 codes × codes 全矩阵，缺失行列与 NaN 都记 null。
+
+    不能只输出 cov 实际拥有的行列：replay 会按 holdings 重建完整矩阵并补 null，
+    快照若是子集就会出现“整行整列 null 多出来”，digest 不可复现。
+    """
+    if cov is None:
+        return {}
+    out: dict[str, dict[str, float | None]] = {}
+    for left in codes:
+        row: dict[str, float | None] = {}
+        for right in codes:
+            number = None
+            if left in cov.index and right in cov.columns:
+                number = _pf_num(cov.loc[left, right])
+            row[right] = None if number is None else round(number, 8)
+        out[left] = row
+    return out
+
+
+def build_portfolio(
+    holdings: list[dict],
+    *,
+    params: dict | None = None,
+    cov: pd.DataFrame | None = None,
+    previous_weights: dict[str, float] | None = None,
+    previous_run_id: str | None = None,
+    previous_data_as_of: str | None = None,
+) -> dict:
+    """约束型组合：输入 TopN 有序列表，输出可复算的权重与约束证据。
+
+    holdings 每项：{code, name, industry, total_mv, vol, beta, rank?}；
+    cov 为年化协方差矩阵（缺失时退化为对角波动率）；previous_weights 为上一批组合权重，
+    previous_run_id/previous_data_as_of 记录换手基准来自哪一批，便于追溯与复算。
+    """
+    resolved = resolve_portfolio_params(params)
+    items = [item for item in holdings if isinstance(item, dict) and item.get("code")]
+    codes = [str(item["code"]) for item in items]
+    names = {str(item["code"]): str(item.get("name") or item["code"]) for item in items}
+    industry_of = {
+        str(item["code"]): str(item.get("industry") or "其他") for item in items
+    }
+    total_mv = {str(item["code"]): _pf_num(item.get("total_mv")) for item in items}
+    bucket_of = {code: cap_bucket(total_mv.get(code), resolved) for code in codes}
+    vols = {str(item["code"]): _pf_num(item.get("vol")) for item in items}
+    betas = {str(item["code"]): _pf_num(item.get("beta")) for item in items}
+    ranks = {
+        str(item["code"]): item.get("rank") if item.get("rank") is not None else index + 1
+        for index, item in enumerate(items)
+    }
+    beta_missing = [code for code in codes if betas.get(code) is None]
+
+    equal = {code: (1.0 / len(codes) if codes else 0.0) for code in codes}
+    exposures_before = _exposures(
+        equal, resolved, betas, vols, cov, industry_of, bucket_of
+    )
+
+    constrained, binding, breaches = _apply_constraints(
+        equal, industry_of, bucket_of, betas, resolved
+    )
+    vol_state = _apply_vol_target(constrained, resolved, cov, vols)
+    target = vol_state["weights"]
+    blended, alpha, capped = _blend_toward_previous(target, previous_weights, resolved)
+    final = blended
+    forced = False
+    if capped:
+        # 硬约束优先：换手混合把权重推回上限之外时重新裁剪，成本按实际成交结算。
+        rechecked, rebound, rebreaches = _apply_constraints(
+            blended, industry_of, bucket_of, betas, resolved
+        )
+        if _weights_differ(rechecked, blended):
+            final = rechecked
+            forced = True
+            breaches = rebreaches
+            binding = {**binding, **{key: value for key, value in rebound.items() if value}}
+    final = {code: weight for code, weight in final.items() if weight > 1e-9}
+    turnover = _turnover_stats(
+        final,
+        previous_weights,
+        resolved,
+        target,
+        alpha=alpha,
+        capped=capped,
+        forced=forced,
+        previous_run_id=previous_run_id,
+        previous_data_as_of=previous_data_as_of,
+    )
+    exposures_after = _exposures(final, resolved, betas, vols, cov, industry_of, bucket_of)
+
+    rows = []
+    for code in codes:
+        rows.append(
+            {
+                "code": code,
+                "name": names[code],
+                "industry": industry_of[code],
+                "rank": ranks[code],
+                "weight": _round6(final.get(code, 0.0)),
+                "vol": None if vols.get(code) is None else _round6(vols[code]),
+                "beta": None if betas.get(code) is None else _round6(betas[code]),
+                "total_mv": None if total_mv.get(code) is None else _round6(total_mv[code]),
+                "cap_bucket": bucket_of[code],
+            }
+        )
+
+    inputs = {
+        "holdings": [
+            {
+                "code": str(item["code"]),
+                "name": names[str(item["code"])],
+                "industry": industry_of[str(item["code"])],
+                "rank": ranks[str(item["code"])],
+                "total_mv": total_mv.get(str(item["code"])),
+                "vol": vols.get(str(item["code"])),
+                "beta": betas.get(str(item["code"])),
+            }
+            for item in items
+        ],
+        "cov": _cov_digest(cov, codes),
+        "previous_weights": {
+            str(code): number
+            for code, value in (previous_weights or {}).items()
+            if (number := _pf_num(value)) is not None
+        },
+        "previous_run_id": previous_run_id,
+        "previous_data_as_of": previous_data_as_of,
+        "risk_model": vol_state["risk_model"],
+    }
+    weight_map = {row["code"]: row["weight"] for row in rows}
+    digest_payload = {
+        "params": resolved.as_dict(),
+        "holdings": inputs["holdings"],
+        "cov": inputs["cov"],
+        "previous_weights": inputs["previous_weights"],
+        "weights": weight_map,
+    }
+    digest = "pf_" + hashlib.sha1(
+        json.dumps(digest_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()[:12]
+
+    beta_after = exposures_after.get("beta")
+    beta_in_band = bool(
+        beta_after is not None
+        and resolved.beta_lo - 1e-6 <= float(beta_after) <= resolved.beta_hi + 1e-6
+    )
+    # 缺失与越界必须分开披露：只报 partial 会把“beta 已越出区间”藏起来。
+    if beta_after is None:
+        beta_status = "unavailable"
+    elif not beta_in_band:
+        beta_status = "relaxed"
+    elif beta_missing:
+        beta_status = "partial"
+    else:
+        beta_status = "ok"
+    final_vol = exposures_after.get("vol")
+    vol_model = exposures_after.get("risk_model")
+    if final_vol is None:
+        vol_status = "unavailable"
+    elif vol_state["vol_breached"] or float(final_vol) > resolved.vol_target + 1e-6:
+        vol_status = "breached"
+    elif vol_model == "partial":
+        vol_status = "partial"
+    else:
+        vol_status = "ok"
+    unknown_buckets = [code for code in codes if bucket_of[code] == "unknown"]
+    if not unknown_buckets:
+        cap_status = "ok"
+    elif len(unknown_buckets) == len(codes):
+        cap_status = "unavailable"
+    else:
+        cap_status = "partial"
+    constraints = {
+        "limits": {
+            "vol_target": resolved.vol_target,
+            "single_name_cap": resolved.single_name_cap,
+            "industry_cap": resolved.industry_cap,
+            "small_cap_cap": resolved.small_cap_cap,
+            "small_cap_threshold": resolved.small_cap_threshold,
+            "large_cap_threshold": resolved.large_cap_threshold,
+            "beta_band": [resolved.beta_lo, resolved.beta_hi],
+            "max_turnover": resolved.max_turnover,
+            "cost_bps": resolved.cost_bps,
+            "max_gross": resolved.max_gross,
+        },
+        "binding": binding,
+        "status": {
+            "market_cap": cap_status,
+            "beta": beta_status,
+            "vol_target": vol_status,
+            "turnover": turnover["status"],
+            "hard_caps": "relaxed" if breaches else "ok",
+            "risk_model": vol_state["risk_model"],
+            "cash": "constraints_bind" if exposures_after["cash"] > 1e-6 else "fully_invested",
+        },
+        "beta_missing": beta_missing,
+        "beta_in_band": beta_in_band,
+        "cap_unknown": unknown_buckets,
+        "vol_missing": exposures_after.get("vol_missing") or [],
+        "breaches": breaches,
+        "beta_portfolio": beta_after,
+    }
+    notes = [
+        (
+            "约束型组合：等权起点 + 单票/行业/市值档上限裁剪 + beta 区间平移 + 波动率目标缩放 + "
+            "换手上限混合；不使用均值方差或风险平价优化器。"
+        ),
+        (
+            "波动率目标只向下缩放（不加杠杆）；缺失波动率历史时不按 0 处理：全部缺失记 "
+            "vol_target=unavailable，部分缺失按可用个票估算（下界）并记 partial。"
+        ),
+        (
+            "硬约束优先于换手：换手混合把权重推回单票/行业/市值上限之外时会重新裁剪，"
+            "实际换手超过 max_turnover 时 constraints.status.turnover 记为 relaxed；"
+            "硬上限终检越界项写在 constraints.breaches 并记 hard_caps=relaxed。"
+        ),
+        (
+            "权重按上游 TopN 顺序输出，组合层不重排、不改成员；为满足约束允许降为 0 权重并留现金。"
+        ),
+    ]
+    return {
+        "version": PORTFOLIO_VERSION,
+        "params": resolved.as_dict(),
+        "constraints": constraints,
+        "weights": rows,
+        "exposures": {"before": exposures_before, "after": exposures_after},
+        "turnover": turnover,
+        "volatility": {
+            "sigma_after_constraints": vol_state["sigma_before_scale"],
+            "sigma_after_scale": vol_state["sigma_after"],
+            "scale": vol_state["scale"],
+            "target": resolved.vol_target,
+        },
+        "digest": digest,
+        "inputs": inputs,
+        "notes": notes,
+    }
+
+
+def _cov_value(cov_raw: dict, left: str, right: str) -> float:
+    """把落盘的协方差快照还原成数值：null/缺失还原为 NaN，保持原风险模型判定。"""
+    row = cov_raw.get(left)
+    value = row.get(right) if isinstance(row, dict) else None
+    number = _pf_num(value)
+    return math.nan if number is None else number
+
+
+def replay_portfolio(portfolio: dict) -> dict:
+    """用落盘的 inputs/params 复算组合，供审计验证 digest 与权重可复现。"""
+    inputs = portfolio.get("inputs") or {}
+    holdings = inputs.get("holdings") or []
+    codes = [str(item.get("code")) for item in holdings if isinstance(item, dict) and item.get("code")]
+    cov_raw = inputs.get("cov") or {}
+    cov = None
+    if cov_raw and codes:
+        cov = pd.DataFrame(
+            [
+                [_cov_value(cov_raw, left, right) for right in codes]
+                for left in codes
+            ],
+            index=codes,
+            columns=codes,
+            dtype=float,
+        )
+    return build_portfolio(
+        holdings,
+        params=portfolio.get("params"),
+        cov=cov,
+        previous_weights=inputs.get("previous_weights"),
+        previous_run_id=inputs.get("previous_run_id"),
+        previous_data_as_of=inputs.get("previous_data_as_of"),
+    )
+
+
+def _close_returns(frame: pd.DataFrame | None, lookback: int) -> pd.Series | None:
+    if frame is None or getattr(frame, "empty", True):
+        return None
+    if "trade_date" not in frame.columns or "close" not in frame.columns:
+        return None
+    data = frame[["trade_date", "close"]].copy()
+    data["trade_date"] = pd.to_datetime(data["trade_date"])
+    data = data.dropna().sort_values("trade_date").drop_duplicates("trade_date")
+    series = data.set_index("trade_date")["close"].astype(float).pct_change()
+    series = series.replace([np.inf, -np.inf], np.nan).dropna()
+    if series.empty:
+        return None
+    return series.tail(int(lookback)) if lookback > 0 else series
+
+
+def _covariance(returns: dict[str, pd.Series], lookback: int) -> pd.DataFrame | None:
+    usable = {code: series for code, series in returns.items() if series is not None and len(series) >= 20}
+    if len(usable) < 2:
+        return None
+    frame = pd.DataFrame(usable).tail(int(lookback))
+    if len(frame.dropna(how="all")) < 20:
+        return None
+    cov = frame.cov(min_periods=20)
+    if cov.to_numpy(dtype=float).size == 0 or np.isnan(cov.to_numpy(dtype=float)).all():
+        return None
+    return cov * _TRADING_DAYS
+
+
+def _beta_vs(series: pd.Series | None, benchmark: pd.Series | None) -> float | None:
+    if series is None or benchmark is None or series.empty or benchmark.empty:
+        return None
+    joined = pd.concat([series.rename("stock"), benchmark.rename("bench")], axis=1).dropna()
+    if len(joined) < 30:
+        return None
+    variance = float(joined["bench"].var(ddof=1))
+    if variance <= 0:
+        return None
+    return float(joined["stock"].cov(joined["bench"]) / variance)
+
+
+def _index_returns(as_of: str, lookback: int) -> pd.Series | None:
+    try:
+        end = pd.Timestamp(as_of)
+        start = end - pd.Timedelta(days=int(max(lookback, 20) * 2) + 30)
+        frame = load_index_daily("000300.SH", start=start, end=end)
+    except Exception:  # noqa: BLE001 - 基准缺失时 beta 与基准净值降级，不阻断组合生成
+        return None
+    return _close_returns(frame, int(lookback))
+
+
+def _market_caps(as_of: str) -> tuple[dict[str, float], str]:
+    try:
+        from .pit import _caps_on
+
+        caps = _caps_on(as_of)
+    except Exception:  # noqa: BLE001 - 市值缓存/数据源不可用时按 unknown 处理，不阻断推荐
+        return {}, "unavailable"
+    out: dict[str, float] = {}
+    for code, value in (caps or {}).items():
+        number = _pf_num(value)
+        if number is not None and number > 0:
+            out[str(code)] = number
+    return (out, "ok") if out else ({}, "unavailable")
+
+
+def _previous_weights(
+    run_id: str,
+) -> tuple[dict[str, float] | None, str | None, str | None]:
+    """上一批组合权重（换手基准）：返回 (weights, previous_run_id, previous_data_as_of)。
+
+    排序基准只有 payload 里的 run_id（rec_YYYYMMDDTHHMMSS_xxx，字典序即批次先后）：
+    文件 mtime 会被复制/恢复/备份改掉，文件名里的 stamp 是落盘时钟而非 run 语义时间，
+    两者都会让换手基准漂移。只取 run_id 严格早于当前批次的最大者：
+    回填的历史批次、未来时间的批次都不允许成为换手基准。
+    """
+    try:
+        files = sorted(REC_DIR.glob("recommend_*.json"), key=lambda path: path.name)
+    except OSError:
+        return None, None, None
+    candidates: list[tuple[str, str | None, dict[str, float]]] = []
+    for path in files:
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        candidate_id = str(payload.get("run_id") or "")
+        if not candidate_id or candidate_id == run_id:
+            continue
+        if run_id and candidate_id >= run_id:
+            continue
+        block = payload.get("portfolio") or {}
+        weights = {
+            str(item.get("code")): number
+            for item in block.get("weights") or []
+            if isinstance(item, dict) and (number := _pf_num(item.get("weight"))) is not None
+        }
+        weights = {code: number for code, number in weights.items() if number > 0}
+        if weights:
+            candidates.append(
+                (candidate_id, str(payload.get("data_as_of") or "") or None, weights)
+            )
+    if not candidates:
+        return None, None, None
+    previous_id, previous_as_of, weights = max(candidates, key=lambda item: item[0])
+    return weights, previous_id, previous_as_of
+
+
+def portfolio_nav(
+    weights: dict[str, float],
+    price_frames: dict[str, pd.DataFrame],
+    lookback: int = 60,
+    benchmark_returns: pd.Series | None = None,
+) -> dict:
+    """静态权重回看净值：权重固定为组合输出，逐日按收益加总（现金收益按 0）。"""
+    series_map: dict[str, pd.Series] = {}
+    for code, weight in weights.items():
+        number = _pf_num(weight)
+        if number is None or number <= 1e-9:
+            continue
+        returns = _close_returns(price_frames.get(code), int(lookback))
+        if returns is not None and not returns.empty:
+            series_map[code] = returns
+    base: dict = {"basis": "static_weight_index", "lookback": int(lookback), "points": []}
+    if not series_map:
+        base["reason"] = "缺少可对齐的收盘价历史"
+        return base
+    frame = pd.DataFrame(series_map).sort_index().tail(int(lookback)).fillna(0.0)
+    weight_vector = pd.Series({code: float(weights[code]) for code in frame.columns})
+    portfolio_returns = frame.mul(weight_vector, axis=1).sum(axis=1)
+    baseline_returns = frame.mean(axis=1)
+    bench = None
+    if benchmark_returns is not None and not benchmark_returns.empty:
+        bench = benchmark_returns.reindex(frame.index).fillna(0.0)
+    points = []
+    nav_portfolio = nav_baseline = nav_bench = 1.0
+    for date in frame.index:
+        nav_portfolio *= 1.0 + float(portfolio_returns.loc[date])
+        nav_baseline *= 1.0 + float(baseline_returns.loc[date])
+        point = {
+            "date": pd.Timestamp(date).strftime("%Y-%m-%d"),
+            "portfolio": _round6(nav_portfolio),
+            "baseline": _round6(nav_baseline),
+        }
+        if bench is not None:
+            nav_bench *= 1.0 + float(bench.loc[date])
+            point["benchmark"] = _round6(nav_bench)
+        points.append(point)
+    base.update(
+        {
+            "start": points[0]["date"],
+            "end": points[-1]["date"],
+            "points": points,
+            "portfolio_total": _round6(nav_portfolio - 1.0),
+            "baseline_total": _round6(nav_baseline - 1.0),
+        }
+    )
+    if bench is not None:
+        base["benchmark"] = "000300.SH"
+        base["benchmark_total"] = _round6(nav_bench - 1.0)
+    return base
+
+
+def build_run_portfolio(
+    final_rows: list[dict],
+    daily_map: dict[str, pd.DataFrame],
+    data_as_of: str,
+    run_id: str,
+    params: dict | None = None,
+) -> dict:
+    """把一次推荐的 TopN 变成组合层结果：市值/beta/波动率取自同一批日线。"""
+    resolved = resolve_portfolio_params(params)
+    index_returns = _index_returns(data_as_of, resolved.beta_lookback)
+    caps_map, caps_status = _market_caps(data_as_of)
+    holdings = []
+    series_map: dict[str, pd.Series] = {}
+    for index, row in enumerate(final_rows):
+        code = str(row["code"])
+        long_returns = _close_returns(daily_map.get(code), resolved.beta_lookback)
+        returns = long_returns.tail(resolved.vol_lookback) if long_returns is not None else None
+        if returns is not None and not returns.empty:
+            series_map[code] = returns
+        vol = None
+        if returns is not None and len(returns) >= 20:
+            vol = float(returns.std(ddof=1) * math.sqrt(_TRADING_DAYS))
+        holdings.append(
+            {
+                "code": code,
+                "rank": index + 1,
+                "name": str(row.get("name") or code),
+                "industry": str(row.get("industry") or "其他"),
+                "total_mv": caps_map.get(code),
+                "vol": vol,
+                "beta": _beta_vs(long_returns, index_returns),
+            }
+        )
+    cov = _covariance(series_map, resolved.vol_lookback)
+    previous, previous_run_id, previous_data_as_of = _previous_weights(run_id)
+    portfolio = build_portfolio(
+        holdings,
+        params=resolved.as_dict(),
+        cov=cov,
+        previous_weights=previous,
+        previous_run_id=previous_run_id,
+        previous_data_as_of=previous_data_as_of,
+    )
+    portfolio["run_id"] = run_id
+    portfolio["data_as_of"] = data_as_of
+    weights = {row["code"]: float(row["weight"]) for row in portfolio["weights"]}
+    portfolio["nav"] = portfolio_nav(
+        weights,
+        daily_map,
+        lookback=resolved.vol_lookback,
+        benchmark_returns=index_returns,
+    )
+    status = portfolio["constraints"]["status"]
+    status["market_cap"] = caps_status if caps_status != "ok" else status["market_cap"]
+    status["benchmark"] = "000300.SH" if index_returns is not None else "unavailable"
+    return portfolio
+
+
+def _portfolio_markdown(block: dict | None, *, level: int = 2) -> str:
+    if not block:
+        return ""
+    hashes = "#" * max(1, min(6, int(level)))
+    params = block.get("params") or {}
+    constraints = block.get("constraints") or {}
+    limits = constraints.get("limits") or {}
+    status = constraints.get("status") or {}
+    binding = constraints.get("binding") or {}
+    before = (block.get("exposures") or {}).get("before") or {}
+    after = (block.get("exposures") or {}).get("after") or {}
+    turnover = block.get("turnover") or {}
+    nav = block.get("nav") or {}
+    weights = block.get("weights") or []
+    band = limits.get("beta_band") or [params.get("beta_lo"), params.get("beta_hi")]
+    lines = [
+        f"{hashes} 组合层（约束型）",
+        "",
+        (f"**参数**：目标波动率 {_pf_pct(limits.get('vol_target'))} · 单票上限 {_pf_pct(limits.get('single_name_cap'))}"
+         f" · 行业上限 {_pf_pct(limits.get('industry_cap'))} · 小市值上限 {_pf_pct(limits.get('small_cap_cap'))}"
+         f"（阈值 {_pf_amount(limits.get('small_cap_threshold'))} 万元）"
+         f" · beta 区间 [{_pf_ratio(band[0])}, {_pf_ratio(band[1])}]"
+         f" · 单边换手上限 {_pf_pct(limits.get('max_turnover'))}"
+         f" · 单边成本 {_pf_ratio(limits.get('cost_bps'))} bp"
+         f" · 波动率/协方差窗口 {params.get('vol_lookback') or '—'} 日"
+         f" · beta 窗口 {params.get('beta_lookback') or '—'} 日"),
+        "",
+    ]
+    active = [
+        label
+        for key, label in (
+            ("single_name", "单票上限"),
+            ("industry", "行业上限"),
+            ("market_cap", "小市值上限"),
+            ("beta", "beta 区间"),
+        )
+        if binding.get(key)
+    ]
+    lines.append(
+        "**约束状态**：" + ("触发 " + "、".join(active) if active else "未触发（等权组合本身满足全部上限）")
+    )
+    if status.get("market_cap") == "unavailable":
+        lines.append("- 市值档：上游市值缓存不可用，本次全部按 unknown 处理，未施加小市值上限。")
+    elif status.get("market_cap") == "partial":
+        lines.append("- 市值档：部分股票缺少市值，缺失者按 unknown 处理。")
+    beta_text = (
+        f"组合 beta {_pf_ratio(constraints.get('beta_portfolio'))}"
+        f"，目标区间 [{_pf_ratio(band[0])}, {_pf_ratio(band[1])}]"
+    )
+    missing_beta = constraints.get("beta_missing") or []
+    missing_text = (
+        f"；{len(missing_beta)} 只缺少 beta 历史，不参与组合 beta 与 beta 平移" if missing_beta else ""
+    )
+    if status.get("beta") == "unavailable":
+        lines.append(f"- beta：缺少可用的 beta 历史，本次未做 beta 校验（{beta_text}）。")
+    elif status.get("beta") == "relaxed":
+        lines.append(
+            f"- beta：受单票/行业上限限制，组合 beta 未能落在目标区间（{beta_text}{missing_text}）。"
+        )
+    elif status.get("beta") == "partial":
+        lines.append(
+            "- beta：部分股票缺少 beta 历史，这些个票不参与组合 beta 与 beta 平移（保留为缺失）；"
+            f"缺失不影响区间判断（{beta_text}）。"
+        )
+    if status.get("vol_target") == "unavailable":
+        lines.append("- 波动率：缺少可用的个股波动率历史，本次未做波动率目标校验（缺失不按 0 处理）。")
+    elif status.get("vol_target") == "partial":
+        lines.append("- 波动率：部分个票缺少波动率历史，组合波动率按可用个票估算（下界）。")
+    elif status.get("vol_target") == "breached":
+        lines.append("- 波动率：按最终权重复算的组合波动率高于目标（换手混合或硬约束裁剪导致）。")
+    if status.get("turnover") == "relaxed":
+        lines.append("- 换手：硬约束优先于换手上限，实际换手超过上限，按实际成交计成本。")
+    if status.get("hard_caps") == "relaxed":
+        breaches = constraints.get("breaches") or []
+        lines.append(
+            "- 硬上限：迭代后仍有越界项（" + ("、".join(breaches) or "见 constraints.breaches") + "）。"
+        )
+    lines.append("")
+
+    def _industry_weight(exposures: dict) -> str:
+        return _pf_pct((exposures.get("top_industry") or {}).get("weight"))
+
+    lines.extend(
+        [
+            "**约束前后对比**",
+            "",
+            "| 指标 | 约束前（等权） | 约束后 |",
+            "| --- | --- | --- |",
+            f"| 股票数 | {before.get('names', 0)} | {after.get('names', 0)} |",
+            f"| 总权重 | {_pf_pct(before.get('gross'))} | {_pf_pct(after.get('gross'))} |",
+            f"| 现金 | {_pf_pct(before.get('cash'))} | {_pf_pct(after.get('cash'))} |",
+            f"| 最大单票 | {_pf_pct(before.get('max_name'))} | {_pf_pct(after.get('max_name'))} |",
+            f"| 年化波动率 | {_pf_pct(before.get('vol'))} | {_pf_pct(after.get('vol'))} |",
+            f"| 目标波动率 | {_pf_pct(before.get('vol_target'))} | {_pf_pct(after.get('vol_target'))} |",
+            f"| 组合 beta | {_pf_ratio(before.get('beta'))} | {_pf_ratio(after.get('beta'))} |",
+            f"| 最大行业权重 | {_industry_weight(before)} | {_industry_weight(after)} |",
+            (f"| 小市值权重 | {_pf_pct((before.get('cap_buckets') or {}).get('small'))}"
+             f" | {_pf_pct((after.get('cap_buckets') or {}).get('small'))} |"),
+            "",
+        ]
+    )
+    if weights:
+        lines.extend(
+            [
+                "**组合权重（按 TopN 顺序，不重排）**",
+                "",
+                "| 排名 | 代码 | 名称 | 行业 | 权重 | 年化波动 | beta | 市值档 |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- |",
+            ]
+        )
+        for row in weights:
+            rank = row.get("rank")
+            lines.append(
+                f"| {rank if rank is not None else '—'} | {row.get('code', '')} | {row.get('name', '')} | "
+                f"{row.get('industry', '')} | {_pf_pct(row.get('weight'))} | {_pf_pct(row.get('vol'))} | "
+                f"{_pf_ratio(row.get('beta'))} | {row.get('cap_bucket', '')} |"
+            )
+        lines.append("")
+    if turnover.get("previous_available"):
+        previous_text = "- 上一批次权重：可用（按上一批组合权重计换手"
+        if turnover.get("previous_run_id"):
+            previous_text += (
+                f"：{turnover.get('previous_run_id')}"
+                f" · data_as_of {turnover.get('previous_data_as_of') or '—'}"
+            )
+        previous_text += "）"
+    else:
+        previous_text = "- 上一批次权重：不可用（按从现金建仓计换手，不施加换手上限）"
+    lines.extend(
+        [
+            "**换手与成本**",
+            "",
+            (f"- 单边换手 {_pf_pct(turnover.get('one_way'))}"
+             f"（上限 {_pf_pct(turnover.get('max_turnover'))}；目标换手 {_pf_pct(turnover.get('one_way_target'))}；"
+             f"{'已按上限截断' if turnover.get('capped') else '未截断'}；"
+             f"混合系数 {_pf_ratio(turnover.get('blend_alpha'))}；"
+             f"状态 {turnover.get('status') or 'ok'}）"),
+            (f"- 成交额占比 {_pf_pct(turnover.get('traded_notional'))}"
+             f"；成本 {_pf_bp(turnover.get('cost_pct'))}"
+             f"（{_pf_ratio(turnover.get('cost_bps'))} bp/单边）"),
+            previous_text,
+            "",
+        ]
+    )
+    if nav.get("points"):
+        bench_text = (
+            f" vs 基准 {_pf_pct(nav.get('benchmark_total'))}"
+            if nav.get("benchmark_total") is not None
+            else ""
+        )
+        lines.extend(
+            [
+                "**净值（静态权重回看）**",
+                "",
+                (f"- 区间 {nav.get('start')} → {nav.get('end')}（{nav.get('basis')}）"
+                 f"；组合 {_pf_pct(nav.get('portfolio_total'))}"
+                 f" vs 等权基线 {_pf_pct(nav.get('baseline_total'))}{bench_text}"),
+                "",
+            ]
+        )
+    else:
+        lines.extend(["**净值**：历史对齐不足，未生成静态权重净值。", ""])
+    lines.extend(
+        [
+            (f"**追溯**：run_id {block.get('run_id') or '—'} · "
+             f"data_as_of {block.get('data_as_of') or '—'} · digest {block.get('digest') or '—'}"),
+            "",
+            (
+                "> 约束型组合：等权起点 + 上限裁剪 + beta 平移 + 波动率目标缩放 + 换手混合；"
+                "不使用均值方差/风险平价优化器。权重为研究口径，不构成投资建议。"
+            ),
+        ]
+    )
+    return "\n".join(lines)
+
+
+def _load_run_payload(run_id: str | None) -> tuple[dict | None, str]:
+    try:
+        from .ledger import get_run, latest_run
+
+        row = get_run(str(run_id)) if run_id else latest_run()
+    except Exception as exc:  # noqa: BLE001 - 台账不可用时页面降级为提示，不影响推荐主流程
+        return None, f"读取台账失败：{type(exc).__name__}: {exc}"
+    if not row:
+        return None, "未找到该批次（台账为空或 run_id 不存在）。"
+    path = row.get("json_path")
+    if not path:
+        return None, "台账缺少 JSON 路径，无法读取组合层。"
+    try:
+        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return None, f"读取批次 JSON 失败：{type(exc).__name__}: {exc}"
+    return (payload, "") if isinstance(payload, dict) else (None, "批次 JSON 结构异常。")
+
+
+def portfolio_view_markdown(run_id: str | None = None) -> str:
+    """组合层页面视图：按 run_id 读回同一份 JSON 的组合块，不重算权重。"""
+    payload, error = _load_run_payload(run_id)
+    if error:
+        return f"### 组合层（约束型）\n\n{error}"
+    block = (payload or {}).get("portfolio")
+    if not block:
+        diag = ((payload or {}).get("diagnostics") or {}).get("portfolio") or {}
+        if isinstance(diag, dict) and diag.get("status") == "failed":
+            detail = diag.get("error") or "未知原因"
+            return (
+                "### 组合层（约束型）\n\n"
+                f"本次组合层生成失败，未落盘权重：{detail}\n\n"
+                "推荐结果本身不受影响；可重跑一次生成组合层。"
+            )
+        return (
+            "### 组合层（约束型）\n\n"
+            "该批次未落盘组合层（批次生成于 plan-20261128-003 之前）。"
+            "重新生成一次即可得到权重、约束与成本。"
+        )
+    return _portfolio_markdown(block, level=3)
 
 
 def generate_recommendation(
@@ -1039,8 +2325,30 @@ def generate_recommendation(
         ],
         "percentile_basis": "candidate_pool",
     }
+
+    step(0.88, "构建约束型组合")
+    portfolio: dict | None
+    try:
+        portfolio = build_run_portfolio(final_rows, daily_map, data_as_of, run_id, params=None)
+        diagnostics["portfolio"] = {
+            "status": "ok",
+            "digest": portfolio.get("digest"),
+            "weights_sum": sum(item["weight"] for item in portfolio.get("weights") or []),
+        }
+    except Exception as exc:  # noqa: BLE001 - 组合层失败不能阻断推荐主产物，只记诊断
+        portfolio = None
+        diagnostics["portfolio"] = {
+            "status": "failed",
+            "error": f"{type(exc).__name__}: {exc}",
+        }
     report = _report_markdown(
-        final_rows, market, ai, data_as_of, tradable_from, candidate_n=len(candidates)
+        final_rows,
+        market,
+        ai,
+        data_as_of,
+        tradable_from,
+        candidate_n=len(candidates),
+        portfolio=portfolio,
     )
     evidence_md = _evidence_markdown(final_rows, evidence_map)
 
@@ -1074,6 +2382,7 @@ def generate_recommendation(
         diagnostics=diagnostics,
         report_md=report,
         status_line=status,
+        portfolio=portfolio,
     )
     return Recommendation(
         table=pd.DataFrame(

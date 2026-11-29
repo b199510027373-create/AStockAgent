@@ -172,6 +172,17 @@ def load_review(run_id: str | None) -> str:
         return f"⚠️ 批次复盘失败：{type(exc).__name__}: {exc}"
 
 
+def load_portfolio(run_id: str | None) -> str:
+    """组合层视图：按 run_id 读回同一批次 JSON 里的权重/约束/换手/净值。
+
+    UI 不重算任何权重；空 run_id 表示展示台账最近一批。
+    """
+    try:
+        return recommend_mod.portfolio_view_markdown(str(run_id) if run_id else None)
+    except Exception as exc:  # noqa: BLE001 - UI 只展示错误，不吞掉领域异常
+        return f"⚠️ 读取组合层失败：{type(exc).__name__}: {exc}"
+
+
 def export_brief(run_id: str | None) -> str | None:
     """导出单批 Markdown 简报，返回可下载路径。"""
     if not run_id:
@@ -227,6 +238,8 @@ def build_recommend_tab() -> gr.Markdown:
         table = gr.Dataframe(label="推荐结果", interactive=False, wrap=True)
         batch_info = gr.Markdown()
         report = gr.Markdown()
+        with gr.Accordion("组合层（约束型）：波动率目标 / 约束 / 换手成本 / 净值", open=False):
+            portfolio_md = gr.Markdown(value=load_portfolio(None))
         with gr.Accordion("证据链（公告/研报/新闻/政策）", open=False):
             evidence = gr.Markdown()
         files = gr.File(label="下载结果（CSV / JSON）", file_count="multiple")
@@ -251,7 +264,7 @@ def build_recommend_tab() -> gr.Markdown:
                 load_detail,
                 inputs=[current_run, code_picker],
                 outputs=[detail_md],
-            )
+            ).then(load_portfolio, inputs=[current_run], outputs=[portfolio_md])
 
         _with_context(
             btn.click(

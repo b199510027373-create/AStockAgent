@@ -3,7 +3,7 @@ from __future__ import annotations
 import gradio as gr
 import pandas as pd
 
-from .factors import ic_figure, run_factor_ic
+from .factors import coverage_frames, ic_figure, run_factor_ic
 
 
 def run_factor(
@@ -25,9 +25,24 @@ def run_factor(
             neutralize=bool(neutralize),
             progress=progress,
         )
-        return result.status, result.ic_table, result.quantile_table, ic_figure(result)
+        coverage_summary, coverage_monthly = coverage_frames(result.coverage)
+        return (
+            result.status,
+            result.ic_table,
+            result.quantile_table,
+            coverage_summary,
+            coverage_monthly,
+            ic_figure(result),
+        )
     except Exception as exc:  # noqa: BLE001 - UI 事件回调边界：因子计算异常转成页面错误提示，不能打断界面
-        return f"❌ 因子 IC 计算失败：{exc}", pd.DataFrame(), pd.DataFrame(), None
+        return (
+            f"❌ 因子 IC 计算失败：{exc}",
+            pd.DataFrame(),
+            pd.DataFrame(),
+            pd.DataFrame(),
+            pd.DataFrame(),
+            None,
+        )
 
 
 def build_factor_tab() -> None:
@@ -72,11 +87,13 @@ def build_factor_tab() -> None:
             "stock_basic 退市过滤 + bak_basic 历史行业。PIT/前300 首次加载较慢，建议先用自选池或前100。</sub>"
         )
         status = gr.Markdown()
-        ic_table = gr.Dataframe(label="RankIC 汇总", interactive=False, wrap=True)
+        ic_table = gr.Dataframe(label="RankIC 汇总（含有效样本/缺失率）", interactive=False, wrap=True)
         quantile = gr.Dataframe(label="分层平均收益（%）", interactive=False, wrap=True)
+        coverage_summary = gr.Dataframe(label="覆盖度摘要（请求/加载/丢弃股票）", interactive=False, wrap=True)
+        coverage_monthly = gr.Dataframe(label="按月样本覆盖", interactive=False, wrap=True)
         chart = gr.Plot(label="RankIC 均值")
 
         inputs = [universe, universe_mode, years, horizon, rebalance, neutralize]
-        outputs = [status, ic_table, quantile, chart]
+        outputs = [status, ic_table, quantile, coverage_summary, coverage_monthly, chart]
         btn.click(run_factor, inputs, outputs)
         universe.submit(run_factor, inputs, outputs)
