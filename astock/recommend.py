@@ -116,7 +116,9 @@ def parse_universe(text: str = "") -> list[str]:
     return list(dict.fromkeys(codes))[:60]
 
 
-def _load_one(code: str, start: str, end: str) -> tuple[str, pd.DataFrame | None, str]:
+def _load_one(
+    code: str, start: str, end: str
+) -> tuple[str, pd.DataFrame | None, str, dict]:
     try:
         df = load_daily(
             code,
@@ -125,12 +127,24 @@ def _load_one(code: str, start: str, end: str) -> tuple[str, pd.DataFrame | None
             adj="qfq",
             client=_thread_client(),
         )
-        return code, (enrich(df) if not df.empty else None), ""
+        quality = {}
+        if df.attrs.get("degraded"):
+            quality = {
+                "degraded": True,
+                "reason": str(df.attrs.get("degraded_reason") or "unknown"),
+                "cache_as_of": df.attrs.get("cache_as_of"),
+                "last_bar_date": (
+                    pd.Timestamp(df["trade_date"].max()).strftime("%Y-%m-%d")
+                    if not df.empty and "trade_date" in df.columns
+                    else None
+                ),
+            }
+        return code, (enrich(df) if not df.empty else None), "", quality
     except ContractError:
         # schema 漂移不是"单票缺数据"：直接失败整轮 run，不静默退出候选池。
         raise
     except Exception as exc:  # noqa: BLE001 - 单票加载失败只降级为诊断，不退出整轮候选池（ContractError 已单独 raise）
-        return code, None, f"{type(exc).__name__}: {exc}"
+        return code, None, f"{type(exc).__name__}: {exc}", {}
 
 
 def load_many(
@@ -138,6 +152,7 @@ def load_many(
     progress=None,
     years: int = 3,
     diagnostics: list[dict] | None = None,
+    quality: dict[str, dict] | None = None,
 ) -> dict[str, pd.DataFrame]:
     end = pd.Timestamp.today().strftime("%Y%m%d")
     start = (
@@ -149,13 +164,20 @@ def load_many(
         futures = {pool.submit(_load_one, code, start, end): code for code in codes}
         for i, future in enumerate(as_completed(futures), 1):
             try:
-                code, df, error = future.result()
+                code, df, error, item_quality = future.result()
             except ContractError:
                 raise
             except Exception as exc:  # noqa: BLE001 - future.result 的非 ContractError 异常降级为该票诊断，单票失败不拖垮整批
-                code, df, error = futures[future], None, f"{type(exc).__name__}: {exc}"
+                code, df, error, item_quality = (
+                    futures[future],
+                    None,
+                    f"{type(exc).__name__}: {exc}",
+                    {},
+                )
             if df is not None and not df.empty:
                 out[code] = df
+                if quality is not None and item_quality.get("degraded"):
+                    quality[code] = item_quality
             elif diagnostics is not None:
                 diagnostics.append({"code": code, "error": error or "empty dataframe"})
             if progress is not None:
@@ -720,6 +742,8 @@ def _save(
                 "RSI": round(row["rsi"], 1) if math.isfinite(row.get("rsi", np.nan)) else None,
                 "技术面": normalize_action(row.get("action")) or _action(row["composite"]),
                 "理由": row.get("reason", ""),
+                "数据质量": "降级" if row.get("data_quality") == "degraded" else "正常",
+                "缓存截至": row.get("cache_as_of") or "",
             }
             for i, row in enumerate(result_rows, 1)
         ]
@@ -747,6 +771,9 @@ def _save(
             "tradable_from": tradable_from,
             "generated_at": generated_at,
             "source": source,
+            "data_quality": row.get("data_quality", "ok"),
+            "cache_as_of": row.get("cache_as_of"),
+            "degraded_reason": row.get("degraded_reason", ""),
             "scores": {
                 "composite": round(row["composite"], 1),
                 "technical": round(row["technical_score"], 1),
@@ -784,6 +811,10 @@ def _save(
         "source": source,
         "params": params or {},
         "diagnostics": diagnostics or {},
+        "data_quality": {
+            "market_degraded": bool((diagnostics or {}).get("market_degraded")),
+            "degraded_codes": (diagnostics or {}).get("degraded_codes") or [],
+        },
         "market": market,
         "ai": ai,
         "report_md": report_md,
@@ -2148,8 +2179,9 @@ def generate_recommendation(
     basic = stock_basic()
     meta = basic.set_index("ts_code")
     failed: list[dict] = []
+    degraded: dict[str, dict] = {}
     step(0.05, f"加载 {len(codes)} 只股票日线")
-    daily_map = load_many(codes, progress, diagnostics=failed)
+    daily_map = load_many(codes, progress, diagnostics=failed, quality=degraded)
 
     # 停牌/长期无新 bar 的股票不参与打分，也不再拉高全池 as_of
     last_dates = {
@@ -2162,11 +2194,19 @@ def generate_recommendation(
         raise ValueError(f"没有可计算技术分的股票；加载失败明细：{detail}")
     market_as_of = max(last_dates.values())
     expected = last_completed_trade_date(now)
+    # 数据可靠性策略：只有“全部已加载标的都来自降级缓存”时才放行陈旧守卫。
+    # 否则 Tushare 夜间故障会让推荐完全不可用；放行后每一行仍带 data_quality 标记，
+    # 并在 diagnostics/status 中显式说明，不能伪装成正常新鲜数据。
+    market_degraded = bool(last_dates) and len(degraded) == len(last_dates)
+    bypassed_stale_guard = False
     if expected is not None and pd.Timestamp(market_as_of) < pd.Timestamp(expected) and now.hour >= 15:
-        raise StaleDataError(
-            f"日线数据未更新：data_as_of={market_as_of:%Y-%m-%d} < expected={expected:%Y-%m-%d}；"
-            "本次不生成推荐，等待数据源更新后重试。"
-        )
+        if market_degraded:
+            bypassed_stale_guard = True
+        else:
+            raise StaleDataError(
+                f"日线数据未更新：data_as_of={market_as_of:%Y-%m-%d} < expected={expected:%Y-%m-%d}；"
+                "本次不生成推荐，等待数据源更新后重试。"
+            )
     trade_cal = load_trade_cal()
     open_days = trade_cal.loc[trade_cal["is_open"] == 1, "cal_date"]
 
@@ -2193,12 +2233,16 @@ def generate_recommendation(
             failed.append({"code": code, "error": "insufficient history for technical score"})
             continue
         info = meta.loc[code] if code in meta.index else None
+        item_quality = degraded.get(code) or {}
         rows.append(
             {
                 "code": code,
                 "name": str(info["name"]) if info is not None else code,
                 "industry": str(info["industry"]) if info is not None else "",
                 "last_bar_date": pd.Timestamp(df["trade_date"].max()).strftime("%Y-%m-%d"),
+                "data_quality": "degraded" if item_quality else "ok",
+                "cache_as_of": item_quality.get("cache_as_of"),
+                "degraded_reason": item_quality.get("reason", ""),
                 **ts,
             }
         )
@@ -2307,9 +2351,16 @@ def generate_recommendation(
         if next_open is not None
         else (pd.Timestamp(data_as_of_ts) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
     )
+    degraded_items = [
+        {"code": code, **item_quality} for code, item_quality in sorted(degraded.items())
+    ]
     diagnostics = {
         "failed_codes": failed,
         "stale_codes": stale_codes,
+        "degraded_codes": degraded_items,
+        "market_degraded": market_degraded,
+        "stale_guard": "bypassed_all_degraded" if bypassed_stale_guard else "enforced",
+        "accepted_degraded_stale": bypassed_stale_guard,
         "evidence_dropped": evidence_dropped,
         "generated_at": generated_at,
         "expected_trade_date": expected.strftime("%Y-%m-%d") if expected is not None else None,
@@ -2364,6 +2415,10 @@ def generate_recommendation(
         f"AI归因 {'已生成' if ai_ok else '未生成（使用规则理由）'} · 用时 {elapsed:.1f}s · "
         f"data_as_of {data_as_of} · tradable_from {tradable_from} · run_id {run_id}"
     )
+    if bypassed_stale_guard:
+        status += " · 全池降级，陈旧守卫已放行（仅输出标注降级数据，禁止当作正常新鲜数据）"
+    if degraded_items:
+        status += f" · 降级数据 {len(degraded_items)} 只（详见 JSON diagnostics 与数据质量列）"
     if failed:
         status += f" · 失败/剔除 {len(failed)} 只（详见 JSON diagnostics）"
     step(0.92, "保存结果")
