@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
 import shutil
 import threading
@@ -21,7 +22,14 @@ import pyarrow.dataset as pds
 from . import indicators as ta
 from .config import CACHE_DIR, DEFAULT_START
 from .contracts import DataContractError, validate_bars
-from .tushare_client import TushareClient, TushareError, get_client
+from .tushare_client import (
+    TushareClient,
+    TushareError,
+    get_client,
+    health_snapshot,
+)
+
+LOGGER = logging.getLogger(__name__)
 
 DAILY_DIR = CACHE_DIR / "daily"
 DAILY_DIR.mkdir(parents=True, exist_ok=True)
@@ -62,6 +70,120 @@ _MINUTE_MEM: dict[tuple[str, str, int, str], tuple[float, pd.DataFrame]] = {}
 _MINUTE_TTL = 30.0
 _ADJ_MEM: dict[tuple[str, str], tuple[float, pd.DataFrame]] = {}
 _ADJ_TTL = 3600.0
+
+#: 降级事件落盘位置：新鲜度面板/夜间校验在另一个进程也能看到"这份数据来自旧缓存"。
+DEGRADED_PATH = CACHE_DIR / "degraded_sources.json"
+_DEGRADED_LOCK = threading.RLock()
+_DEGRADED: dict[str, dict[str, Any]] = {}
+
+
+def _now_iso() -> str:
+    return pd.Timestamp.now().isoformat(timespec="seconds")
+
+
+def _load_degraded_locked() -> None:
+    if _DEGRADED:
+        return
+    try:
+        payload = json.loads(DEGRADED_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if isinstance(payload, dict):
+        _DEGRADED.update(
+            {
+                str(source): record
+                for source, record in payload.items()
+                if isinstance(record, dict)
+            }
+        )
+
+
+def _record_degraded(source: str, reason: Any, *, as_of: Any = None) -> None:
+    """记录一次降级（同一 source 保留首次发生时间并累加次数）。"""
+
+    with _DEGRADED_LOCK:
+        _load_degraded_locked()
+        previous = _DEGRADED.get(source) or {}
+        record = {
+            "source": source,
+            "since": previous.get("since") or _now_iso(),
+            "at": _now_iso(),
+            "count": int(previous.get("count") or 0) + 1,
+            "reason": str(reason)[:500],
+            "as_of": None if as_of is None else str(as_of)[:32],
+        }
+        _DEGRADED[source] = record
+        try:
+            DEGRADED_PATH.parent.mkdir(parents=True, exist_ok=True)
+            tmp = DEGRADED_PATH.with_name(
+                f"{DEGRADED_PATH.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+            )
+            tmp.write_text(
+                json.dumps(_DEGRADED, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            os.replace(tmp, DEGRADED_PATH)
+        except OSError as exc:  # 降级标记写不进去也不能影响主流程
+            LOGGER.warning("降级状态写入失败：%s", exc)
+        LOGGER.warning("数据源降级[%s] %s", source, reason)
+
+
+def degraded_sources() -> dict[str, dict[str, Any]]:
+    """当前/历史降级源（含持久化记录），只读、不发网络请求。"""
+
+    with _DEGRADED_LOCK:
+        _load_degraded_locked()
+        return {source: dict(record) for source, record in _DEGRADED.items()}
+
+
+def clear_degraded() -> None:
+    """清空降级登记（测试/故障恢复后人工确认用）。"""
+
+    with _DEGRADED_LOCK:
+        _DEGRADED.clear()
+        with contextlib.suppress(OSError):
+            DEGRADED_PATH.unlink()
+
+
+def _mark_degraded(
+    df: pd.DataFrame,
+    *,
+    source: str,
+    reason: Any,
+    as_of: Any = None,
+) -> pd.DataFrame:
+    """给降级返回的 frame 打上显式标记，并登记到面板可见的状态表。"""
+
+    out = df.copy()
+    stamp = None
+    if as_of is not None:
+        parsed = _parse_timestamp(as_of)
+        stamp = None if parsed is None else _format_latest(parsed)
+    out.attrs["degraded"] = True
+    out.attrs["degraded_reason"] = str(reason)
+    out.attrs["cache_as_of"] = stamp
+    _record_degraded(source, reason, as_of=stamp)
+    return out
+
+
+def _parse_timestamp(value: Any) -> pd.Timestamp | None:
+    if value is None:
+        return None
+    try:
+        stamp = pd.Timestamp(value)
+    except (TypeError, ValueError):
+        return None
+    if pd.isna(stamp):
+        return None
+    if stamp.tzinfo is not None:
+        stamp = stamp.tz_localize(None)
+    return stamp
+
+
+def _format_latest(stamp: pd.Timestamp | str) -> str:
+    stamp = pd.Timestamp(stamp)
+    if stamp.hour or stamp.minute or stamp.second:
+        return stamp.strftime("%Y-%m-%d %H:%M:%S")
+    return stamp.strftime("%Y-%m-%d")
 
 
 def _fmt(value: str | pd.Timestamp) -> str:
@@ -572,6 +694,7 @@ def load_daily(
     adj: str | None = "qfq",
     refresh: bool = False,
     client: TushareClient | None = None,
+    allow_degraded: bool = True,
 ) -> pd.DataFrame:
     """加载日线，默认前复权。
 
@@ -583,6 +706,7 @@ def load_daily(
     - 本地 parquet 缓存，按代码/复权方式分文件
     - 当天已更新过则直接用缓存；否则增量重拉
     - 返回按 trade_date 升序、DatetimeIndex 之外的普通列
+    - ``allow_degraded=False`` 时网络失败不回退旧缓存（数据集扫描/PIT 必须显式失败）
     """
     ts_code = ts_code.strip().upper()
     if not ts_code:
@@ -596,7 +720,9 @@ def load_daily(
 
     mem_key = (ts_code, adj or "raw", f"{_fmt(start_eff)}-{_fmt(end_eff)}")
     if mem_key in _DAILY_MEM and not refresh:
-        return _DAILY_MEM[mem_key].copy()
+        hit = _DAILY_MEM[mem_key]
+        if not hit.attrs.get("degraded"):
+            return hit.copy()
 
     client = client or get_client()
     path, meta_path = _cache_paths(ts_code, adj)
@@ -630,40 +756,82 @@ def load_daily(
         result = cached[(cached["trade_date"] >= start_eff) & (cached["trade_date"] <= pd.Timestamp(end))].copy()
         adjust_meta = _adjustment_meta(adj, meta.get("base_factor"), meta.get("adj_base"))
     else:
-        result = _fetch_daily(client, ts_code, _fmt(start_eff), _fmt(end_eff), adj)
-        if result.empty:
-            raise TushareError(f"{ts_code} 无行情数据（区间 {_fmt(start_eff)}-{_fmt(end_eff)}）")
-        _atomic_parquet(result, path)
-        fresh = dict(result.attrs.get("adjustment") or {})
-        adjust_meta = _adjustment_meta(adj, fresh.get("base_factor"), fresh.get("adj_base"))
-        _atomic_text(
-            json.dumps(
-                {
-                    "ts_code": ts_code,
-                    "adj": adj,
-                    "base_factor": adjust_meta["base_factor"],
-                    "adj_base": adjust_meta["adj_base"],
-                    "adj_source": "daily",
-                    "start": _fmt(start_eff),
-                    "end": _fmt(end_eff),
-                    "rows": len(result),
-                    "fetched_at": _today().strftime("%Y-%m-%d"),
-                },
-                ensure_ascii=False,
-            ),
-            meta_path,
+        # 网络类失败时的降级：返回最近一次成功落盘的缓存，并在 attrs/面板上显式标
+        # degraded。契约类错误（DataContractError）不降级——宁可报错也不喂错口径。
+        # 复权缓存必须能自证基准一致（CACHE-01），否则仍抛错。
+        fallback_ok = (
+            cached is not None
+            and not cached.empty
+            and (
+                not adj
+                or _cache_base_valid(
+                    meta, cached, adj, end_eff=cached["trade_date"].max()
+                )
+            )
         )
+        try:
+            result = _fetch_daily(client, ts_code, _fmt(start_eff), _fmt(end_eff), adj)
+            if result.empty:
+                raise TushareError(
+                    f"{ts_code} 无行情数据（区间 {_fmt(start_eff)}-{_fmt(end_eff)}）"
+                )
+        except TushareError as exc:
+            if not allow_degraded or not fallback_ok or cached is None:
+                raise
+            result = cached[
+                (cached["trade_date"] >= start_eff)
+                & (cached["trade_date"] <= pd.Timestamp(end))
+            ].copy()
+            if result.empty:
+                raise
+            result = _mark_degraded(
+                result,
+                source=f"daily:{_adj_key(adj)}",
+                reason=f"Tushare 取数失败，降级为 {_fmt(cached['trade_date'].max())} 缓存：{exc}",
+                as_of=cached["trade_date"].max(),
+            )
+            adjust_meta = _adjustment_meta(
+                adj, meta.get("base_factor"), meta.get("adj_base")
+            )
+        else:
+            _atomic_parquet(result, path)
+            fresh = dict(result.attrs.get("adjustment") or {})
+            adjust_meta = _adjustment_meta(adj, fresh.get("base_factor"), fresh.get("adj_base"))
+            _atomic_text(
+                json.dumps(
+                    {
+                        "ts_code": ts_code,
+                        "adj": adj,
+                        "base_factor": adjust_meta["base_factor"],
+                        "adj_base": adjust_meta["adj_base"],
+                        "adj_source": "daily",
+                        "start": _fmt(start_eff),
+                        "end": _fmt(end_eff),
+                        "rows": len(result),
+                        "fetched_at": _today().strftime("%Y-%m-%d"),
+                    },
+                    ensure_ascii=False,
+                ),
+                meta_path,
+            )
 
     result = result.sort_values("trade_date").drop_duplicates("trade_date").reset_index(drop=True)
     # 缓存与增量两条路径统一过契约：旧 parquet 缺列时显式报错，而不是返回残表。
+    degraded_attrs = {
+        key: value
+        for key, value in result.attrs.items()
+        if key in ("degraded", "degraded_reason", "cache_as_of")
+    }
     result = validate_bars(
         result,
         require_adj=bool(adj),
         allow_empty=True,
         source=f"load_daily({ts_code})",
     )
+    result.attrs.update(degraded_attrs)
     result.attrs["adjustment"] = adjust_meta
-    _cache_put(_DAILY_MEM, mem_key, result)
+    if not result.attrs.get("degraded"):
+        _cache_put(_DAILY_MEM, mem_key, result)
     return result.copy()
 
 
@@ -1152,7 +1320,14 @@ def scan_daily(
     if missing:
         for code in missing:
             try:
-                part = load_daily(code, start=_fmt(start_eff), end=end, adj=adj, refresh=refresh)
+                part = load_daily(
+                    code,
+                    start=_fmt(start_eff),
+                    end=end,
+                    adj=adj,
+                    refresh=refresh,
+                    allow_degraded=False,
+                )
             except DataContractError:
                 raise  # 契约问题必须显式报错，不能降级成“缺一只股票”
             except Exception as exc:  # noqa: BLE001 - 单只失败不拖垮整批，但要留痕
@@ -1276,6 +1451,7 @@ def load_index_daily(
     path = DAILY_DIR / f"{ts_code.replace('.', '_')}_index.parquet"
     meta_path = path.with_suffix(".json")
     meta = _read_meta(meta_path)
+    cached: pd.DataFrame | None = None
 
     if path.exists():
         try:
@@ -1301,7 +1477,24 @@ def load_index_daily(
             )
             return cached
 
-    df = client.query("index_daily", ts_code=ts_code, start_date=_fmt(start), end_date=_fmt(end))
+    try:
+        df = client.query("index_daily", ts_code=ts_code, start_date=_fmt(start), end_date=_fmt(end))
+    except TushareError as exc:
+        if cached is None or cached.empty:
+            raise
+        df = cached[
+            (cached["trade_date"] >= pd.Timestamp(start))
+            & (cached["trade_date"] <= pd.Timestamp(end))
+        ].copy()
+        if df.empty:
+            raise
+        df = validate_bars(df, allow_empty=True, source=f"index_daily({ts_code})")
+        return _mark_degraded(
+            df,
+            source=f"index_daily:{ts_code}",
+            reason=f"Tushare 指数取数失败，降级为 {_fmt(cached['trade_date'].max())} 缓存：{exc}",
+            as_of=cached["trade_date"].max(),
+        )
     if df.empty:
         return pd.DataFrame()
     df["trade_date"] = pd.to_datetime(df["trade_date"])
@@ -1416,12 +1609,23 @@ def load_adj_factors(
         if time.time() - ts < _ADJ_TTL:
             return cached.copy()
 
+    stale = _ADJ_MEM[key][1] if key in _ADJ_MEM else None
     client = client or get_client()
-    df = _clean_adj_factors(
-        _query_adj_history(client, code, end),
-        ts_code=code,
-        source=f"分钟线复权因子(end={end})",
-    )
+    try:
+        df = _clean_adj_factors(
+            _query_adj_history(client, code, end),
+            ts_code=code,
+            source=f"分钟线复权因子(end={end})",
+        )
+    except TushareError as exc:
+        if stale is None or stale.empty:
+            raise
+        return _mark_degraded(
+            stale,
+            source=f"adj_factor:{code}",
+            reason=f"Tushare 复权因子取数失败，降级为 {_fmt(stale['trade_date'].max())} 缓存：{exc}",
+            as_of=stale["trade_date"].max(),
+        )
     _cache_put(_ADJ_MEM, key, (time.time(), df), maxsize=512)
     return df.copy()
 
@@ -1496,6 +1700,43 @@ def _apply_minute_adj(
     return out
 
 
+def _fetch_minute_frame(
+    client: TushareClient, code: str, freq: str, days: int
+) -> pd.DataFrame:
+    """拉取未复权的分钟线（rt_min / stk_mins），失败抛 :class:`TushareError`。"""
+
+    if days <= 1:
+        df = _normalize_minute(client.query("rt_min", ts_code=code, freq=MINUTE_FREQ_MAP[freq]))
+        if df.empty:
+            # 非交易时段/接口异常时，退回最近几天 stk_mins，取最后一个交易日
+            today = pd.Timestamp.today().normalize()
+            hist = _query_stk_mins(client, code, freq, today - pd.Timedelta(days=7), today)
+            df = _normalize_minute(hist)
+            if not df.empty:
+                df = df[df["trade_date"] == df["trade_date"].max()].reset_index(drop=True)
+            if df.empty:
+                raise TushareError(f"{code} 分钟线为空：rt_min / stk_mins 均无数据")
+        return df
+
+    today = pd.Timestamp.today().normalize()
+    cal = load_trade_cal()
+    open_days = cal.loc[(cal["is_open"] == 1) & (cal["cal_date"] <= today), "cal_date"]
+    start = open_days.sort_values().tail(days).min() if len(open_days) else today - pd.Timedelta(days=days * 2 + 7)
+    df = _normalize_minute(_query_stk_mins(client, code, freq, start, today))
+    # stk_mins 通常只含已完成的交易日；把当日 rt_min 补上
+    try:
+        rt = _normalize_minute(client.query("rt_min", ts_code=code, freq=MINUTE_FREQ_MAP[freq]))
+        if not rt.empty:
+            df = pd.concat([df, rt], ignore_index=True) if not df.empty else rt
+    except Exception:  # noqa: BLE001, S110 - 实时分钟线是可选增强（权限/额度受限），失败保留日线
+        pass
+    if df.empty:
+        raise TushareError(f"{code} 历史分钟线为空（stk_mins 无返回）")
+    df = df.drop_duplicates("trade_time").sort_values("trade_time").reset_index(drop=True)
+    dates = df["trade_date"].drop_duplicates().sort_values().tail(days)
+    return df[df["trade_date"].isin(dates)].reset_index(drop=True)
+
+
 def load_minute(
     ts_code: str,
     freq: str = "5min",
@@ -1529,38 +1770,26 @@ def load_minute(
         ts, cached = _MINUTE_MEM[key]
         if now - ts < ttl:
             return cached.copy()
+    stale = _MINUTE_MEM[key][1] if key in _MINUTE_MEM else None
 
     client = client or get_client()
 
-    if days <= 1:
-        df = _normalize_minute(client.query("rt_min", ts_code=code, freq=MINUTE_FREQ_MAP[freq]))
-        if df.empty:
-            # 非交易时段/接口异常时，退回最近几天 stk_mins，取最后一个交易日
-            today = pd.Timestamp.today().normalize()
-            hist = _query_stk_mins(client, code, freq, today - pd.Timedelta(days=7), today)
-            df = _normalize_minute(hist)
-            if not df.empty:
-                df = df[df["trade_date"] == df["trade_date"].max()].reset_index(drop=True)
-            if df.empty:
-                raise TushareError(f"{code} 分钟线为空：rt_min / stk_mins 均无数据")
-    else:
-        today = pd.Timestamp.today().normalize()
-        cal = load_trade_cal()
-        open_days = cal.loc[(cal["is_open"] == 1) & (cal["cal_date"] <= today), "cal_date"]
-        start = open_days.sort_values().tail(days).min() if len(open_days) else today - pd.Timedelta(days=days * 2 + 7)
-        df = _normalize_minute(_query_stk_mins(client, code, freq, start, today))
-        # stk_mins 通常只含已完成的交易日；把当日 rt_min 补上
-        try:
-            rt = _normalize_minute(client.query("rt_min", ts_code=code, freq=MINUTE_FREQ_MAP[freq]))
-            if not rt.empty:
-                df = pd.concat([df, rt], ignore_index=True) if not df.empty else rt
-        except Exception:  # noqa: BLE001, S110 - 实时分钟线是可选增强（权限/额度受限），失败保留日线
-            pass
-        if df.empty:
-            raise TushareError(f"{code} 历史分钟线为空（stk_mins 无返回）")
-        df = df.drop_duplicates("trade_time").sort_values("trade_time").reset_index(drop=True)
-        dates = df["trade_date"].drop_duplicates().sort_values().tail(days)
-        df = df[df["trade_date"].isin(dates)].reset_index(drop=True)
+    try:
+        df = _fetch_minute_frame(client, code, freq, days)
+    except TushareError as exc:
+        if stale is None or stale.empty:
+            raise
+        out = validate_bars(
+            stale.copy(), allow_empty=True, source=f"load_minute({code},{freq})"
+        )
+        if stale.attrs.get("adjustment"):
+            out.attrs["adjustment"] = dict(stale.attrs["adjustment"])
+        return _mark_degraded(
+            out,
+            source=f"minute:{code}:{freq}",
+            reason=f"Tushare 分钟线取数失败，降级为 {_format_latest(stale['trade_time'].max())} 缓存：{exc}",
+            as_of=stale["trade_time"].max(),
+        )
 
     # 单只股票接口：旧版 rt_min/stk_mins 返回不带 ts_code，用请求参数补全后再校验
     df = df.copy()
@@ -1568,7 +1797,22 @@ def load_minute(
 
     adjust_meta: dict[str, Any] = {}
     if adj and not df.empty:
-        factors = load_adj_factors(code, end=_fmt(_today()), client=client)
+        try:
+            factors = load_adj_factors(code, end=_fmt(_today()), client=client)
+        except TushareError as exc:
+            if stale is None or stale.empty:
+                raise
+            out = validate_bars(
+                stale.copy(), allow_empty=True, source=f"load_minute({code},{freq})"
+            )
+            if stale.attrs.get("adjustment"):
+                out.attrs["adjustment"] = dict(stale.attrs["adjustment"])
+            return _mark_degraded(
+                out,
+                source=f"minute:{code}:{freq}",
+                reason=f"复权因子取数失败，降级为上一份分钟线缓存：{exc}",
+                as_of=stale["trade_time"].max(),
+            )
         df = _apply_minute_adj(df, factors, adj, ts_code=code)
         adjust_meta = dict(df.attrs.get("adjustment") or {})
 
@@ -1809,3 +2053,746 @@ def validate_bar_time(df: pd.DataFrame, *, freq: str = "D", strict: bool = True)
             f"合法时段为 {sorted(allowed)}（集合竞价/盘后固定价只能在渲染层标注，不能进数据门禁）"
         )
     return session
+
+
+# --------------------------------------------------------------------------- #
+# 数据可靠性：新鲜度面板 / 夜间完整性校验 / 备份
+# --------------------------------------------------------------------------- #
+
+FRESHNESS_COLUMNS = [
+    "source",
+    "kind",
+    "label",
+    "latest",
+    "expected",
+    "gap_days",
+    "status",
+    "degraded",
+    "detail",
+    "checked_at",
+]
+
+_PULL_SOURCES = (
+    ("announcements", "公告", ("anns_d",)),
+    ("research", "研报", ("report_rc", "research_report")),
+    ("news", "新闻", ("news", "major_news")),
+)
+
+
+def _cached_trade_cal() -> pd.DataFrame | None:
+    """只读本地交易日历；面板/夜间校验不允许因为读状态而联网。"""
+
+    try:
+        cal = pd.read_parquet(CAL_PATH)
+    except (OSError, ValueError, KeyError):
+        return None
+    if "cal_date" not in cal.columns or "is_open" not in cal.columns:
+        return None
+    cal = cal.copy()
+    cal["cal_date"] = pd.to_datetime(cal["cal_date"], errors="coerce")
+    cal["is_open"] = pd.to_numeric(cal["is_open"], errors="coerce").fillna(0)
+    return cal.dropna(subset=["cal_date"])
+
+
+def _expected_trade_date(
+    today: str | pd.Timestamp, cal: pd.DataFrame | None
+) -> pd.Timestamp:
+    """最近一个应有行情的交易日；无本地日历时退回工作日近似（不联网）。"""
+
+    today = pd.Timestamp(today).normalize()
+    if cal is not None and not cal.empty:
+        open_days = cal.loc[cal["is_open"] == 1, "cal_date"]
+        open_days = open_days[open_days <= today]
+        if len(open_days):
+            return pd.Timestamp(open_days.max()).normalize()
+    fallback = today
+    while fallback.weekday() >= 5:
+        fallback -= pd.Timedelta(days=1)
+    return fallback
+
+
+def _gap_days(
+    latest: pd.Timestamp | None,
+    expected: pd.Timestamp | None,
+    cal: pd.DataFrame | None,
+) -> int | None:
+    if latest is None or expected is None:
+        return None
+    latest = pd.Timestamp(latest).normalize()
+    expected = pd.Timestamp(expected).normalize()
+    if latest >= expected:
+        return 0
+    if cal is not None and not cal.empty:
+        mask = (
+            (cal["is_open"] == 1)
+            & (cal["cal_date"] > latest)
+            & (cal["cal_date"] <= expected)
+        )
+        return int(mask.sum())
+    return int(
+        np.busday_count(
+            (latest + pd.Timedelta(days=1)).date(),
+            (expected + pd.Timedelta(days=1)).date(),
+        )
+    )
+
+
+def _dataset_latest(adj: str | None) -> pd.Timestamp | None:
+    """从 dataset 分区目录读取实际最新交易日；不读 parquet、不联网。"""
+
+    latest: pd.Timestamp | None = None
+    for path in _dataset_root(adj).glob("build=*/trade_date=*"):
+        value = _parse_timestamp(path.name.split("=", 1)[-1])
+        if value is not None and (latest is None or value > latest):
+            latest = value
+    return latest
+
+
+def _scan_daily_meta(adj: str | None) -> tuple[pd.Timestamp | None, pd.Timestamp | None, int]:
+    """逐股缓存兜底：返回（实际最新交易日、抓取日、文件数）。"""
+
+    tail = f"_{_cache_suffix(adj)}.parquet"
+    latest: pd.Timestamp | None = None
+    fetched: pd.Timestamp | None = None
+    files = 0
+    for path in DAILY_DIR.glob(f"*{tail}"):
+        files += 1
+        try:
+            dates = pd.read_parquet(path, columns=["trade_date"])
+        except (OSError, ValueError, KeyError, TypeError):
+            dates = pd.DataFrame()
+        if not dates.empty:
+            value = _parse_timestamp(pd.to_datetime(dates["trade_date"]).max())
+            if value is not None and (latest is None or value > latest):
+                latest = value
+        meta = _read_meta(path.with_suffix(".json"))
+        fetched_at = _parse_timestamp(meta.get("fetched_at"))
+        if fetched_at is not None and (fetched is None or fetched_at > fetched):
+            fetched = fetched_at
+    return latest, fetched, files
+
+
+def _daily_freshness_row(
+    adj: str | None,
+    *,
+    expected: pd.Timestamp,
+    cal: pd.DataFrame | None,
+    checked_at: str,
+) -> dict[str, Any]:
+    key = _adj_key(adj)
+    source = f"daily:{key}"
+    record = degraded_sources().get(source)
+    meta = _read_dataset_meta(adj)
+    latest: pd.Timestamp | None = None
+    gap_codes: int | None = None
+    details: list[str] = []
+
+    if meta.get("end_eff"):
+        latest = _dataset_latest(adj) or _parse_timestamp(meta.get("end_eff"))
+        details.append(
+            f"dataset build={meta.get('build')} built={meta.get('built_at')} "
+            f"codes={meta.get('codes')} rows={meta.get('rows')}"
+        )
+        gap_codes = int(meta.get("skipped") or 0) + len(meta.get("excluded") or [])
+        if not meta.get("usable", True):
+            details.append("数据集不可用")
+    else:
+        latest, fetched, files = _scan_daily_meta(adj)
+        details.append(f"逐股缓存 {files} 个文件")
+        if fetched is not None:
+            details.append(f"最近抓取 {_format_latest(fetched)}")
+        if latest is not None:
+            details.append("最新时间取缓存请求末日")
+
+    if gap_codes:
+        details.append(f"缺口 {gap_codes} 只（skipped/excluded）")
+    degraded = bool(record)
+    if record:
+        details.append(f"降级自 {record.get('since')}：{record.get('reason')}")
+    if latest is None:
+        status = "missing"
+    elif degraded:
+        status = "degraded"
+    elif latest.normalize() < expected:
+        status = "stale"
+    else:
+        status = "ok"
+
+    return {
+        "source": source,
+        "kind": "market",
+        "label": f"日线 {key}",
+        "latest": None if latest is None else _format_latest(latest),
+        "expected": _format_latest(expected),
+        "gap_days": _gap_days(latest, expected, cal),
+        "status": status,
+        "degraded": degraded,
+        "detail": "；".join(details),
+        "checked_at": checked_at,
+    }
+
+
+def _index_freshness_row(
+    *,
+    expected: pd.Timestamp,
+    cal: pd.DataFrame | None,
+    checked_at: str,
+) -> dict[str, Any]:
+    ts_code = "000300.SH"
+    source = f"index_daily:{ts_code}"
+    record = degraded_sources().get(source)
+    path = DAILY_DIR / f"{ts_code.replace('.', '_')}_index.parquet"
+    latest: pd.Timestamp | None = None
+    details: list[str] = []
+    if path.exists():
+        try:
+            dates = pd.read_parquet(path, columns=["trade_date"])
+            if not dates.empty:
+                latest = _parse_timestamp(dates["trade_date"].max())
+        except (OSError, ValueError, KeyError, TypeError):
+            details.append("指数缓存不可读")
+    if latest is None:
+        details.append("无指数缓存")
+    else:
+        fetched = _read_meta(path.with_suffix(".json")).get("fetched_at")
+        details.append(f"最近抓取 {fetched or '未知'}")
+    if record:
+        details.append(f"降级：{record.get('reason')}")
+    degraded = bool(record)
+    if latest is None:
+        status = "missing"
+    elif degraded:
+        status = "degraded"
+    elif latest.normalize() < expected:
+        status = "stale"
+    else:
+        status = "ok"
+    return {
+        "source": source,
+        "kind": "market",
+        "label": "指数 沪深300",
+        "latest": None if latest is None else _format_latest(latest),
+        "expected": _format_latest(expected),
+        "gap_days": _gap_days(latest, expected, cal),
+        "status": status,
+        "degraded": degraded,
+        "detail": "；".join(details),
+        "checked_at": checked_at,
+    }
+
+
+def _calendar_freshness_row(
+    cal: pd.DataFrame | None,
+    *,
+    expected: pd.Timestamp,
+    checked_at: str,
+) -> dict[str, Any]:
+    if cal is None or cal.empty:
+        return {
+            "source": "calendar",
+            "kind": "reference",
+            "label": "交易日历",
+            "latest": None,
+            "expected": _format_latest(expected),
+            "gap_days": None,
+            "status": "missing",
+            "degraded": False,
+            "detail": "本地 trade_cal.parquet 缺失或不可读",
+            "checked_at": checked_at,
+        }
+    latest = pd.Timestamp(cal["cal_date"].max()).normalize()
+    status = "ok" if latest >= expected else "stale"
+    return {
+        "source": "calendar",
+        "kind": "reference",
+        "label": "交易日历",
+        "latest": _format_latest(latest),
+        "expected": _format_latest(expected),
+        "gap_days": _gap_days(latest, expected, cal),
+        "status": status,
+        "degraded": False,
+        "detail": f"覆盖 {latest}，共 {len(cal)} 行；日历覆盖不足会阻塞新鲜度判定",
+        "checked_at": checked_at,
+    }
+
+
+def _pull_freshness_row(
+    source: str,
+    label: str,
+    apis: tuple[str, ...],
+    *,
+    expected: pd.Timestamp,
+    cal: pd.DataFrame | None,
+    checked_at: str,
+) -> dict[str, Any]:
+    snapshot = health_snapshot()
+    records = [
+        snapshot.get("api", {}).get(api)
+        for api in apis
+        if snapshot.get("api", {}).get(api)
+    ]
+    success_times = [
+        _parse_timestamp(record.get("last_success_at")) for record in records
+    ]
+    failure_times = [
+        _parse_timestamp(record.get("last_failure_at")) for record in records
+    ]
+    successes_at: list[pd.Timestamp] = [
+        value for value in success_times if value is not None
+    ]
+    failures_at: list[pd.Timestamp] = [
+        value for value in failure_times if value is not None
+    ]
+    latest = max(successes_at) if successes_at else None
+    last_failure = max(failures_at) if failures_at else None
+    failures = sum(int(record.get("failures") or 0) for record in records)
+    successes = sum(int(record.get("successes") or 0) for record in records)
+    retries = sum(int(record.get("retries") or 0) for record in records)
+    open_circuits = set(snapshot.get("open_circuits") or [])
+    record = degraded_sources().get(source)
+
+    recent_failed = bool(
+        last_failure is not None
+        and (latest is None or last_failure >= latest)
+        and any(int(item.get("consecutive_failures") or 0) > 0 for item in records)
+    )
+    degraded = bool(record) or bool(open_circuits.intersection(apis)) or recent_failed
+    last_error = next(
+        (
+            record_item.get("last_error")
+            for record_item in sorted(
+                records,
+                key=lambda item: item.get("last_failure_at") or "",
+                reverse=True,
+            )
+            if record_item.get("last_error")
+        ),
+        None,
+    )
+
+    if not records:
+        status = "missing" if degraded else "unknown"
+    elif latest is None:
+        status = "degraded" if degraded else "missing"
+    elif degraded:
+        status = "degraded"
+    elif latest.normalize() < expected:
+        status = "stale"
+    else:
+        status = "ok"
+
+    details = [
+        f"接口={','.join(apis)} 成功={successes} 失败={failures} 重试={retries}"
+    ]
+    if record:
+        details.append(f"降级：{record.get('reason')}")
+    if last_error:
+        details.append(f"最近错误：{last_error}")
+    return {
+        "source": source,
+        "kind": "pull",
+        "label": label,
+        "latest": None if latest is None else _format_latest(latest),
+        "expected": _format_latest(expected),
+        "gap_days": _gap_days(latest, expected, cal),
+        "status": status,
+        "degraded": degraded,
+        "detail": "；".join(details),
+        "checked_at": checked_at,
+    }
+
+
+def data_freshness_panel(
+    today: str | pd.Timestamp | None = None,
+) -> pd.DataFrame:
+    """数据新鲜度面板：各源最新时间、交易缺口与降级状态。
+
+    **只读本地状态**：日线缓存/dataset 元数据、交易日历、Tushare 健康状态、
+    降级登记；不调用 Tushare、不重复抓数，也不读取论文面板 v2。
+    返回值列见 :data:`FRESHNESS_COLUMNS`；``status`` 取
+    ``ok|stale|degraded|missing|unknown``。
+    """
+
+    now = pd.Timestamp(today).normalize() if today is not None else _today()
+    cal = _cached_trade_cal()
+    expected = _expected_trade_date(now, cal)
+    checked_at = _now_iso()
+    rows = [
+        _daily_freshness_row(adj, expected=expected, cal=cal, checked_at=checked_at)
+        for adj in ("qfq", "hfq", None)
+    ]
+    rows.append(
+        _index_freshness_row(expected=expected, cal=cal, checked_at=checked_at)
+    )
+    rows.append(
+        _calendar_freshness_row(cal, expected=expected, checked_at=checked_at)
+    )
+    rows.extend(
+        _pull_freshness_row(
+            source,
+            label,
+            apis,
+            expected=expected,
+            cal=cal,
+            checked_at=checked_at,
+        )
+        for source, label, apis in _PULL_SOURCES
+    )
+    return pd.DataFrame(rows, columns=FRESHNESS_COLUMNS)
+
+
+def backup_daily_cache(
+    *,
+    dest: str | Path | None = None,
+    keep: int = 3,
+    now: str | pd.Timestamp | None = None,
+) -> dict[str, Any]:
+    """复制 ``DAILY_DIR`` 到备份目录并保留最近 ``keep`` 份（夜间任务调用）。"""
+
+    source = Path(DAILY_DIR)
+    if not source.exists():
+        return {"created": False, "reason": f"日线缓存目录不存在：{source}"}
+    stamp = pd.Timestamp(now) if now is not None else pd.Timestamp.now()
+    dest_dir = Path(dest) if dest is not None else source.parent / "backups" / "daily"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    target = dest_dir / f"daily-{stamp.strftime('%Y%m%d-%H%M%S')}"
+    suffix = 1
+    while target.exists():
+        suffix += 1
+        target = dest_dir / f"daily-{stamp.strftime('%Y%m%d-%H%M%S')}-{suffix}"
+    partial = dest_dir / f".{target.name}.partial"
+    if partial.exists():
+        shutil.rmtree(partial, ignore_errors=True)
+    try:
+        shutil.copytree(source, partial)
+        os.replace(partial, target)
+    except OSError as exc:
+        shutil.rmtree(partial, ignore_errors=True)
+        return {"created": False, "reason": f"备份失败：{exc}"}
+
+    backups = sorted(
+        (
+            path
+            for path in dest_dir.iterdir()
+            if path.is_dir() and path.name.startswith("daily-")
+        ),
+        key=lambda path: path.name,
+    )
+    removed: list[str] = []
+    for old in backups[: max(0, len(backups) - max(1, int(keep)))]:
+        shutil.rmtree(old, ignore_errors=True)
+        removed.append(str(old))
+    files = sum(1 for path in target.rglob("*") if path.is_file())
+    return {
+        "created": True,
+        "path": str(target),
+        "files": files,
+        "removed": removed,
+    }
+
+
+def _check_market_cache() -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """校验逐股行情缓存的关键列/空值/重复日期与复权元数据。"""
+
+    issues: list[dict[str, str]] = []
+    files = 0
+    rows = 0
+    codes: set[str] = set()
+    required = ("ts_code", "trade_date", "open", "high", "low", "close")
+    for path in sorted(DAILY_DIR.glob("*.parquet")):
+        files += 1
+        try:
+            frame = pd.read_parquet(path)
+        except (OSError, ValueError, KeyError) as exc:
+            files -= 1
+            issues.append(
+                {
+                    "severity": "error",
+                    "section": "market",
+                    "message": f"{path.name} 不可读：{exc}",
+                }
+            )
+            continue
+        if frame.empty:
+            issues.append(
+                {
+                    "severity": "error",
+                    "section": "market",
+                    "message": f"{path.name} 是空表",
+                }
+            )
+            continue
+        missing = [column for column in required if column not in frame.columns]
+        if missing:
+            issues.append(
+                {
+                    "severity": "error",
+                    "section": "market",
+                    "message": f"{path.name} 缺少关键列 {missing}",
+                }
+            )
+            continue
+        rows += len(frame)
+        codes.update(str(code) for code in frame["ts_code"].dropna().unique())
+        if frame["close"].isna().any():
+            issues.append(
+                {
+                    "severity": "error",
+                    "section": "market",
+                    "message": f"{path.name} close 存在空值",
+                }
+            )
+        if frame.duplicated(["ts_code", "trade_date"]).any():
+            issues.append(
+                {
+                    "severity": "warning",
+                    "section": "market",
+                    "message": f"{path.name} 存在重复 (ts_code, trade_date)",
+                }
+            )
+        if path.name.endswith(("_qfq_v3.parquet", "_hfq_v3.parquet")):
+            meta = _read_meta(path.with_suffix(".json"))
+            if meta.get("base_factor") is None or not meta.get("adj_base"):
+                issues.append(
+                    {
+                        "severity": "warning",
+                        "section": "market",
+                        "message": f"{path.name} 缺少可自证的复权基准（base_factor/adj_base）",
+                    }
+                )
+    return {"files": files, "rows": rows, "codes": len(codes)}, issues
+
+
+def _check_datasets() -> tuple[dict[str, Any], list[dict[str, str]]]:
+    issues: list[dict[str, str]] = []
+    sections: dict[str, Any] = {}
+    for adj in ("qfq", "hfq", None):
+        status = dataset_status(adj)
+        key = _adj_key(adj)
+        sections[key] = {
+            "available": status.get("available"),
+            "usable": status.get("usable"),
+            "build": status.get("build"),
+            "end_eff": status.get("end_eff"),
+            "codes": status.get("codes"),
+            "skipped": status.get("skipped"),
+        }
+        if not status.get("available"):
+            issues.append(
+                {
+                    "severity": "warning",
+                    "section": "dataset",
+                    "message": f"{key} 分区数据集未构建",
+                }
+            )
+            continue
+        if not status.get("usable"):
+            issues.append(
+                {
+                    "severity": "warning",
+                    "section": "dataset",
+                    "message": f"{key} 数据集存在不可用缺口（stale/unfetchable）",
+                }
+            )
+        if status.get("version") != DATASET_VERSION:
+            issues.append(
+                {
+                    "severity": "warning",
+                    "section": "dataset",
+                    "message": f"{key} 数据集版本 {status.get('version')} != {DATASET_VERSION}",
+                }
+            )
+    return sections, issues
+
+
+def nightly_integrity_check(
+    *,
+    today: str | pd.Timestamp | None = None,
+    backup: bool = False,
+    backup_keep: int = 3,
+    client: TushareClient | None = None,
+    probe: bool = False,
+) -> dict[str, Any]:
+    """夜间完整性校验：行情缓存/分区数据集/公告/研报/交易日历，可选备份。
+
+    - 默认只读本地状态（``probe=False``），不阻塞推荐主流程；
+    - ``probe=True`` 时用 ``client`` 实际抽查 ``anns_d``/``report_rc`` 关键接口；
+    - ``backup=True`` 时复制日线缓存并按 ``backup_keep`` 保留最近几份；
+    - 返回 ``status=ok|warn|fail`` 与逐条 ``issues``，供调度器告警。
+    """
+
+    now = pd.Timestamp(today).normalize() if today is not None else _today()
+    cal = _cached_trade_cal()
+    expected = _expected_trade_date(now, cal)
+    checked_at = _now_iso()
+    issues: list[dict[str, str]] = []
+    sections: dict[str, Any] = {}
+
+    calendar_rows = 0 if cal is None else len(cal)
+    sections["calendar"] = {
+        "available": cal is not None,
+        "rows": calendar_rows,
+        "latest": None if cal is None or cal.empty else _format_latest(cal["cal_date"].max()),
+    }
+    if cal is None or cal.empty:
+        issues.append(
+            {
+                "severity": "error",
+                "section": "calendar",
+                "message": "交易日历缺失或不可读",
+            }
+        )
+    elif _gap_days(pd.Timestamp(cal["cal_date"].max()), expected, cal):
+        issues.append(
+            {
+                "severity": "warning",
+                "section": "calendar",
+                "message": f"交易日历未覆盖到 {expected:%Y-%m-%d}",
+            }
+        )
+
+    market, market_issues = _check_market_cache()
+    sections["market"] = market
+    issues.extend(market_issues)
+    datasets, dataset_issues = _check_datasets()
+    sections["datasets"] = datasets
+    issues.extend(dataset_issues)
+
+    panel = data_freshness_panel(today=now)
+    for row in panel.loc[panel["kind"] == "market"].itertuples(index=False):
+        if row.status == "degraded":
+            issues.append(
+                {
+                    "severity": "error",
+                    "section": "freshness",
+                    "message": f"{row.label} 处于降级状态：{row.detail}",
+                }
+            )
+        elif row.status == "missing":
+            issues.append(
+                {
+                    "severity": "warning",
+                    "section": "freshness",
+                    "message": f"{row.label} 没有本地数据",
+                }
+            )
+        elif row.status == "stale":
+            issues.append(
+                {
+                    "severity": "warning",
+                    "section": "freshness",
+                    "message": f"{row.label} 最新 {row.latest} 早于 {row.expected}",
+                }
+            )
+    pull_sections: dict[str, Any] = {}
+    for source, label, apis in _PULL_SOURCES:
+        row = panel.loc[panel["source"] == source].iloc[0]
+        pull_sections[source] = {
+            "label": label,
+            "status": row["status"],
+            "latest": row["latest"],
+            "failures": sum(
+                int((health_snapshot().get("api", {}).get(api) or {}).get("failures") or 0)
+                for api in apis
+            ),
+        }
+        if row["status"] in ("missing", "unknown"):
+            issues.append(
+                {
+                    "severity": "warning",
+                    "section": source,
+                    "message": f"{label}源没有可观测的成功拉取记录（status={row['status']}）",
+                }
+            )
+        elif row["status"] == "degraded":
+            issues.append(
+                {
+                    "severity": "error",
+                    "section": source,
+                    "message": f"{label}源处于降级状态：{row['detail']}",
+                }
+            )
+        elif row["status"] == "stale":
+            issues.append(
+                {
+                    "severity": "warning",
+                    "section": source,
+                    "message": f"{label}源最新成功拉取早于 {expected:%Y-%m-%d}",
+                }
+            )
+
+    if probe:
+        if client is None:
+            try:
+                client = get_client()
+            except TushareError as exc:
+                issues.append(
+                    {
+                        "severity": "error",
+                        "section": "probe",
+                        "message": f"无法创建 Tushare 客户端：{exc}",
+                    }
+                )
+                client = None
+        if client is not None:
+            sample = "000001.SZ"
+            start = (expected - pd.Timedelta(days=7)).strftime("%Y%m%d")
+            end = expected.strftime("%Y%m%d")
+            probes: dict[str, Any] = {}
+            for api in ("anns_d", "report_rc"):
+                try:
+                    frame = client.query(
+                        api, ts_code=sample, start_date=start, end_date=end
+                    )
+                except TushareError as exc:
+                    probes[api] = {"ok": False, "error": str(exc)}
+                    issues.append(
+                        {
+                            "severity": "error",
+                            "section": "probe",
+                            "message": f"{api} 抽查失败：{exc}",
+                        }
+                    )
+                    continue
+                probes[api] = {"ok": True, "rows": len(frame)}
+                if frame.empty:
+                    issues.append(
+                        {
+                            "severity": "warning",
+                            "section": "probe",
+                            "message": f"{api} 抽查返回 0 行（可能确实无公告/研报）",
+                        }
+                    )
+            pull_sections["probe"] = {"sample": sample, "start": start, "end": end, **probes}
+    sections["pull"] = pull_sections
+
+    backup_result: dict[str, Any] | None = None
+    if backup:
+        backup_result = backup_daily_cache(keep=backup_keep)
+        sections["backup"] = backup_result
+        if not backup_result.get("created"):
+            issues.append(
+                {
+                    "severity": "error",
+                    "section": "backup",
+                    "message": f"日线缓存备份失败：{backup_result.get('reason')}",
+                }
+            )
+    else:
+        sections["backup"] = {"created": False, "reason": "未启用"}
+
+    errors = sum(1 for issue in issues if issue["severity"] == "error")
+    warnings = sum(1 for issue in issues if issue["severity"] == "warning")
+    status = "fail" if errors else ("warn" if warnings else "ok")
+    return {
+        "checked_at": checked_at,
+        "today": now.strftime("%Y-%m-%d"),
+        "expected_latest": expected.strftime("%Y-%m-%d"),
+        "status": status,
+        "errors": errors,
+        "warnings": warnings,
+        "sections": sections,
+        "issues": issues,
+        "panel": panel.to_dict(orient="records"),
+        "backup": backup_result,
+    }

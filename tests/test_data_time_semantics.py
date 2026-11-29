@@ -1030,3 +1030,131 @@ def test_expired_dataset_never_serves_stale_rows_when_refetch_fails(
     with pytest.raises(TushareError, match="扫描日线失败"):
         market.scan_daily([CODE], start="2024-01-02", end="2024-01-04", adj="qfq", diagnostics=diagnostics)
     assert diagnostics and diagnostics[0]["code"] == CODE
+
+
+def test_freshness_panel_uses_actual_rows_not_requested_end(
+    dataset_env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """缓存 meta 的 end 是请求末日，面板必须用实际最新交易日，不能虚报新鲜。"""
+    monkeypatch.setattr(market, "_today", lambda: pd.Timestamp("2024-01-04"))
+    monkeypatch.setattr(market, "last_open_date", lambda x: pd.Timestamp(x).normalize())
+    seed = _DatasetClient(_daily_frame(DATES), _factors_for(DATES))
+    market.load_daily(CODE, start="2024-01-02", end="2024-01-04", adj="qfq", client=seed)
+    meta = market._read_meta(market._cache_paths(CODE, "qfq")[1])
+    assert meta["end"] == "20240104"
+
+    row = market.data_freshness_panel(today="2024-01-04").set_index("source").loc["daily:qfq"]
+    assert row["latest"] == "2024-01-03"
+    assert row["status"] == "stale"
+    assert int(row["gap_days"]) == 1
+
+
+def test_scan_daily_does_not_degrade_to_stale_cache(
+    dataset_env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """数据集扫描是 PIT 路径：即使有旧缓存，补数失败也必须显式失败。"""
+
+    class Failing:
+        def query(self, api_name: str, **kwargs: Any) -> pd.DataFrame:
+            raise TushareError("network down")
+
+    seed = _DatasetClient(_daily_frame(DATES), _factors_for(DATES))
+    market.load_daily(CODE, start="2024-01-02", end="2024-01-03", adj="qfq", client=seed)
+    monkeypatch.setattr(market, "_today", lambda: pd.Timestamp("2024-01-04"))
+    monkeypatch.setattr(market, "last_open_date", lambda x: pd.Timestamp(x).normalize())
+    monkeypatch.setattr(market, "_DAILY_MEM", {})
+    monkeypatch.setattr(market, "get_client", lambda: Failing())
+
+    with pytest.raises(TushareError, match="扫描日线失败"):
+        market.scan_daily(
+            [CODE], start="2024-01-02", end="2024-01-04", adj="qfq", diagnostics=[]
+        )
+    assert "daily:qfq" not in market.degraded_sources()
+
+
+# ---------------------------------------------------------------------------
+# plan-20261128-004：数据新鲜度面板 / 降级状态（只读本地，不重复抓数）
+# ---------------------------------------------------------------------------
+
+
+def _write_calendar(root: Any) -> Any:
+    path = root / "trade_cal.parquet"
+    _trade_cal("2024-01-01", "2024-03-31").to_parquet(path, index=False)
+    return path
+
+
+def test_freshness_panel_reads_local_dataset_without_network(
+    dataset_env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """面板只读缓存/数据集元数据：不调用 Tushare，也不触碰论文面板 v2。"""
+    client = _DatasetClient(_daily_frame(DATES), _factors_for(DATES))
+    market.load_daily(CODE, start="2024-01-02", end="2024-01-03", adj="qfq", client=client)
+    market.scan_daily([CODE], start="2024-01-02", end="2024-01-03", adj="qfq")
+    monkeypatch.setattr(market, "CAL_PATH", _write_calendar(dataset_env))
+    monkeypatch.setattr(market, "DEGRADED_PATH", dataset_env / "degraded_sources.json")
+    monkeypatch.setattr(market, "_DEGRADED", {})
+    monkeypatch.setattr(
+        market, "get_client", lambda: (_ for _ in ()).throw(AssertionError("面板不得联网"))
+    )
+    monkeypatch.setattr(
+        market, "load_trade_cal", lambda *a, **k: (_ for _ in ()).throw(AssertionError("面板不得补日历"))
+    )
+
+    panel = market.data_freshness_panel(today="2024-01-03")
+
+    assert list(panel.columns) == market.FRESHNESS_COLUMNS
+    row = panel.loc[panel["source"] == "daily:qfq"].iloc[0]
+    assert row["latest"] == "2024-01-03"
+    assert row["expected"] == "2024-01-03"
+    assert row["status"] == "ok"
+    assert row["degraded"] is False or not row["degraded"]
+    assert int(row["gap_days"]) == 0
+    assert "dataset build=" in row["detail"]
+    assert panel.loc[panel["source"] == "daily:hfq"].iloc[0]["status"] == "missing"
+    assert panel.loc[panel["source"] == "calendar"].iloc[0]["status"] == "ok"
+    assert panel.loc[panel["source"] == "announcements"].iloc[0]["status"] == "unknown"
+
+
+def test_freshness_panel_marks_degraded_daily_after_refetch_failure(
+    dataset_env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """网络失败后返回缓存时，面板必须显示 degraded + 真实缓存截止日与缺口。"""
+    client = _DatasetClient(_daily_frame(DATES), _factors_for(DATES))
+    market.load_daily(CODE, start="2024-01-02", end="2024-01-03", adj="qfq", client=client)
+    market.scan_daily([CODE], start="2024-01-02", end="2024-01-03", adj="qfq")
+    monkeypatch.setattr(market, "CAL_PATH", _write_calendar(dataset_env))
+    monkeypatch.setattr(market, "DEGRADED_PATH", dataset_env / "degraded_sources.json")
+    monkeypatch.setattr(market, "_DEGRADED", {})
+    monkeypatch.setattr(market, "_today", lambda: pd.Timestamp("2024-01-04"))
+    monkeypatch.setattr(market, "last_open_date", lambda x: pd.Timestamp(x).normalize())
+    monkeypatch.setattr(market, "_DAILY_MEM", {})
+
+    class Failing:
+        def query(self, api_name: str, **kwargs: Any) -> pd.DataFrame:
+            raise TushareError("network down")
+
+    out = market.load_daily(CODE, start="2024-01-02", end="2024-01-04", adj="qfq", client=Failing())
+    assert out.attrs["degraded"] is True
+    assert pd.Timestamp(out.attrs["cache_as_of"]) == pd.Timestamp("2024-01-03")
+
+    panel = market.data_freshness_panel(today="2024-01-04")
+    row = panel.loc[panel["source"] == "daily:qfq"].iloc[0]
+    assert row["status"] == "degraded"
+    assert bool(row["degraded"]) is True
+    assert row["latest"] == "2024-01-03"
+    assert int(row["gap_days"]) == 1
+    assert "network down" in row["detail"]
+    assert "daily:qfq" in market.degraded_sources()
+
+
+def test_clear_degraded_resets_panel_state(dataset_env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(market, "CAL_PATH", _write_calendar(dataset_env))
+    monkeypatch.setattr(market, "DEGRADED_PATH", dataset_env / "degraded_sources.json")
+    monkeypatch.setattr(market, "_DEGRADED", {})
+    market._record_degraded("announcements", "probe failed", as_of="2024-01-02")
+    assert "announcements" in market.degraded_sources()
+
+    market.clear_degraded()
+
+    assert market.degraded_sources() == {}
+    assert not (dataset_env / "degraded_sources.json").exists()
