@@ -1227,6 +1227,8 @@ def test_runtime_passes_run_context_so_chart_artifact_links_real_run(
 
     assert result.stop_reason == StopReason.COMPLETED
     chart_meta = result.steps[0].result.metadata["chart"]
+    # 版本钉住：K 线图注要显示 vN，重放也必须按记录版本还原。
+    assert isinstance(chart_meta["artifact_version"], int)
     conn = store.connect(db_path)
     try:
         run = conn.execute(

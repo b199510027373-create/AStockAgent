@@ -631,12 +631,24 @@ def collect_chart_issues(steps: Sequence[StepRecord]) -> list[ChartIssue]:
             and "png_path" in metadata
             and not metadata.get("png_path")
         ):
+            warnings = [str(item).strip() for item in (metadata.get("warnings") or ())]
+            from astock.agent.store import PNG_DEGRADED_WARNING_PREFIX
+
+            degraded = next(
+                (item for item in warnings if item.startswith(PNG_DEGRADED_WARNING_PREFIX)),
+                "",
+            )
+            reason = (
+                degraded[len(PNG_DEGRADED_WARNING_PREFIX) :].lstrip("：: ")
+                if degraded
+                else ""
+            )
             issues.append(
                 ChartIssue(
                     step=step.index,
                     tool=tool,
                     kind="png",
-                    reason="图已生成，但 PNG 未导出（kaleido/Chrome 不可用）",
+                    reason=reason or "图已生成，但 PNG 未导出（渲染环境不可用）",
                     missing="PNG 渲染环境（kaleido 或 Chrome）；HTML 下载不受影响",
                 )
             )
@@ -664,9 +676,15 @@ def render_chart_issues_html(issues: Sequence[ChartIssue], *, limit: int = 5) ->
         if len(issues) > limit
         else ""
     )
+    only_png = all(issue.kind == "png" for issue in issues)
+    title = (
+        "⚠️ 图表已生成，但导出降级"
+        if only_png
+        else "⚠️ 图表没有按预期生成"
+    )
     return (
         '<div class="astock-chart-issues" role="alert">'
-        f"<h4>⚠️ 图表没有按预期生成（{len(issues)}）</h4>"
+        f"<h4>{title}（{len(issues)}）</h4>"
         f"<ul>{''.join(items)}</ul>{more}</div>"
     )
 
@@ -751,8 +769,10 @@ def replay_figure(
     from astock.agent import store as agent_store
 
     owned = conn is None
-    connection = conn if conn is not None else agent_store.connect(db_path)
+    connection: sqlite3.Connection | None = conn
     try:
+        if connection is None:
+            connection = agent_store.connect(db_path)
         payload = chart_service.load_chart_artifact(
             connection,
             figure.artifact_id,
@@ -801,14 +821,30 @@ def replay_figure(
             mode,
             figure.artifact_id,
             version=figure.artifact_version,
-            error=f"读取审计库失败：{type(exc).__name__}: {exc}",
+            error=(
+                f"读取审计库失败：{type(exc).__name__}: {exc}。"
+                f"缺失输入：可读的 agent 审计库（库路径 {db_path}）。"
+            ),
+        )
+    except RuntimeError as exc:
+        return ReplayResult(
+            False,
+            mode,
+            figure.artifact_id,
+            version=figure.artifact_version,
+            error=(
+                f"审计库不可用：{exc}。"
+                f"缺失输入：可读的 agent 审计库（库路径 {db_path}）。"
+            ),
         )
     finally:
-        if owned:
+        if owned and connection is not None:
             connection.close()
 
     version = _int_or_none(payload.get("version")) or figure.artifact_version
     notes = [str(item) for item in (payload.get("warnings") or ())]
+    if figure.artifact_version is None:
+        notes.append("记录未标注版本，本次按最新版本重放。")
     paths: list[str] = []
     png_path = ""
     html = str(payload.get("html") or "")

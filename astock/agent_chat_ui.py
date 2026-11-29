@@ -325,23 +325,38 @@ def build_agent_chat_tab(
         figures_state,
     ]
 
-    def replay_last(figures: Sequence[Figure] | None) -> tuple[Any, Any, str]:
+    def replay_last(
+        figures: Sequence[Figure] | None, exports: Sequence[str] | None
+    ) -> tuple[Any, list[str], str, list[Figure]]:
         """按审计库记录重放本轮最后一张图；失败时把原因与缺失输入写进状态栏。"""
-        if not figures:
+        current = list(figures or [])
+        old_exports = list(exports or [])
+        if not current:
             return (
                 gr.skip(),
-                gr.skip(),
+                old_exports,
                 "没有可重放的图表：本轮还没有生成图，或表格查询没有返回可绘制数据。",
+                current,
             )
-        result = replay_figure(
-            figures[-1],
-            db_path=controller.db_path,
-            out_dir=agent_export_dir(),
-            root=artifact_root,
-        )
+        try:
+            result = replay_figure(
+                current[-1],
+                db_path=controller.db_path,
+                out_dir=agent_export_dir(),
+                root=artifact_root,
+            )
+        except Exception as exc:  # noqa: BLE001 - 重放失败不能把 Gradio 事件变成 traceback
+            return (
+                gr.skip(),
+                old_exports,
+                f"⚠️ 重放失败：{type(exc).__name__}: {exc}",
+                current,
+            )
         if result.figure is None:
-            return gr.skip(), gr.skip(), f"⚠️ 重放失败：{result.error}"
-        return render_figures_html([result.figure]), list(result.paths), result.status
+            return gr.skip(), old_exports, f"⚠️ 重放失败：{result.error}", current
+        replayed = [*current[:-1], result.figure]
+        merged = list(result.paths) + [p for p in old_exports if p not in result.paths]
+        return render_figures_html(replayed), merged, result.status, replayed
 
     send.click(respond, [message, chatbot, attachments_state, uploader], outputs)
     message.submit(respond, [message, chatbot, attachments_state, uploader], outputs)
@@ -356,8 +371,8 @@ def build_agent_chat_tab(
     uploader.change(handle_uploads, [uploader], [attachments_state, upload_status])
     replay.click(
         replay_last,
-        [figures_state],
-        [figures_html, export_files, status],
+        [figures_state, export_files],
+        [figures_html, export_files, status, figures_state],
         queue=False,
     )
     clear.click(
