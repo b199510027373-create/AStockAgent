@@ -1096,6 +1096,8 @@ def test_freshness_panel_reads_local_dataset_without_network(
     monkeypatch.setattr(market, "_DEGRADED", {})
     monkeypatch.setattr(event_store, "FRESHNESS_PATH", dataset_env / "freshness.json")
     monkeypatch.setattr(event_store, "_FRESHNESS", {})
+    # 面板测试只关心“无健康记录/无内容时间戳”这一支，隔离同进程其它测试留下的健康状态。
+    monkeypatch.setattr(market, "health_snapshot", lambda: {"api": {}})
     monkeypatch.setattr(
         market, "get_client", lambda: (_ for _ in ()).throw(AssertionError("面板不得联网"))
     )
@@ -1115,7 +1117,7 @@ def test_freshness_panel_reads_local_dataset_without_network(
     assert "dataset build=" in row["detail"]
     assert panel.loc[panel["source"] == "daily:hfq"].iloc[0]["status"] == "missing"
     assert panel.loc[panel["source"] == "calendar"].iloc[0]["status"] == "ok"
-    assert panel.loc[panel["source"] == "announcements"].iloc[0]["status"] == "unknown"
+    assert panel.loc[panel["source"] == "announcements"].iloc[0]["status"] == "missing"
 
 
 def test_freshness_panel_marks_degraded_daily_after_refetch_failure(

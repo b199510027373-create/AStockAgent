@@ -275,6 +275,35 @@ python -m pytest tests -q -m "not png"
 - 策略实验室扩到布林/多策略组合，做交易成本敏感性、参数平原稳定性与多市场环境分层；当前 WF 是独立窗口重开仓，需注明。
 - 组合页把「算收益」与「调 LLM」拆开，避免重复调用 API；自动任务挂 Windows 任务计划并加失败告警。
 
+## 数据健康夜间任务（plan-20261128-004）
+
+手动查看各源新鲜度、缺口、降级与 API 熔断状态：
+
+```powershell
+python -m tools.data_health panel
+python -m tools.data_health panel --json
+```
+
+夜间完整性校验（行情/公告/研报/日历 + 抽查 + 备份）：
+
+```powershell
+python -m tools.data_health check --probe --backup --keep 3
+```
+
+当前未内置到 `astock/scheduler.py`，生产机用系统计划任务在交易日 20:00 调用。Linux crontab：
+
+```cron
+0 20 * * 1-5 cd /path/to/AStockAgent && .venv/bin/python -m tools.data_health check --probe --backup --keep 3 >> cache/data_health.log 2>&1
+```
+
+Windows 任务计划程序（管理员 PowerShell，路径按实际安装位置调整）：
+
+```powershell
+schtasks /Create /SC DAILY /ST 20:00 /TN "AStockAgentDataHealth" /TR "cmd /c cd /d C:\Users\b1995\Documents\AStockAgent && .venv\Scripts\python.exe -m tools.data_health check --probe --backup --keep 3 >> cache\data_health.log 2>&1" /F
+```
+
+调度器内嵌为独立后续项：owner 为下一维护会话，目标日期 2026-12-15；在完成前以上述系统计划任务为准。
+
 ## 免责声明
 
 本项目仅用于技术学习与研究，所有输出均不构成投资建议。股市有风险，投资需谨慎。

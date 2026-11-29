@@ -2194,11 +2194,19 @@ def generate_recommendation(
         raise ValueError(f"没有可计算技术分的股票；加载失败明细：{detail}")
     market_as_of = max(last_dates.values())
     expected = last_completed_trade_date(now)
+    # 数据可靠性策略：只有“全部已加载标的都来自降级缓存”时才放行陈旧守卫。
+    # 否则 Tushare 夜间故障会让推荐完全不可用；放行后每一行仍带 data_quality 标记，
+    # 并在 diagnostics/status 中显式说明，不能伪装成正常新鲜数据。
+    market_degraded = bool(last_dates) and len(degraded) == len(last_dates)
+    bypassed_stale_guard = False
     if expected is not None and pd.Timestamp(market_as_of) < pd.Timestamp(expected) and now.hour >= 15:
-        raise StaleDataError(
-            f"日线数据未更新：data_as_of={market_as_of:%Y-%m-%d} < expected={expected:%Y-%m-%d}；"
-            "本次不生成推荐，等待数据源更新后重试。"
-        )
+        if market_degraded:
+            bypassed_stale_guard = True
+        else:
+            raise StaleDataError(
+                f"日线数据未更新：data_as_of={market_as_of:%Y-%m-%d} < expected={expected:%Y-%m-%d}；"
+                "本次不生成推荐，等待数据源更新后重试。"
+            )
     trade_cal = load_trade_cal()
     open_days = trade_cal.loc[trade_cal["is_open"] == 1, "cal_date"]
 
@@ -2350,7 +2358,9 @@ def generate_recommendation(
         "failed_codes": failed,
         "stale_codes": stale_codes,
         "degraded_codes": degraded_items,
-        "market_degraded": bool(last_dates) and len(degraded) == len(last_dates),
+        "market_degraded": market_degraded,
+        "stale_guard": "bypassed_all_degraded" if bypassed_stale_guard else "enforced",
+        "accepted_degraded_stale": bypassed_stale_guard,
         "evidence_dropped": evidence_dropped,
         "generated_at": generated_at,
         "expected_trade_date": expected.strftime("%Y-%m-%d") if expected is not None else None,
@@ -2405,6 +2415,8 @@ def generate_recommendation(
         f"AI归因 {'已生成' if ai_ok else '未生成（使用规则理由）'} · 用时 {elapsed:.1f}s · "
         f"data_as_of {data_as_of} · tradable_from {tradable_from} · run_id {run_id}"
     )
+    if bypassed_stale_guard:
+        status += " · 全池降级，陈旧守卫已放行（仅输出标注降级数据，禁止当作正常新鲜数据）"
     if degraded_items:
         status += f" · 降级数据 {len(degraded_items)} 只（详见 JSON diagnostics 与数据质量列）"
     if failed:

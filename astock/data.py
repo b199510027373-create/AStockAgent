@@ -4,6 +4,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import shutil
 import threading
 import time
@@ -2828,7 +2829,9 @@ def _pull_freshness_row(
         latest = latest_api
         details.append("无内容时间戳，回退接口成功时间（内容新鲜度 unknown）")
         if not records:
-            status = "degraded" if degraded else "unknown"
+            # 没有接口健康记录 = 从未成功/失败拉取，和“接口成功但缺内容时间戳”
+            # 是两种不同状态，不能都叫 unknown。
+            status = "degraded" if degraded else "missing"
         elif latest is None:
             status = "degraded" if degraded else "missing"
         elif degraded:
@@ -2864,7 +2867,8 @@ def data_freshness_panel(
     **只读本地状态**：日线缓存/dataset 元数据、交易日历、Tushare 健康状态、
     降级登记；不调用 Tushare、不重复抓数，也不读取论文面板 v2。
     返回值列见 :data:`FRESHNESS_COLUMNS`；``status`` 取
-    ``ok|stale|degraded|missing|unknown``。
+    ``ok|stale|degraded|missing|unknown|idle``。``idle`` 表示接口成功但本次
+    没有新内容（例如公告/研报区间内 0 行），不是故障。
     """
 
     now = _resolve_now(today)
@@ -3162,12 +3166,23 @@ def nightly_integrity_check(
                 for api in apis
             ),
         }
-        if row["status"] in ("missing", "unknown"):
+        if row["status"] == "missing":
             issues.append(
                 {
                     "severity": "warning",
                     "section": source,
-                    "message": f"{label}源没有可观测的成功拉取记录（status={row['status']}）",
+                    "message": f"{label}源没有可观测的成功拉取记录（status=missing）",
+                }
+            )
+        elif row["status"] == "unknown":
+            issues.append(
+                {
+                    "severity": "warning",
+                    "section": source,
+                    "message": (
+                        f"{label}源未接入内容时间戳，仅能回退接口成功时间"
+                        "（status=unknown，内容新鲜度不可判定）"
+                    ),
                 }
             )
         elif row["status"] == "degraded":
@@ -3196,13 +3211,25 @@ def nightly_integrity_check(
             "detail": row.detail,
         }
         if row.status == "degraded":
-            issues.append(
-                {
-                    "severity": "error",
-                    "section": "api",
-                    "message": f"{row.label} 处于降级/熔断状态：{row.detail}",
-                }
-            )
+            detail = str(row.detail)
+            if "熔断至" in detail:
+                issues.append(
+                    {
+                        "severity": "error",
+                        "section": "api",
+                        "message": f"{row.label} 已熔断：{detail}",
+                    }
+                )
+            else:
+                match = re.search(r"连续失败=(\d+)", detail)
+                count = match.group(1) if match else "?"
+                issues.append(
+                    {
+                        "severity": "warning",
+                        "section": "api",
+                        "message": f"{row.label} 连续失败 {count} 次（未熔断）：{detail}",
+                    }
+                )
     sections["api"] = api_rows
 
     if probe:

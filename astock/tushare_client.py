@@ -23,6 +23,7 @@ HEALTH_PATH = CACHE_DIR / "tushare_health.json"
 _HEALTH_SCHEMA = 1
 _MAX_ALERTS = 20
 _PERSIST_INTERVAL = 5.0
+_ALERT_MAX_BYTES = 5 * 1024 * 1024
 
 
 def _env_number(name: str, default: float, *, integer: bool = False) -> float | int:
@@ -210,22 +211,42 @@ def set_alert_sink(sink: Callable[[dict[str, Any]], None] | None) -> None:
     _ALERT_SINK = sink
 
 
+def _append_alert_line(
+    target: Path,
+    alert: dict[str, Any],
+    *,
+    max_bytes: int,
+) -> None:
+    """追加一条 JSONL；写前按大小轮转，避免无人值守时无限膨胀。"""
+
+    with _ALERT_FILE_LOCK:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            if max_bytes > 0 and target.exists() and target.stat().st_size >= max_bytes:
+                rotated = target.with_name(f"{target.name}.1")
+                os.replace(target, rotated)
+        except OSError as exc:
+            LOGGER.warning("Tushare 告警文件轮转失败 %s：%s", target, exc)
+        with target.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(alert, ensure_ascii=False) + "\n")
+
+
 def install_file_alert_sink(
     path: str | os.PathLike[str] | None = None,
+    *,
+    max_bytes: int | None = None,
 ) -> Path:
     """注册落盘告警通道（JSONL），供夜间任务/CLI 做生产可观测入口。
 
     告警同时仍会写入 logger 与 ``tushare_health.json``；这个文件是给
-    调度器/运维 tail 的追加日志，不改变主流程。
+    调度器/运维 tail 的追加日志，不改变主流程。默认 5MB 轮转为 ``.1``。
     """
 
     target = Path(path) if path is not None else CACHE_DIR / "tushare_alerts.jsonl"
+    limit = _ALERT_MAX_BYTES if max_bytes is None else max(0, int(max_bytes))
 
     def _sink(alert: dict[str, Any]) -> None:
-        with _ALERT_FILE_LOCK:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with target.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(alert, ensure_ascii=False) + "\n")
+        _append_alert_line(target, alert, max_bytes=limit)
 
     set_alert_sink(_sink)
     return target

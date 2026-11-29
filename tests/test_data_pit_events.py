@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from contextlib import ExitStack, contextmanager, redirect_stdout
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -1524,6 +1525,23 @@ class TushareResilienceTests(unittest.TestCase):
         self.assertTrue(record["last_error"])
         self.assertTrue(any(alert["event"] == "api_failure" for alert in self.alerts))
 
+    def test_file_alert_sink_rotates_at_size_limit(self):
+        """无人值守时告警 JSONL 不能无限增长：写满后轮转为 .1。"""
+
+        alert_path = self.root / "alerts.jsonl"
+        tc.install_file_alert_sink(alert_path, max_bytes=1)
+        session = _ScriptedSession(requests.Timeout("timed out"))
+        client = self.client(session, retries=1, failure_threshold=5)
+
+        for _ in range(2):
+            with self.assertRaises(tc.TushareUnavailable):
+                client.query("daily")
+
+        rotated = alert_path.with_name("alerts.jsonl.1")
+        self.assertTrue(rotated.exists())
+        latest = json.loads(alert_path.read_text(encoding="utf-8").strip().splitlines()[-1])
+        self.assertEqual(latest["event"], "api_failure")
+
     def test_retry_then_success_clears_failure_streak(self):
         session = _ScriptedSession(requests.Timeout("timed out"), _Response(payload=_ok_payload()))
         client = self.client(session, retries=3)
@@ -2065,8 +2083,149 @@ class ContentFreshnessTests(unittest.TestCase):
         self.assertFalse((self.root / "freshness.json").exists())
 
 
+class _FixedDatetime(datetime):
+    """让 generate_recommendation 的 15:00 分支可被确定性测试。"""
+
+    current: datetime = datetime(2025, 1, 7, 16, 0)
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls.current
+
+
 class RecommendationDegradationTests(unittest.TestCase):
     """降级帧进入推荐主流程时必须留下数据质量标记，不能伪装成正常数据。"""
+
+    def _generate(self, now: datetime, *, degraded: bool):
+        frame = pd.DataFrame(
+            {
+                "ts_code": ["600519.SH"] * 80,
+                "trade_date": pd.bdate_range(end="2025-01-06", periods=80),
+                "open": [10.0] * 80,
+                "high": [10.5] * 80,
+                "low": [9.8] * 80,
+                "close": [10.2] * 80,
+                "vol": [1000] * 80,
+                "amount": [10000] * 80,
+            }
+        )
+        if degraded:
+            frame.attrs["degraded"] = True
+            frame.attrs["degraded_reason"] = "Tushare 取数失败，降级为 2025-01-06 缓存"
+            frame.attrs["cache_as_of"] = pd.Timestamp("2025-01-06")
+        basic = pd.DataFrame(
+            {"ts_code": ["600519.SH"], "name": ["贵州茅台"], "industry": ["白酒"]}
+        )
+        cal = pd.DataFrame(
+            {
+                "cal_date": pd.bdate_range("2025-01-02", "2025-01-07"),
+                "is_open": [1] * 4,
+            }
+        )
+        score = {
+            "technical_score": 80.0,
+            "close": 10.2,
+            "ret20": 0.1,
+            "ret60": 0.2,
+            "rsi": 50.0,
+            "vol_ratio": 1.0,
+            "atr_pct": 0.02,
+            "drawdown": -0.05,
+            "trend": "up",
+        }
+
+        def fake_load_many(codes, progress=None, diagnostics=None, quality=None):
+            if quality is not None and degraded:
+                quality["600519.SH"] = {
+                    "degraded": True,
+                    "reason": "Tushare 取数失败，降级为 2025-01-06 缓存",
+                    "cache_as_of": "2025-01-06",
+                }
+            return {"600519.SH": frame}
+
+        fixed = type("FixedDatetime", (_FixedDatetime,), {"current": now})
+        empty = pd.DataFrame()
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            stack.enter_context(patch.object(recommend, "REC_DIR", Path(tmp)))
+            stack.enter_context(patch.object(ledger, "DB_PATH", Path(tmp) / "ledger.db"))
+            stack.enter_context(patch.object(recommend, "datetime", fixed))
+            stack.enter_context(patch.object(recommend, "parse_universe", return_value=["600519.SH"]))
+            stack.enter_context(patch.object(recommend, "stock_basic", return_value=basic))
+            stack.enter_context(patch.object(recommend, "load_many", side_effect=fake_load_many))
+            stack.enter_context(
+                patch.object(
+                    recommend,
+                    "last_completed_trade_date",
+                    return_value=pd.Timestamp("2025-01-07" if now.hour >= 15 else "2025-01-06"),
+                )
+            )
+            stack.enter_context(patch.object(recommend, "load_trade_cal", return_value=cal))
+            stack.enter_context(patch.object(recommend, "technical_score", return_value=score))
+            stack.enter_context(patch.object(recommend, "fetch_announcements", return_value=empty))
+            stack.enter_context(patch.object(recommend, "fetch_reports", return_value=empty))
+            stack.enter_context(patch.object(recommend, "fetch_news", return_value=empty))
+            stack.enter_context(patch.object(recommend, "fetch_major_news", return_value=empty))
+            stack.enter_context(patch.object(recommend, "fetch_policy", return_value=empty))
+            stack.enter_context(patch.object(recommend, "evidence_for_stock", return_value=[]))
+            stack.enter_context(patch.object(recommend, "score_events", return_value=(50.0, {})))
+            stack.enter_context(
+                patch.object(
+                    recommend,
+                    "_fallback_reason",
+                    return_value=("测试理由", [], [], "观望", 0.5),
+                )
+            )
+            stack.enter_context(patch.object(recommend, "_market_snapshot", return_value={}))
+            stack.enter_context(
+                patch.object(
+                    recommend,
+                    "_pick_diverse",
+                    side_effect=lambda rows, n, max_per_industry=2: rows[:n],
+                )
+            )
+            stack.enter_context(
+                patch.object(
+                    recommend,
+                    "build_run_portfolio",
+                    return_value={"digest": {}, "weights": []},
+                )
+            )
+            stack.enter_context(patch.object(recommend, "_report_markdown", return_value=""))
+            stack.enter_context(patch.object(recommend, "_evidence_markdown", return_value=""))
+            stack.enter_context(
+                patch.object(recommend, "next_open_date", return_value=pd.Timestamp("2025-01-08"))
+            )
+            result = recommend.generate_recommendation(
+                universe_text="600519.SH", top_n=1, candidate_n=1, use_llm=False
+            )
+            payload = json.loads((Path(tmp) / "latest.json").read_text(encoding="utf-8"))
+        return result, payload
+
+    def test_generate_allows_all_degraded_after_close_and_marks_payload(self):
+        """16:00 全池降级：放行但必须留下 stale_guard/data_quality 证据。"""
+
+        result, payload = self._generate(datetime(2025, 1, 7, 16, 0), degraded=True)
+
+        self.assertEqual(len(result.table), 1)
+        self.assertTrue(payload["data_quality"]["market_degraded"])
+        self.assertTrue(payload["diagnostics"]["stale_data"])
+        self.assertEqual(
+            payload["diagnostics"]["stale_guard"], "bypassed_all_degraded"
+        )
+        self.assertTrue(payload["diagnostics"]["accepted_degraded_stale"])
+        self.assertEqual(payload["table"][0]["数据质量"], "降级")
+        self.assertIn("陈旧守卫已放行", payload["status_line"])
+
+    def test_generate_before_close_does_not_bypass_stale_guard(self):
+        result, payload = self._generate(datetime(2025, 1, 7, 10, 0), degraded=True)
+
+        self.assertEqual(len(result.table), 1)
+        self.assertFalse(payload["diagnostics"]["accepted_degraded_stale"])
+        self.assertEqual(payload["diagnostics"]["stale_guard"], "enforced")
+
+    def test_generate_blocks_stale_non_degraded_data_after_close(self):
+        with self.assertRaises(recommend.StaleDataError):
+            self._generate(datetime(2025, 1, 7, 16, 0), degraded=False)
 
     def test_save_marks_degraded_rows_and_item_detail(self):
         row = {
@@ -2275,8 +2434,8 @@ class NightlyIntegrityTests(unittest.TestCase):
         self.assertEqual(result["sections"]["market"]["files"], 1)
         self.assertEqual(result["sections"]["market"]["rows"], 1)
         self.assertEqual(result["sections"]["calendar"]["available"], True)
-        self.assertEqual(result["sections"]["pull"]["announcements"]["status"], "unknown")
-        self.assertEqual(result["sections"]["pull"]["research"]["status"], "unknown")
+        self.assertEqual(result["sections"]["pull"]["announcements"]["status"], "missing")
+        self.assertEqual(result["sections"]["pull"]["research"]["status"], "missing")
         self.assertEqual(probe.calls, ["anns_d", "report_rc"])
         self.assertEqual(result["sections"]["pull"]["probe"]["anns_d"]["rows"], 1)
         self.assertEqual(result["sections"]["pull"]["probe"]["report_rc"]["rows"], 0)
@@ -2286,6 +2445,70 @@ class NightlyIntegrityTests(unittest.TestCase):
         )
         self.assertIn("research", {issue["section"] for issue in result["issues"]})
         self.assertIn(result["status"], ("warn", "fail"))
+
+    def test_nightly_api_severity_distinguishes_circuit_from_streak(self):
+        """连续失败但未熔断是 warning；真正熔断才是 error。"""
+
+        (self.root / "tushare_health.json").write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "api": {
+                        "daily": {
+                            "calls": 4,
+                            "failures": 1,
+                            "consecutive_failures": 1,
+                            "last_error": "timed out",
+                            "last_failure_at": "2025-01-06T20:00:00+08:00",
+                        },
+                        "stk_mins": {
+                            "calls": 4,
+                            "failures": 3,
+                            "consecutive_failures": 3,
+                            "last_error": "timed out",
+                            "last_failure_at": "2025-01-06T20:01:00+08:00",
+                            "circuit_open_until": "2099-01-01T00:00:00+08:00",
+                        },
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        result = data.nightly_integrity_check(today="2025-01-06")
+        api_issues = [issue for issue in result["issues"] if issue["section"] == "api"]
+        daily = next(issue for issue in api_issues if "daily" in issue["message"])
+        minutes = next(issue for issue in api_issues if "stk_mins" in issue["message"])
+        self.assertEqual(daily["severity"], "warning")
+        self.assertIn("连续失败 1 次（未熔断）", daily["message"])
+        self.assertEqual(minutes["severity"], "error")
+        self.assertIn("已熔断", minutes["message"])
+
+    def test_nightly_unknown_message_says_content_timestamp_missing(self):
+        """有接口成功记录但没有内容时间戳时，不能误报“没有成功拉取记录”。"""
+
+        (self.root / "tushare_health.json").write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "api": {
+                        "anns_d": {
+                            "calls": 1,
+                            "successes": 1,
+                            "last_success_at": "2025-01-06T20:00:00+08:00",
+                        }
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        result = data.nightly_integrity_check(today="2025-01-06")
+        issue = next(
+            item for item in result["issues"] if item["section"] == "announcements"
+        )
+        self.assertIn("未接入内容时间戳", issue["message"])
+        self.assertNotIn("没有可观测的成功拉取记录", issue["message"])
 
     def test_nightly_check_detects_corrupt_cache_and_probe_failure(self):
         (self.daily / "broken.parquet").write_bytes(b"not parquet")

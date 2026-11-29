@@ -269,7 +269,24 @@ git push origin main
 - 增加 GitHub Actions 运行结果徽章到 README。
 - 如果后续需要发布文档，单独建立 `docs/` 内容策略，不要把运行数据或产品构建产物混入源码仓库。
 
-## 8. 给下一个对话的开场说明
+## 8. 数据健康夜间任务（plan-20261128-004，2026-11-30）
+
+数据新鲜度面板与夜间完整性校验已提供运维 CLI，但不修改 `astock/scheduler.py` 的推荐时隙。生产机用系统计划任务在交易日 20:00 调用：
+
+```cron
+0 20 * * 1-5 cd /path/to/AStockAgent && .venv/bin/python -m tools.data_health check --probe --backup --keep 3 >> cache/data_health.log 2>&1
+```
+
+```powershell
+schtasks /Create /SC DAILY /ST 20:00 /TN "AStockAgentDataHealth" /TR "cmd /c cd /d C:\Users\b1995\Documents\AStockAgent && .venv\Scripts\python.exe -m tools.data_health check --probe --backup --keep 3 >> cache\data_health.log 2>&1" /F
+```
+
+- 面板：`python -m tools.data_health panel`（只读本地状态，不联网）。
+- 校验：`check --probe` 会对公告/研报做一次小样本抽查；`--backup` 归档日线缓存（默认排除 `_dataset`）。
+- 告警：JSONL 默认 `cache/tushare_alerts.jsonl`，5MB 轮转为 `.1`；健康状态在 `cache/tushare_health.json`。
+- 调度器内嵌为独立后续项：owner 为下一维护会话，目标日期 2026-12-15。
+
+## 9. 给下一个对话的开场说明
 
 可以直接使用下面这段：
 
