@@ -1158,6 +1158,8 @@ def _render_kline(
         **meta,
         "artifact_id": rendered.artifact_id,
         "artifact_path": rendered.path,
+        # 版本钉住：重放要按记录版本还原，不能静默取最新版本。
+        "artifact_version": getattr(rendered, "artifact_version", None),
         "data_as_of": rendered.data_as_of,
         "data_time": rendered.data_time,
         # Q1：视图时点只做展示；行情时点仍是上面的 data_*（runtime/gateway 继续读它）。
