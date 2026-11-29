@@ -113,6 +113,7 @@ DEEPSEEK_BASE=https://api.deepseek.com
 - 结果保存到 `data/recommendations/*.csv|json`（含 `run_id` / `data_as_of` / `tradable_from` / `diagnostics`），同时原子更新 `latest.json` 供 AI 对话引用。
 - 首次运行需要为股票池拉 3 年日线（50 只约 30–60 秒），之后走 parquet 缓存会快很多。
 - **自动任务**：应用运行时每个交易日 **16:40** 自动生成一次（`ASTOCK_AUTO_RECOMMEND=0` 关闭，`ASTOCK_RECOMMEND_TIME` 改时间）；也可单独运行 `start_scheduler.bat`（`python -m astock.jobs`），或用 Windows 任务计划调用 `python -m astock.jobs --once --slot close`。日志在 `data/recommendations/scheduler.log`。调度器有单实例锁；盘前/收盘任务键不同。
+- **日线缓存自愈**：当天抓取失败的代码分瞬时（超时/限流/5xx/网络）与永久（无行情/退市/无权限）两类；瞬时失败按 `ASTOCK_UNFETCHABLE_TTL_SECONDS` 在 TTL 后重试（默认 1800 秒，`0`=每次扫描都重试），永久失败当天不再请求。数据集扫描默认串行（727 个分区文件下 pyarrow 多线程争用，实测 34s → 1.7s）；`ASTOCK_SCAN_USE_THREADS=threads` 切 pyarrow 多线程，`auto`/`serial` 均保持串行。因子页的覆盖度摘要会显示被丢弃代码的真实原因，无需回查 `dataset_status()`。
 
 > 这是量化初筛 + 文本证据的工具，不是投资建议；不要用单一分数直接下单。
 

@@ -1328,6 +1328,7 @@ def scan_daily(
     columns: Iterable[str] | None = None,
     refresh: bool = False,
     diagnostics: list[dict[str, Any]] | None = None,
+    gaps: dict[str, dict[str, Any]] | None = None,
 ) -> pd.DataFrame:
     """横截面读取日线：直接 scan 按 ``trade_date`` 分区的数据集。
 
@@ -1347,6 +1348,10 @@ def scan_daily(
         columns: 需要的列；``ts_code``/``trade_date`` 始终保留，未知列名抛 ``ValueError``。
         refresh: 绕过数据集并强制重拉逐股缓存。
         diagnostics: 传入 list 时逐条记录回退失败（不吞成“没有行情”）。
+        gaps: 传入 dict 时回填「未进入本次横截面」的缺口记录（当天被抑制的已知缺口
+            与本次补抓失败的代码），键为 ``ts_code``、值为带 ``reason``/
+            ``last_error``/``failure_kind`` 的记录。用于让面板覆盖度在当天二次运行时
+            仍能给出真实原因。
 
     Notes:
         缓存没覆盖 ``end_eff`` 的代码（停牌/退市/昨日的旧缓存）记为 meta 的
@@ -1364,6 +1369,8 @@ def scan_daily(
     """
     adj = _normalize_adj(adj)
     end = end or _fmt(_today())
+    if gaps is not None:
+        gaps.clear()
     start = start or DEFAULT_START
     end_eff = pd.Timestamp(last_open_date(end) or pd.Timestamp(end)).normalize()
     start_eff = pd.Timestamp(start).normalize()
@@ -1409,6 +1416,10 @@ def scan_daily(
         if record.get("reason") in TOLERATED_GAPS
         or (record.get("reason") == UNFETCHABLE_GAP and code in carry)
     }
+    if gaps is not None:
+        # 被抑制的代码不会再走 load_daily，也就没有 diagnostics 可读；把 meta 里的
+        # 缺口记录原样交给调用方，覆盖度才能显示首次失败的真实原因（含 last_error）。
+        gaps.update({code: dict(record) for code, record in known.items() if code not in present})
     candidates = requested if requested is not None else _iter_cache_codes(adj)
     missing = [code for code in candidates if code not in present and (refresh or code not in known)]
 
@@ -1441,6 +1452,20 @@ def scan_daily(
             with contextlib.suppress(Exception), _DATASET_LOCK:
                 build_daily_dataset(scope, start=_fmt(start_eff), end=end, adj=adj, unfetchable=known_failed)
 
+    if gaps is not None:
+        # 本次补抓失败的代码同样没有进入横截面：把真实错误填进 gaps，覆盖度就不必
+        # 依赖调用方是否传了 diagnostics（factor 面板默认不传）。
+        gaps.update(
+            {
+                code: {
+                    "reason": UNFETCHABLE_GAP,
+                    "failure_kind": _classify_unfetchable(error),
+                    "last_error": error,
+                }
+                for code, error in failed.items()
+            }
+        )
+
     if not frames:
         if diagnostics:
             raise TushareError(f"扫描日线失败：{diagnostics[0].get('error')}")
@@ -1465,18 +1490,32 @@ def _panel_coverage(
     requested: list[str],
     loaded: Mapping[str, Any],
     diagnostics: list[dict[str, Any]] | None,
+    gaps: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """横截面面板覆盖度：请求/加载/丢弃代码数与逐只丢弃原因。"""
+    """横截面面板覆盖度：请求/加载/丢弃代码数与逐只丢弃原因。
+
+    ``gaps`` 是 ``scan_daily`` 回填的「当天被抑制的缺口」记录：这些代码不会重抓，
+    因而没有 diagnostics；原因优先取记录里的 ``last_error``，否则按缺口类型给出
+    稳定文案（``no_rows_in_window`` 等），避免退化成笼统的「扫描无数据」。
+    """
     errors = {
         str(item.get("code")): str(item.get("error") or "")
         for item in (diagnostics or [])
         if isinstance(item, Mapping) and item.get("code")
     }
-    dropped = [
-        {"code": code, "reason": errors.get(code) or "扫描无数据或未加载到日线"}
-        for code in requested
-        if code not in loaded
-    ]
+    dropped: list[dict[str, str]] = []
+    for code in requested:
+        if code in loaded:
+            continue
+        reason = errors.get(code)
+        if not reason:
+            record = (gaps or {}).get(code) or {}
+            if record.get("reason") == UNFETCHABLE_GAP:
+                kind = str(record.get("failure_kind") or UNFETCHABLE_PERMANENT)
+                reason = str(record.get("last_error") or f"unfetchable({kind})")
+            elif record.get("reason"):
+                reason = str(record.get("reason"))
+        dropped.append({"code": code, "reason": reason or "扫描无数据或未加载到日线"})
     return {
         "requested_codes": len(requested),
         "loaded_codes": len(loaded),
@@ -1517,7 +1556,8 @@ def load_daily_panel(
         refresh: 强制重拉逐股缓存。
         diagnostics: 失败留痕列表。
         coverage: 传入 dict 时回填横截面覆盖度（``requested_codes``/``loaded_codes``/
-            ``dropped_codes``/``dropped``：逐只 ``{"code","reason"}``）。
+            ``dropped_codes``/``dropped``：逐只 ``{"code","reason"}``）；当天被抑制的
+            缺口也带上 meta 里的真实 ``last_error``，当天二次运行不会退化成通用文案。
         progress: 可选的 ``progress(value, desc=...)`` 回调。
 
     Returns:
@@ -1533,6 +1573,7 @@ def load_daily_panel(
         with contextlib.suppress(TypeError):
             progress(0.05, desc=f"扫描 {len(code_list)} 只股票日线（分区数据集）")
 
+    gaps: dict[str, dict[str, Any]] = {}
     frame = scan_daily(
         code_list,
         start=start,
@@ -1540,12 +1581,13 @@ def load_daily_panel(
         adj=adj,
         refresh=refresh,
         diagnostics=diagnostics,
+        gaps=gaps,
     )
     result: dict[str, pd.DataFrame] = {}
     if frame.empty:
         if coverage is not None:
             coverage.clear()
-            coverage.update(_panel_coverage(code_list, result, diagnostics))
+            coverage.update(_panel_coverage(code_list, result, diagnostics, gaps))
         return result
     for code, chunk in frame.groupby("ts_code", sort=False):
         code = str(code)
@@ -1555,7 +1597,7 @@ def load_daily_panel(
         result[code] = enrich(item) if enrich_frames else item
     if coverage is not None:
         coverage.clear()
-        coverage.update(_panel_coverage(code_list, result, diagnostics))
+        coverage.update(_panel_coverage(code_list, result, diagnostics, gaps))
     if progress is not None:
         with contextlib.suppress(TypeError):
             progress(0.6, desc=f"日线面板 {len(result)}/{len(code_list)} 只就绪")

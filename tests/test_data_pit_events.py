@@ -1143,6 +1143,79 @@ class DailyDatasetTests(unittest.TestCase):
         self.assertTrue(again.equals(first))
         self.assertTrue(self.read_meta()["built_day"] == "2025-01-10")
 
+    def test_transient_retry_recovery_rejoins_cross_section(self):
+        """瞬时失败在 TTL 后重试成功：代码回到横截面并清掉缺口，之后不再重抓/重建。"""
+        ghost = "300750.SZ"
+        fixed = pd.Timestamp("2025-01-10 09:30:00")
+        calls: list[str] = []
+        real_load = data.load_daily
+        self.daily, self.factors = _universe_frames((*self.CODES, ghost), days=6)
+        client = FakeUniverseClient(self.daily, self.factors)
+
+        def flaky(code, **kwargs):
+            if code == ghost:
+                calls.append(code)
+                if len(calls) == 1:
+                    raise data.TushareError("HTTP 503 Service Unavailable")
+            kwargs.setdefault("client", client)
+            return real_load(code, **kwargs)
+
+        with self.env(), patch.dict(os.environ, {"ASTOCK_UNFETCHABLE_TTL_SECONDS": "60"}):
+            self.seed(self.CODES, end="2025-01-10")
+            with (
+                patch.object(data, "_now", return_value=fixed),
+                patch.object(data, "load_daily", side_effect=flaky),
+            ):
+                first = self.scan((*self.CODES, ghost), start="2025-01-06", end="2025-01-10")
+                failed_status = data.dataset_status("qfq")
+                failed_meta = self.read_meta()
+                self.assertNotIn(ghost, set(first["ts_code"]))
+                self.assertEqual(failed_status["unfetchable_codes"], [ghost])
+                self.assertIn(ghost, failed_meta["excluded"])
+                with patch.object(data, "_now", return_value=fixed + pd.Timedelta(seconds=90)):
+                    recovered = self.scan((*self.CODES, ghost), start="2025-01-06", end="2025-01-10")
+                recovered_status = data.dataset_status("qfq")
+                recovered_meta = self.read_meta()
+                with (
+                    patch.object(data, "build_daily_dataset", side_effect=AssertionError("恢复后不该重建")),
+                    patch.object(data, "load_daily", side_effect=AssertionError("恢复后不该逐股重抓")),
+                    patch.object(data, "get_client", side_effect=AssertionError("恢复后不该联网")),
+                ):
+                    again = self.scan((*self.CODES, ghost), start="2025-01-06", end="2025-01-10")
+        self.assertEqual(len(calls), 2)  # 一次 503 + TTL 后一次成功
+        self.assertIn(ghost, set(recovered["ts_code"]))
+        self.assertEqual(len(first), len(self.CODES) * 4)
+        self.assertEqual(len(recovered), 3 * 4)
+        self.assertEqual(recovered_status["unfetchable_codes"], [])
+        self.assertNotIn(ghost, recovered_meta["excluded"])
+        self.assertTrue(again.equals(recovered))
+
+    def test_panel_coverage_keeps_gap_reason_on_second_same_day_run(self):
+        """同日二次取面板：被抑制的缺口不重抓，但覆盖度仍显示首次失败的真实原因。"""
+        ghost = "300750.SZ"
+        with self.env():
+            self.seed(self.CODES, end="2025-01-10")
+            client = FakeUniverseClient(self.daily, self.factors)
+            with patch.object(data, "get_client", return_value=client):
+                first: dict = {}
+                data.load_daily_panel((*self.CODES, ghost), start="2025-01-06", end="2025-01-10", coverage=first)
+                second: dict = {}
+                with (
+                    patch.object(data, "load_daily", side_effect=AssertionError("当天已确认的缺口不该重抓")),
+                    patch.object(data, "build_daily_dataset", side_effect=AssertionError("不该重建")),
+                    patch.object(data, "get_client", side_effect=AssertionError("不该联网")),
+                ):
+                    panel = data.load_daily_panel(
+                        (*self.CODES, ghost), start="2025-01-06", end="2025-01-10", coverage=second
+                    )
+        self.assertEqual(set(panel), set(self.CODES))
+        for coverage in (first, second):
+            self.assertEqual(coverage["requested_codes"], 3)
+            self.assertEqual(coverage["loaded_codes"], 2)
+            self.assertEqual(coverage["dropped_codes"], 1)
+            self.assertEqual([item["code"] for item in coverage["dropped"]], [ghost])
+            self.assertIn("无行情数据", coverage["dropped"][0]["reason"])
+
     def test_permanent_failure_is_not_retried_after_ttl_same_day(self):
         """永久失败（无行情/退市）不受 TTL 影响：同一交易日内过多久都不重复请求。"""
         codes = (*self.CODES, self.DELISTED)
