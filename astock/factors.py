@@ -4,6 +4,7 @@ import math
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -44,6 +45,10 @@ class FactorResult:
     horizon: int
     factors: list[str] = field(default_factory=list)
     neutralized: bool = False
+    coverage: dict[str, Any] = field(default_factory=dict)
+    # 横截面覆盖度摘要：请求/加载/丢弃股票数、每月样本数、缺失率、有效因子样本。
+    # 由 run_factor_ic 汇总 load_daily_panel 的覆盖度 + 面板截断丢弃 + compute_ic 的
+    # 逐月样本；ic_table 同时带每因子「有效样本」/「缺失率%」，导出 CSV 即可见。
 
 
 def _normal_p(t: float) -> float:
@@ -230,6 +235,7 @@ def compute_ic(
     horizon: int = 5,
     neutralize: bool = True,
     rebalance: int = 5,
+    coverage: dict[str, Any] | None = None,
 ) -> FactorResult:
     if panel is None or panel.empty:
         raise ValueError("因子面板为空：股票数量或历史长度不足")
@@ -240,6 +246,34 @@ def compute_ic(
     ]
     if not active:
         raise ValueError("因子面板中没有可用因子列")
+    sample_rows = len(panel)
+    panel_codes = int(panel["code"].nunique()) if "code" in panel.columns else 0
+    factor_mask = panel[active].notna()
+    valid_samples = int(factor_mask.any(axis=1).sum())
+    total_cells = sample_rows * len(active)
+    missing_rate = 1.0 - (int(factor_mask.to_numpy().sum()) / total_cells) if total_cells else 0.0
+    monthly: list[dict[str, Any]] = []
+    if "date" in panel.columns:
+        for period, sub in panel.groupby(panel["date"].dt.to_period("M")):
+            monthly.append(
+                {
+                    "月份": str(period),
+                    "样本数": len(sub),
+                    "有效因子样本": int(sub[active].notna().any(axis=1).sum()),
+                }
+            )
+    stats: dict[str, Any] = dict(coverage or {})
+    stats.setdefault("requested_codes", panel_codes)
+    stats.setdefault("loaded_codes", panel_codes)
+    stats.setdefault("dropped_codes", 0)
+    stats.setdefault("dropped", [])
+    stats.update(
+        panel_codes=panel_codes,
+        sample_rows=sample_rows,
+        valid_factor_samples=valid_samples,
+        missing_rate=round(missing_rate, 4),
+        monthly=monthly,
+    )
     ic_series = pd.DataFrame(index=sorted(panel["date"].unique()))
     quantile_records: dict[str, list[pd.Series]] = {f: [] for f in active}
     rows = []
@@ -247,6 +281,7 @@ def compute_ic(
 
     for factor in active:
         ics = []
+        valid = int(panel[factor].notna().sum())
         for date, sub in panel.groupby("date"):
             sub = sub.dropna(subset=[factor, "fwd"])
             if len(sub) < 10:
@@ -286,11 +321,21 @@ def compute_ic(
                     "p值": round(p_value, 4) if p_value is not None else None,
                     "样本日数": len(arr),
                     "有效独立样本": round(eff, 1),
+                    "有效样本": valid,
+                    "缺失率%": round((1 - valid / sample_rows) * 100, 1) if sample_rows else None,
                 }
             )
         else:
             ic_series[factor] = np.nan
-            rows.append({"因子": FACTORS[factor], "IC均值": None, "样本日数": 0})
+            rows.append(
+                {
+                    "因子": FACTORS[factor],
+                    "IC均值": None,
+                    "样本日数": 0,
+                    "有效样本": valid,
+                    "缺失率%": round((1 - valid / sample_rows) * 100, 1) if sample_rows else None,
+                }
+            )
 
     ic_table = pd.DataFrame(rows)
     ic_table["_abs_icir"] = ic_table["ICIR"].abs().fillna(0)
@@ -331,7 +376,11 @@ def compute_ic(
     max_eff = float(ic_table["有效独立样本"].fillna(0).max()) if "有效独立样本" in ic_table.columns and not ic_table.empty else 0.0
     neutral_text = "行业+市值中性化" if neutralize else "原始因子"
     status = (
-        f"因子 {len(active)} 个 · {neutral_text} · 横截面样本 {len(panel)} 行 · "
+        f"因子 {len(active)} 个 · {neutral_text} · "
+        f"覆盖度 请求 {stats['requested_codes']} / 加载 {stats['loaded_codes']} / "
+        f"丢弃 {stats['dropped_codes']} 只 · "
+        f"横截面样本 {sample_rows} 行（有效因子样本 {valid_samples}，"
+        f"缺失率 {missing_rate * 100:.1f}%）· "
         f"IC 日数最多 {usable} 天 · 重叠倍数 {overlap} · 有效独立样本最多 {max_eff:.1f} · "
         f"前向窗口 T+{horizon}。"
     )
@@ -347,7 +396,45 @@ def compute_ic(
         horizon=horizon,
         factors=active,
         neutralized=neutralize,
+        coverage=stats,
     )
+
+
+def coverage_frames(coverage: dict[str, Any] | None) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """把 :attr:`FactorResult.coverage` 转成 UI/CSV 用的两张表。
+
+    返回 ``(摘要, 按月样本)``：摘要为「指标/数值」两列（含请求/加载/丢弃股票数、
+    面板股票数与样本行数、有效因子样本、缺失率、丢弃明细）；按月份表为
+    ``月份/样本数/有效因子样本``。覆盖度缺失（如直接调用 ``compute_ic``）时返回空表。
+    """
+    if not coverage:
+        return pd.DataFrame(), pd.DataFrame()
+    labels = {
+        "requested_codes": "请求股票数",
+        "loaded_codes": "加载股票数",
+        "dropped_codes": "丢弃股票数",
+        "panel_codes": "入面板股票数",
+        "sample_rows": "面板样本行数",
+        "valid_factor_samples": "有效因子样本",
+        "missing_rate": "因子值缺失率",
+    }
+    rows = [
+        {"指标": labels[key], "数值": coverage.get(key)}
+        for key in labels
+        if key in coverage
+    ]
+    dropped = coverage.get("dropped") or []
+    if dropped:
+        detail = "；".join(
+            f"{item.get('code')}: {item.get('reason')}" for item in dropped[:10] if isinstance(item, dict)
+        )
+        if len(dropped) > 10:
+            detail += f"；另 {len(dropped) - 10} 只"
+        rows.append({"指标": "丢弃明细", "数值": detail})
+    monthly = pd.DataFrame(coverage.get("monthly") or [])
+    if not monthly.empty:
+        monthly = monthly[["月份", "样本数", "有效因子样本"]]
+    return pd.DataFrame(rows), monthly
 
 
 def run_factor_ic(
@@ -412,7 +499,11 @@ def run_factor_ic(
         progress(0.15, desc=f"加载 {len(codes)} 只股票日线")
     # 横截面面板直接 scan 按 trade_date 分区的数据集，不再逐股 load + concat
     # （plan-20261103-011）；返回同构 dict[str, enriched DataFrame]，口径不变。
-    daily_map = load_daily_panel(codes, years=year_n)
+    coverage: dict[str, Any] = {}
+    diagnostics: list[dict[str, Any]] = []
+    daily_map = load_daily_panel(codes, years=year_n, diagnostics=diagnostics, coverage=coverage)
+    requested_codes = sorted(set(codes))
+    raw_loaded = set(daily_map)
     # 按选择区间截断
     if days:
         daily_map = {
@@ -420,6 +511,27 @@ def run_factor_ic(
             for code, df in daily_map.items()
             if len(df[df["trade_date"] >= cutoff]) >= 80
         }
+    loaded = set(daily_map)
+    errors = {
+        str(item.get("code")): str(item.get("error") or "")
+        for item in diagnostics
+        if isinstance(item, dict) and item.get("code")
+    }
+    dropped = [
+        {
+            "code": code,
+            "reason": errors.get(code)
+            or ("区间内可用样本不足 80 行" if code in raw_loaded else "未加载到日线"),
+        }
+        for code in requested_codes
+        if code not in loaded
+    ]
+    coverage.update(
+        requested_codes=len(requested_codes),
+        loaded_codes=len(loaded),
+        dropped_codes=len(dropped),
+        dropped=dropped,
+    )
     if not sizes and not pit_daily and not index_mode:
         sizes = latest_size_map() if neutralize else {}
     basic = stock_basic()
@@ -438,7 +550,7 @@ def run_factor_ic(
     )
     if progress is not None:
         progress(0.75, desc="计算 RankIC 与分层收益")
-    result = compute_ic(panel, horizon=horizon, neutralize=neutralize, rebalance=rebalance)
+    result = compute_ic(panel, horizon=horizon, neutralize=neutralize, rebalance=rebalance, coverage=coverage)
     if pit_daily and not index_mode:
         result.status += " 股票池为每个调仓日按总市值选前 N（PIT，仍只含当前仍上市股票）。"
     if index_mode:
