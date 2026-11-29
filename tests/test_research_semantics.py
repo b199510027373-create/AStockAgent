@@ -4,7 +4,9 @@ import ast
 import io
 import json
 import math
+import os
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -1433,7 +1435,7 @@ class PortfolioLayerTests(unittest.TestCase):
         ]
         with (
             patch.object(recommend, "_market_caps", return_value=({}, "unavailable")),
-            patch.object(recommend, "_previous_weights", return_value=None),
+            patch.object(recommend, "_previous_weights", return_value=(None, None, None)),
             patch.object(recommend, "_index_returns", return_value=None),
         ):
             block = recommend.build_run_portfolio(rows, daily_map, "2026-11-06", "rec_pf")
@@ -1514,6 +1516,226 @@ class PortfolioLayerTests(unittest.TestCase):
         self.assertIn("约束前后对比", view)
         self.assertIn(block["digest"], view)
         self.assertIn("组合层（约束型）", empty)
+
+    def test_missing_vol_is_reported_as_unavailable_not_zero(self):
+        block = recommend.build_portfolio(
+            [{"code": "600000.SH", "name": "浦发银行", "industry": "银行"}]
+        )
+        after = block["exposures"]["after"]
+        self.assertIsNone(after["vol"])
+        self.assertEqual(after["risk_model"], "unavailable")
+        constraints = block["constraints"]
+        self.assertEqual(constraints["status"]["vol_target"], "unavailable")
+        self.assertEqual(constraints["vol_missing"], ["600000.SH"])
+        text = recommend._portfolio_markdown(block, level=2)
+        self.assertIn("未做波动率目标校验", text)
+        self.assertIn("年化波动率 | — | —", text)
+
+    def test_partial_vol_missing_is_flagged_as_lower_bound(self):
+        holdings = self._holdings(2, vols=[0.20, 0.20])
+        holdings[1]["vol"] = None
+        block = recommend.build_portfolio(holdings)
+        after = block["exposures"]["after"]
+        self.assertEqual(after["risk_model"], "partial")
+        self.assertEqual(after["vol_missing"], ["000001.SZ"])
+        # 仅按可用个票估算：0.2（单票上限）× 0.20 = 0.04，属于下界；缺失票不能当 0 报成正常值。
+        self.assertAlmostEqual(after["vol"], 0.04, places=6)
+        self.assertEqual(block["constraints"]["status"]["vol_target"], "partial")
+        text = recommend._portfolio_markdown(block, level=2)
+        self.assertIn("按可用个票估算（下界）", text)
+
+    def test_replay_restores_partial_nan_covariance(self):
+        holdings = self._holdings(3, vols=[0.2, 0.3, 0.25])
+        codes = [item["code"] for item in holdings]
+        matrix = pd.DataFrame(
+            [
+                [0.04, 0.01, 0.02],
+                [0.01, 0.09, 0.03],
+                [0.02, float("nan"), 0.0625],
+            ],
+            index=codes,
+            columns=codes,
+        )
+        block = recommend.build_portfolio(holdings, cov=matrix)
+        self.assertEqual(block["exposures"]["after"]["risk_model"], "diagonal")
+        self.assertIsNone(block["inputs"]["cov"][codes[2]][codes[1]])
+        replayed = recommend.replay_portfolio(block)
+        self.assertEqual(replayed["digest"], block["digest"])
+        self.assertEqual(
+            [row["weight"] for row in replayed["weights"]],
+            [row["weight"] for row in block["weights"]],
+        )
+        self.assertEqual(
+            replayed["exposures"]["after"]["vol"], block["exposures"]["after"]["vol"]
+        )
+        self.assertEqual(
+            replayed["constraints"]["status"]["vol_target"],
+            block["constraints"]["status"]["vol_target"],
+        )
+
+    def test_industry_and_small_caps_hold_together(self):
+        # 行业 B 的三只小市值股票同时受行业上限与小市值档上限约束：
+        # 裁剪释放的权重不能被塞回已满的行业 A，否则会静默撑破行业上限。
+        holdings = self._holdings(5, industries=["A", "A", "B", "B", "B"])
+        for index in (2, 3, 4):
+            holdings[index]["total_mv"] = 300_000.0
+        block = recommend.build_portfolio(holdings)
+        constraints = block["constraints"]
+        after = block["exposures"]["after"]
+        self.assertEqual(constraints["breaches"], [])
+        self.assertEqual(constraints["status"]["hard_caps"], "ok")
+        self.assertLessEqual(after["industries"]["A"], 0.4 + 1e-6)
+        self.assertLessEqual(after["industries"]["B"], 0.4 + 1e-6)
+        self.assertLessEqual(after["cap_buckets"]["small"], 0.3 + 1e-6)
+        self.assertAlmostEqual(after["gross"], 0.7, places=6)
+
+    def test_vol_and_covariance_follow_vol_lookback(self):
+        dates = pd.bdate_range("2026-08-03", periods=60)
+        closes = [10.0 * (1.002**step) for step in range(40)]
+        closes += [closes[-1] * (1.01 ** (step - 39)) for step in range(40, 60)]
+        daily_map = {"000000.SZ": pd.DataFrame({"trade_date": dates, "close": closes})}
+        rows = [{"code": "000000.SZ", "name": "股票0", "industry": "行业0"}]
+        seen: dict[str, int] = {}
+
+        def _fake_cov(series_map, lookback):
+            seen["cov"] = int(lookback)
+            return None
+
+        def _fake_index(as_of, lookback):
+            seen["index"] = int(lookback)
+            return None
+
+        with (
+            patch.object(recommend, "_covariance", _fake_cov),
+            patch.object(recommend, "_index_returns", _fake_index),
+            patch.object(recommend, "_market_caps", return_value=({}, "unavailable")),
+            patch.object(recommend, "_previous_weights", return_value=(None, None, None)),
+        ):
+            block = recommend.build_run_portfolio(
+                rows,
+                daily_map,
+                "2026-11-06",
+                "rec_lookback",
+                params={"vol_lookback": 20, "beta_lookback": 120},
+            )
+        self.assertEqual(seen["cov"], 20)
+        self.assertEqual(seen["index"], 120)
+        returns = pd.Series(closes).pct_change().dropna().tail(20)
+        expected = float(returns.std(ddof=1) * math.sqrt(252))
+        self.assertAlmostEqual(block["weights"][0]["vol"], expected, places=5)
+
+    def test_turnover_basis_records_previous_run_and_ignores_mtime(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp, patch.object(recommend, "REC_DIR", Path(tmp)),
+            patch.object(ledger, "DB_PATH", Path(tmp) / "ledger.db"),
+        ):
+            for run_id, as_of in (
+                ("rec_20261101T000000_aaaaaaaa", "2026-11-01"),
+                ("rec_20261102T000000_bbbbbbbb", "2026-11-02"),
+            ):
+                block = recommend.build_portfolio(self._holdings(3))
+                block["run_id"] = run_id
+                block["data_as_of"] = as_of
+                rows = [
+                    _row(code=row["code"], name=row["name"], industry=row["industry"])
+                    for row in block["weights"]
+                ]
+                recommend._save(
+                    rows,
+                    "震荡",
+                    {},
+                    {},
+                    as_of,
+                    as_of,
+                    run_id,
+                    f"{as_of}T18:00:00",
+                    portfolio=block,
+                )
+            paths = list(Path(tmp).glob("recommend_*.json"))
+            self.assertEqual(len(paths), 2)
+            older = next(
+                path
+                for path in paths
+                if json.loads(path.read_text(encoding="utf-8"))["run_id"]
+                == "rec_20261101T000000_aaaaaaaa"
+            )
+            # 打乱 mtime：若按文件时间排序就会取错批次。
+            os.utime(older, (time.time() + 10_000, time.time() + 10_000))
+            weights, previous_run_id, previous_data_as_of = recommend._previous_weights(
+                "rec_20261103T000000_cccccccc"
+            )
+        self.assertTrue(weights)
+        self.assertEqual(previous_run_id, "rec_20261102T000000_bbbbbbbb")
+        self.assertEqual(previous_data_as_of, "2026-11-02")
+
+    def test_build_run_portfolio_records_previous_run_for_turnover(self):
+        daily_map = {
+            f"{index:06d}.SZ": pd.DataFrame(
+                {
+                    "trade_date": pd.bdate_range("2026-09-01", periods=40),
+                    "close": [10.0 + 0.1 * step for step in range(40)],
+                }
+            )
+            for index in range(2)
+        }
+        rows = [
+            {"code": code, "name": f"股票{index}", "industry": f"行业{index}"}
+            for index, code in enumerate(daily_map)
+        ]
+        previous = {"000000.SZ": 0.6, "000001.SZ": 0.4}
+        with (
+            patch.object(recommend, "_market_caps", return_value=({}, "unavailable")),
+            patch.object(recommend, "_index_returns", return_value=None),
+            patch.object(
+                recommend,
+                "_previous_weights",
+                return_value=(previous, "rec_prev", "2026-11-05"),
+            ),
+        ):
+            block = recommend.build_run_portfolio(rows, daily_map, "2026-11-06", "rec_next")
+        turnover = block["turnover"]
+        self.assertTrue(turnover["previous_available"])
+        self.assertEqual(turnover["previous_run_id"], "rec_prev")
+        self.assertEqual(turnover["previous_data_as_of"], "2026-11-05")
+        self.assertEqual(block["inputs"]["previous_run_id"], "rec_prev")
+        self.assertEqual(block["inputs"]["previous_data_as_of"], "2026-11-05")
+        replayed = recommend.replay_portfolio(block)
+        self.assertEqual(replayed["turnover"]["previous_run_id"], "rec_prev")
+
+    def test_beta_missing_is_skipped_and_zero_counts_as_value(self):
+        self.assertEqual(recommend._beta_or_default({"X": None}, "X"), 1.0)
+        self.assertEqual(recommend._beta_or_default({"X": 0.0}, "X"), 0.0)
+        block = recommend.build_portfolio(self._holdings(3, betas=[0.0, 1.0, 1.0]))
+        self.assertAlmostEqual(block["exposures"]["after"]["beta"], 2.0 / 3.0, places=6)
+        holdings = self._holdings(3, betas=[0.0, 1.0, 1.0])
+        holdings[2]["beta"] = None
+        block = recommend.build_portfolio(holdings)
+        self.assertAlmostEqual(block["exposures"]["after"]["beta"], 0.5, places=6)
+        self.assertEqual(block["constraints"]["beta_missing"], ["000002.SZ"])
+        text = recommend._portfolio_markdown(block, level=2)
+        self.assertIn("不参与组合 beta", text)
+        self.assertNotIn("按 beta=1.0 参与计算", text)
+
+    def test_portfolio_view_reports_generation_failure(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp, patch.object(recommend, "REC_DIR", Path(tmp)),
+            patch.object(ledger, "DB_PATH", Path(tmp) / "ledger.db"),
+        ):
+            recommend._save(
+                [_row()],
+                "震荡",
+                {},
+                {},
+                "2026-11-06",
+                "2026-11-09",
+                "rec_failed_pf",
+                "2026-11-06T18:00:00",
+                diagnostics={"portfolio": {"status": "failed", "error": "ValueError: boom"}},
+            )
+            view = recommend.portfolio_view_markdown("rec_failed_pf")
+        self.assertIn("生成失败", view)
+        self.assertIn("ValueError: boom", view)
+        self.assertNotIn("plan-20261128-003 之前", view)
 
     def test_save_without_portfolio_keeps_payload_shape(self):
         with (
