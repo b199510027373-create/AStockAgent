@@ -30,6 +30,7 @@ import pandas as pd
 import pytest
 
 from astock import data as market
+from astock import events as event_store
 from astock import indicators as ta
 from astock.agent.tools import market_tools as M
 from astock.tushare_client import TushareError
@@ -1093,6 +1094,8 @@ def test_freshness_panel_reads_local_dataset_without_network(
     monkeypatch.setattr(market, "CAL_PATH", _write_calendar(dataset_env))
     monkeypatch.setattr(market, "DEGRADED_PATH", dataset_env / "degraded_sources.json")
     monkeypatch.setattr(market, "_DEGRADED", {})
+    monkeypatch.setattr(event_store, "FRESHNESS_PATH", dataset_env / "freshness.json")
+    monkeypatch.setattr(event_store, "_FRESHNESS", {})
     monkeypatch.setattr(
         market, "get_client", lambda: (_ for _ in ()).throw(AssertionError("面板不得联网"))
     )
@@ -1145,6 +1148,40 @@ def test_freshness_panel_marks_degraded_daily_after_refetch_failure(
     assert int(row["gap_days"]) == 1
     assert "network down" in row["detail"]
     assert "daily:qfq" in market.degraded_sources()
+
+
+@pytest.mark.parametrize(
+    ("clock", "expected"),
+    [
+        ("2024-01-03 09:30", "2024-01-02"),
+        ("2024-01-03 14:59", "2024-01-02"),
+        ("2024-01-03 15:00", "2024-01-03"),
+    ],
+)
+def test_expected_trade_date_uses_completed_sessions_only(
+    clock: str, expected: str
+) -> None:
+    cal = _trade_cal("2024-01-01", "2024-01-05")
+    got = market._expected_trade_date("2024-01-03", cal, now=clock)
+    assert got == pd.Timestamp(expected)
+
+
+def test_panel_intraday_does_not_mark_today_bar_stale(
+    dataset_env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """09:30–15:00 当天日线还没收盘，不能因为“今天没有新 bar”刷屏 stale。"""
+
+    client = _DatasetClient(_daily_frame(DATES), _factors_for(DATES))
+    market.load_daily(CODE, start="2024-01-02", end="2024-01-03", adj="qfq", client=client)
+    market.scan_daily([CODE], start="2024-01-02", end="2024-01-03", adj="qfq")
+    monkeypatch.setattr(market, "CAL_PATH", _write_calendar(dataset_env))
+    monkeypatch.setattr(market, "DEGRADED_PATH", dataset_env / "degraded_sources.json")
+    monkeypatch.setattr(market, "_DEGRADED", {})
+
+    panel = market.data_freshness_panel(today="2024-01-03 09:30")
+    row = panel.loc[panel["source"] == "daily:qfq"].iloc[0]
+    assert row["expected"] == "2024-01-02"
+    assert row["status"] == "ok"
 
 
 def test_clear_degraded_resets_panel_state(dataset_env: Any, monkeypatch: pytest.MonkeyPatch) -> None:

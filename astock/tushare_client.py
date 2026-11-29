@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -8,6 +9,7 @@ import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, ClassVar
 
 import pandas as pd
@@ -61,13 +63,19 @@ class TushareUnavailable(TushareError):
 
 @dataclass
 class ApiHealth:
-    """单个 Tushare 接口的健康状态。"""
+    """单个 Tushare 接口的健康状态。
+
+    ``consecutive_failures`` 的口径是“连续失败的调用次数”（一次调用内部已按
+    ``retries`` 重试），不是 HTTP 请求数；``param_errors`` 单独统计 token/参数
+    类错误，不参与熔断，避免把配置问题误报成网络故障。
+    """
 
     api: str
     calls: int = 0
     attempts: int = 0
     successes: int = 0
     failures: int = 0
+    param_errors: int = 0
     retries: int = 0
     consecutive_failures: int = 0
     last_attempt_at: str | None = None
@@ -85,6 +93,7 @@ _HEALTH: dict[str, ApiHealth] = {}
 _ALERTS: list[dict[str, Any]] = []
 _LAST_PERSIST = 0.0
 _ALERT_SINK: Callable[[dict[str, Any]], None] | None = None
+_ALERT_FILE_LOCK = threading.RLock()
 
 
 def _now() -> datetime:
@@ -133,6 +142,7 @@ def _load_persisted_locked() -> None:
                 attempts=int(raw.get("attempts") or 0),
                 successes=int(raw.get("successes") or 0),
                 failures=int(raw.get("failures") or 0),
+                param_errors=int(raw.get("param_errors") or 0),
                 retries=int(raw.get("retries") or 0),
                 consecutive_failures=int(raw.get("consecutive_failures") or 0),
                 last_attempt_at=_optional_text(raw.get("last_attempt_at")),
@@ -200,14 +210,46 @@ def set_alert_sink(sink: Callable[[dict[str, Any]], None] | None) -> None:
     _ALERT_SINK = sink
 
 
+def install_file_alert_sink(
+    path: str | os.PathLike[str] | None = None,
+) -> Path:
+    """注册落盘告警通道（JSONL），供夜间任务/CLI 做生产可观测入口。
+
+    告警同时仍会写入 logger 与 ``tushare_health.json``；这个文件是给
+    调度器/运维 tail 的追加日志，不改变主流程。
+    """
+
+    target = Path(path) if path is not None else CACHE_DIR / "tushare_alerts.jsonl"
+
+    def _sink(alert: dict[str, Any]) -> None:
+        with _ALERT_FILE_LOCK:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(alert, ensure_ascii=False) + "\n")
+
+    set_alert_sink(_sink)
+    return target
+
+
 def reset_health() -> None:
-    """清空进程内健康状态（测试与故障演练用）。"""
+    """只清空进程内健康状态；磁盘文件保留，供跨进程面板读取。
+
+    需要同时删除持久化状态时用 :func:`forget_health`（故障演练/测试隔离）。
+    """
 
     global _LAST_PERSIST
     with _HEALTH_LOCK:
         _HEALTH.clear()
         _ALERTS.clear()
         _LAST_PERSIST = 0.0
+
+
+def forget_health() -> None:
+    """清空进程内状态并删除 ``HEALTH_PATH``（演练/测试用）。"""
+
+    reset_health()
+    with _HEALTH_LOCK, contextlib.suppress(OSError):
+        HEALTH_PATH.unlink()
 
 
 def _circuit_remaining_locked(record: ApiHealth) -> float:
@@ -360,10 +402,29 @@ class TushareClient:
                 )
 
     def _record_failure(
-        self, api_name: str, exc: Exception, *, open_circuit: bool = True
+        self,
+        api_name: str,
+        exc: Exception,
+        *,
+        open_circuit: bool = True,
+        param_error: bool = False,
     ) -> None:
         with _HEALTH_LOCK:
             record = _ensure(api_name)
+            if param_error:
+                # token/参数错误是配置问题：单独计数、不参与熔断，也不把
+                # consecutive_failures 清零后让面板误以为网络已恢复。
+                record.param_errors += 1
+                record.last_failure_at = _now_iso()
+                record.last_error = str(exc)[:500]
+                _persist_locked()
+                _emit_alert_locked(
+                    "api_param_error",
+                    f"{api_name} 参数/权限错误：{str(exc)[:300]}",
+                    api=api_name,
+                    param_errors=record.param_errors,
+                )
+                return
             record.failures += 1
             record.consecutive_failures += 1
             record.last_failure_at = _now_iso()
@@ -423,13 +484,17 @@ class TushareClient:
                     f"{api_name}: 当前 token 无权限（HTTP 403）。"
                     "分钟线等接口需要单独联系数据商开通。"
                 )
-                self._record_failure(api_name, error, open_circuit=False)
+                self._record_failure(
+                    api_name, error, open_circuit=False, param_error=True
+                )
                 raise error
             if resp.status_code in (401, 404):
                 error = TushareError(
                     f"{api_name}: HTTP {resp.status_code} {resp.text[:160]}"
                 )
-                self._record_failure(api_name, error, open_circuit=False)
+                self._record_failure(
+                    api_name, error, open_circuit=False, param_error=True
+                )
                 raise error
             if resp.status_code == 429 or resp.status_code >= 500:
                 last_error = TushareUnavailable(
@@ -441,7 +506,9 @@ class TushareClient:
                 error = TushareError(
                     f"{api_name}: HTTP {resp.status_code} {resp.text[:160]}"
                 )
-                self._record_failure(api_name, error, open_circuit=False)
+                self._record_failure(
+                    api_name, error, open_circuit=False, param_error=True
+                )
                 raise error
 
             try:
@@ -458,7 +525,9 @@ class TushareClient:
                 error = TusharePermissionError(
                     f"{api_name}: {body.get('msg') or '无权限'}"
                 )
-                self._record_failure(api_name, error, open_circuit=False)
+                self._record_failure(
+                    api_name, error, open_circuit=False, param_error=True
+                )
                 raise error
             if str(code) != "0":
                 message = str(body.get("msg") or body)
@@ -480,7 +549,9 @@ class TushareClient:
                     self._sleep(attempt, rate_limited=True)
                     continue
                 error = TushareError(f"{api_name}: {message}")
-                self._record_failure(api_name, error, open_circuit=False)
+                self._record_failure(
+                    api_name, error, open_circuit=False, param_error=True
+                )
                 raise error
 
             data = body.get("data") or {}

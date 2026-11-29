@@ -1,8 +1,14 @@
 from __future__ import annotations
 
+import contextlib
+import json
+import logging
+import os
 import re
+import threading
 import time
 from datetime import datetime, timedelta
+from typing import Any
 
 import pandas as pd
 
@@ -10,6 +16,8 @@ from .config import CACHE_DIR
 from .contracts import ContractError, validate_events, validate_evidence_list
 from .scoring import score_events, sentiment  # noqa: F401 - 兼容 events.score_events/sentiment 旧导入路径
 from .tushare_client import TushareError, get_client
+
+LOGGER = logging.getLogger(__name__)
 
 EVENT_DIR = CACHE_DIR / "events"
 EVENT_DIR.mkdir(parents=True, exist_ok=True)
@@ -21,6 +29,95 @@ _BASIC: pd.DataFrame | None = None
 _BASIC_ALL: pd.DataFrame | None = None
 _BASIC_DAY: str | None = None
 _BASIC_ALL_DAY: str | None = None
+
+#: 事件类数据的内容级新鲜度（公告/研报/新闻）。只记“数据本身最新到哪一天”和
+#: “本次成功拉取到几行”，避免用接口调用时间冒充数据内容时间。
+FRESHNESS_PATH = EVENT_DIR / "freshness.json"
+_FRESHNESS_LOCK = threading.RLock()
+_FRESHNESS: dict[str, dict[str, Any]] = {}
+
+
+def _load_freshness_locked() -> None:
+    if _FRESHNESS:
+        return
+    try:
+        payload = json.loads(FRESHNESS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if isinstance(payload, dict):
+        _FRESHNESS.update(
+            {
+                str(source): dict(record)
+                for source, record in payload.items()
+                if isinstance(record, dict)
+            }
+        )
+
+
+def _persist_freshness_locked() -> None:
+    try:
+        FRESHNESS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp = FRESHNESS_PATH.with_name(
+            f"{FRESHNESS_PATH.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+        )
+        tmp.write_text(
+            json.dumps(_FRESHNESS, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        os.replace(tmp, FRESHNESS_PATH)
+    except OSError as exc:  # 状态落盘失败不能影响事件抓取主流程
+        LOGGER.warning("事件新鲜度写入失败：%s", exc)
+
+
+def record_event_freshness(
+    source: str,
+    frame: pd.DataFrame | None = None,
+    *,
+    calls: int = 1,
+) -> dict[str, Any]:
+    """记录一次成功的事件拉取（内容最新时间、本次行数、拉取时间）。
+
+    ``latest`` 单调前进：某次接口正常但返回 0 行时保留上一次内容时间，同时
+    把 ``last_rows`` 置 0，让面板显示 ``idle`` 而不是 ``ok``（接口可用不等于
+    今天有新内容）。``calls`` 是本次成功请求数；不要用失败调用覆盖成功记录。
+    """
+
+    with _FRESHNESS_LOCK:
+        _load_freshness_locked()
+        previous = _FRESHNESS.get(source) or {}
+        latest = previous.get("latest")
+        if frame is not None and not frame.empty and "pub_time" in frame.columns:
+            values = pd.to_datetime(frame["pub_time"], errors="coerce").dropna()
+            if not values.empty:
+                current = values.max()
+                if latest is None or pd.Timestamp(current) > pd.Timestamp(latest):
+                    latest = pd.Timestamp(current).isoformat()
+        record = {
+            "source": source,
+            "latest": latest,
+            "last_rows": 0 if frame is None else len(frame),
+            "calls": max(0, int(calls)),
+            "at": pd.Timestamp.now().isoformat(timespec="seconds"),
+        }
+        _FRESHNESS[source] = record
+        _persist_freshness_locked()
+        return dict(record)
+
+
+def event_freshness() -> dict[str, dict[str, Any]]:
+    """只读返回内容级新鲜度快照（不发网络请求）。"""
+
+    with _FRESHNESS_LOCK:
+        _load_freshness_locked()
+        return {source: dict(record) for source, record in _FRESHNESS.items()}
+
+
+def clear_event_freshness() -> None:
+    """清空事件新鲜度登记（测试/人工确认用）。"""
+
+    with _FRESHNESS_LOCK:
+        _FRESHNESS.clear()
+        with contextlib.suppress(OSError):
+            FRESHNESS_PATH.unlink()
 
 GENERIC_ALIASES = {
     "银行", "时代", "科技", "股份", "集团", "控股", "中国", "国际", "证券",
@@ -342,6 +439,7 @@ def fetch_news(days: int = 2, limit: int = 800, refresh: bool = False) -> pd.Dat
     end = datetime.now()
     start = end - timedelta(days=days)
     frames = []
+    ok_calls = 0
     for src in ("sina", "10jqka", "eastmoney"):
         try:
             df = get_client().query(
@@ -352,6 +450,7 @@ def fetch_news(days: int = 2, limit: int = 800, refresh: bool = False) -> pd.Dat
                 fields="datetime,title,content",
                 limit=limit,
             )
+            ok_calls += 1
             n = _normalize_news(df, src, "news")
             if not n.empty:
                 frames.append(n)
@@ -362,6 +461,8 @@ def fetch_news(days: int = 2, limit: int = 800, refresh: bool = False) -> pd.Dat
             continue
 
     if not frames:
+        if ok_calls:
+            record_event_freshness("news", calls=ok_calls)
         return _cache_put(key, pd.DataFrame())
     out = pd.concat(frames, ignore_index=True)
     out = (
@@ -370,6 +471,8 @@ def fetch_news(days: int = 2, limit: int = 800, refresh: bool = False) -> pd.Dat
         .reset_index(drop=True)
     )
     out = validate_events(out, source="fetch_news")
+    if ok_calls:
+        record_event_freshness("news", out, calls=ok_calls)
     return _cache_put(key, out)
 
 
@@ -381,6 +484,7 @@ def fetch_major_news(days: int = 7, refresh: bool = False) -> pd.DataFrame:
 
     end = datetime.now()
     start = end - timedelta(days=days)
+    ok = False
     try:
         df = get_client().query(
             "major_news",
@@ -390,12 +494,16 @@ def fetch_major_news(days: int = 7, refresh: bool = False) -> pd.DataFrame:
             fields="title,pub_time,src,url",
             limit=500,
         )
+        ok = True
         out = _normalize_news(df, "新华网", "news")
     except ContractError:
         raise
     except Exception:  # noqa: BLE001 - ContractError 已单独 raise；网络/限流异常降级为空表
         out = pd.DataFrame()
-    return _cache_put(key, validate_events(out, allow_empty=True, source="fetch_major_news"))
+    out = validate_events(out, allow_empty=True, source="fetch_major_news")
+    if ok:
+        record_event_freshness("news", out)
+    return _cache_put(key, out)
 
 
 def fetch_policy(days: int = 7, refresh: bool = False) -> pd.DataFrame:
@@ -445,6 +553,7 @@ def fetch_announcements(codes: list[str], days: int = 30) -> pd.DataFrame:
     if not codes:
         return pd.DataFrame()
     frames = []
+    ok_calls = 0
     end = _today_str()
     start = _date_str(days)
     for code in codes:
@@ -463,6 +572,7 @@ def fetch_announcements(codes: list[str], days: int = 30) -> pd.DataFrame:
                 fields="ann_date,ts_code,name,title,url",
                 limit=200,
             )
+            ok_calls += 1
             if not df.empty:
                 df = df.copy()
                 _require_source_columns(df, ["ann_date", "title"], f"anns_d[{code}]")
@@ -495,10 +605,15 @@ def fetch_announcements(codes: list[str], days: int = 30) -> pd.DataFrame:
         except Exception:  # noqa: BLE001, S112 - 单只股票公告失败跳过；ContractError 已单独 raise
             continue
     if not frames:
+        if ok_calls:
+            record_event_freshness("announcements", calls=ok_calls)
         return pd.DataFrame()
     out = pd.concat(frames, ignore_index=True)
     out = validate_events(out, require_code=True, source="fetch_announcements")
-    return out.sort_values("pub_time", ascending=False)
+    out = out.sort_values("pub_time", ascending=False)
+    if ok_calls:
+        record_event_freshness("announcements", out, calls=ok_calls)
+    return out
 
 
 def _drop_unattributed_reports(df: pd.DataFrame) -> pd.DataFrame:
@@ -531,6 +646,7 @@ def fetch_reports(days: int = 7, codes: list[str] | None = None) -> pd.DataFrame
         return cached
 
     frames = []
+    ok_calls = 0
     if days <= 7 or not codes:
         try:
             rc = get_client().query_all(
@@ -541,6 +657,7 @@ def fetch_reports(days: int = 7, codes: list[str] | None = None) -> pd.DataFrame
                 limit=5000,
                 max_rows=20000,
             )
+            ok_calls += 1
             if not rc.empty:
                 rc = rc.copy()
                 _require_source_columns(
@@ -577,6 +694,7 @@ def fetch_reports(days: int = 7, codes: list[str] | None = None) -> pd.DataFrame
                 limit=5000,
                 max_rows=20000,
             )
+            ok_calls += 1
             if not rr.empty:
                 rr = rr.copy()
                 _require_source_columns(
@@ -615,6 +733,7 @@ def fetch_reports(days: int = 7, codes: list[str] | None = None) -> pd.DataFrame
                     fields="ts_code,name,report_date,report_title,org_name,rating,max_price,min_price",
                     limit=500,
                 )
+                ok_calls += 1
                 if not rc.empty:
                     rc = rc.copy()
                     _require_source_columns(
@@ -645,6 +764,7 @@ def fetch_reports(days: int = 7, codes: list[str] | None = None) -> pd.DataFrame
                     fields="trade_date,title,ts_code,name,inst_csname,ind_name,url",
                     limit=500,
                 )
+                ok_calls += 1
                 if not rr.empty:
                     rr = rr.copy()
                     _require_source_columns(
@@ -674,10 +794,15 @@ def fetch_reports(days: int = 7, codes: list[str] | None = None) -> pd.DataFrame
                 continue
 
     if not frames:
+        if ok_calls:
+            record_event_freshness("research", calls=ok_calls)
         return _cache_put(key, pd.DataFrame())
     out = pd.concat(frames, ignore_index=True).drop_duplicates("title")
     out = validate_events(out, require_code=True, source="fetch_reports")
-    return _cache_put(key, out.sort_values("pub_time", ascending=False).reset_index(drop=True))
+    out = out.sort_values("pub_time", ascending=False).reset_index(drop=True)
+    if ok_calls:
+        record_event_freshness("research", out, calls=ok_calls)
+    return _cache_put(key, out)
 
 
 def _matches(text: str, aliases: set[str]) -> bool:

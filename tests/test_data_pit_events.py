@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
 import tempfile
 import time
 import unittest
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,9 +15,10 @@ import numpy as np
 import pandas as pd
 import requests
 
-from astock import data, events, pit
+from astock import data, events, ledger, pit, recommend
 from astock import tushare_client as tc
 from astock.contracts import ContractError
+from tools import data_health
 
 
 class FakeTushare:
@@ -1561,7 +1563,65 @@ class TushareResilienceTests(unittest.TestCase):
         snapshot = tc.health_snapshot()
         self.assertEqual(snapshot["api"]["stk_mins"]["calls"], 1)
         self.assertEqual(snapshot["api"]["stk_mins"]["retries"], 0)
+        self.assertEqual(snapshot["api"]["stk_mins"]["param_errors"], 1)
+        self.assertEqual(snapshot["api"]["stk_mins"]["failures"], 0)
+        self.assertEqual(snapshot["api"]["stk_mins"]["consecutive_failures"], 0)
         self.assertNotIn("stk_mins", snapshot["open_circuits"])
+        self.assertTrue(any(alert["event"] == "api_param_error" for alert in self.alerts))
+
+    def test_circuit_threshold_counts_failed_calls_not_http_attempts(self):
+        """重试属于同一次调用：默认 retries=3 不应该把阈值放大 3 倍。"""
+
+        session = _ScriptedSession(requests.Timeout("timed out"))
+        client = self.client(session, retries=3, failure_threshold=2)
+
+        with self.assertRaises(tc.TushareUnavailable):
+            client.query("daily")
+        self.assertEqual(tc.health_snapshot()["api"]["daily"]["consecutive_failures"], 1)
+        self.assertNotIn("daily", tc.health_snapshot()["open_circuits"])
+
+        with self.assertRaises(tc.TushareUnavailable):
+            client.query("daily")
+        record = tc.health_snapshot()["api"]["daily"]
+        self.assertEqual(record["attempts"], 6)
+        self.assertEqual(record["failures"], 2)
+        self.assertEqual(record["consecutive_failures"], 2)
+        self.assertIn("daily", tc.health_snapshot()["open_circuits"])
+
+    def test_forget_health_removes_disk_state_but_reset_keeps_it(self):
+        session = _ScriptedSession(_Response(payload=_ok_payload()))
+        self.client(session).query("daily")
+        health_path = self.root / "tushare_health.json"
+        self.assertTrue(health_path.exists())
+
+        tc.reset_health()
+        self.assertTrue(health_path.exists())  # 只清内存，便于新进程从磁盘恢复
+        tc.forget_health()
+        self.assertFalse(health_path.exists())
+        self.assertEqual(tc.health_snapshot()["api"], {})
+
+    def test_panel_exposes_open_circuit_and_last_error(self):
+        session = _ScriptedSession(requests.Timeout("timed out"))
+        client = self.client(session, retries=1, failure_threshold=1)
+        with self.assertRaises(tc.TushareUnavailable):
+            client.query("daily")
+
+        with (
+            patch.object(data, "DAILY_DIR", self.root / "daily"),
+            patch.object(data, "CAL_PATH", self.root / "trade_cal.parquet"),
+            patch.object(data, "DEGRADED_PATH", self.root / "degraded_sources.json"),
+            patch.object(data, "_DEGRADED", {}),
+            patch.object(events, "FRESHNESS_PATH", self.root / "events_freshness.json"),
+            patch.object(events, "_FRESHNESS", {}),
+        ):
+            panel = data.data_freshness_panel(today="2025-01-06")
+
+        row = panel.loc[panel["source"] == "api:daily"].iloc[0]
+        self.assertEqual(row["kind"], "api")
+        self.assertEqual(row["status"], "degraded")
+        self.assertTrue(row["degraded"])
+        self.assertIn("timed out", row["detail"])
+        self.assertIn("熔断至", row["detail"])
 
     def test_client_error_400_is_not_retried(self):
         session = _ScriptedSession(_Response(status_code=400))
@@ -1785,6 +1845,12 @@ class DataDegradationTests(unittest.TestCase):
             self.assertTrue(out.attrs["degraded"])
             self.assertIn("index_daily:000300.SH", data.degraded_sources())
 
+            again = data.load_index_daily(
+                start="2025-01-02", end="2025-01-07", client=IndexClient()
+            )
+            self.assertFalse(again.attrs.get("degraded", False))
+            self.assertNotIn("index_daily:000300.SH", data.degraded_sources())
+
     def test_adj_factor_network_failure_reuses_stale_memory(self):
         with self.env("2025-01-06") as clock:
             data.load_adj_factors("600519.SH", client=FakeTushare(self.raw, self.factors))
@@ -1796,6 +1862,11 @@ class DataDegradationTests(unittest.TestCase):
             self.assertEqual(len(out), 3)
             self.assertTrue(out.attrs["degraded"])
             self.assertIn("adj_factor:600519.SH", data.degraded_sources())
+
+            data.load_adj_factors(
+                "600519.SH", end="20250106", client=FakeTushare(self.raw, self.factors)
+            )
+            self.assertNotIn("adj_factor:600519.SH", data.degraded_sources())
 
     def test_minute_network_failure_reuses_stale_memory(self):
         minute = pd.DataFrame(
@@ -1829,6 +1900,101 @@ class DataDegradationTests(unittest.TestCase):
             self.assertIn("minute:600519.SH:5min", data.degraded_sources())
             self.assertEqual(out.attrs["adjustment"]["adj"], "qfq")
 
+            data.load_minute(
+                "600519.SH",
+                freq="5min",
+                days=1,
+                adj="qfq",
+                client=FakeMinuteClient(minute, self.factors),
+            )
+            self.assertNotIn("minute:600519.SH:5min", data.degraded_sources())
+
+    def test_daily_success_after_failure_clears_degraded_registry(self):
+        dates = pd.to_datetime(["2025-01-02", "2025-01-03", "2025-01-06", "2025-01-07"])
+        raw = pd.concat(
+            [
+                self.raw,
+                pd.DataFrame(
+                    {
+                        "ts_code": ["600519.SH"],
+                        "trade_date": [dates[-1]],
+                        "open": [13.0],
+                        "high": [13.5],
+                        "low": [12.8],
+                        "close": [13.2],
+                        "pre_close": [12.2],
+                        "vol": [1300],
+                        "amount": [13000],
+                    }
+                ),
+            ],
+            ignore_index=True,
+        )
+        factors = pd.DataFrame({"trade_date": dates, "adj_factor": [1.0, 2.0, 4.0, 8.0]})
+
+        with self.env("2025-01-06") as clock:
+            self.seed_daily()
+            clock["today"] = pd.Timestamp("2025-01-07")
+            data._DAILY_MEM.clear()
+            broken = data.load_daily(
+                "600519.SH", start="2025-01-02", end="2025-01-07", adj="qfq", client=_BrokenClient()
+            )
+            self.assertTrue(broken.attrs["degraded"])
+            self.assertIn("daily:qfq", data.degraded_sources())
+
+            recovered = data.load_daily(
+                "600519.SH",
+                start="2025-01-02",
+                end="2025-01-07",
+                adj="qfq",
+                client=FakeTushare(raw, factors),
+            )
+            self.assertFalse(recovered.attrs.get("degraded", False))
+            self.assertEqual(len(recovered), 4)
+            self.assertNotIn("daily:qfq", data.degraded_sources())
+
+            panel = data.data_freshness_panel(today="2025-01-07")
+            row = panel.loc[panel["source"] == "daily:qfq"].iloc[0]
+            self.assertEqual(row["status"], "ok")
+            self.assertFalse(bool(row["degraded"]))
+            check = data.nightly_integrity_check(today="2025-01-07")
+            self.assertFalse(
+                any("处于降级状态" in issue["message"] for issue in check["issues"])
+            )
+
+    def test_repeated_failure_increments_registry_count(self):
+        with self.env("2025-01-06") as clock:
+            self.seed_daily()
+            clock["today"] = pd.Timestamp("2025-01-07")
+            data._DAILY_MEM.clear()
+            for _ in range(2):
+                data.load_daily(
+                    "600519.SH",
+                    start="2025-01-02",
+                    end="2025-01-07",
+                    adj="qfq",
+                    client=_BrokenClient(),
+                )
+            record = data.degraded_sources()["daily:qfq"]
+            self.assertEqual(record["count"], 2)
+            self.assertIn("network down", record["reason"])
+
+    def test_backup_excludes_dataset_directory(self):
+        daily = self.root / "daily"
+        pd.DataFrame({"a": [1]}).to_parquet(daily / "sample.parquet", index=False)
+        dataset_file = daily / "_dataset" / "build=1" / "trade_date=20250106" / "part-000.parquet"
+        dataset_file.parent.mkdir(parents=True)
+        pd.DataFrame({"a": [2]}).to_parquet(dataset_file, index=False)
+        with self.env("2025-01-06"):
+            result = data.backup_daily_cache(
+                dest=self.root / "backups", keep=2, now="2025-01-06 01:00:00"
+            )
+            backup = Path(result["path"])
+            self.assertEqual(result["files"], 1)
+            self.assertGreater(result["bytes"], 0)
+            self.assertFalse((backup / "_dataset").exists())
+            self.assertTrue((backup / "sample.parquet").exists())
+
     def test_backup_keeps_newest_copies(self):
         daily = self.root / "daily"
         pd.DataFrame({"a": [1]}).to_parquet(daily / "sample.parquet", index=False)
@@ -1847,6 +2013,184 @@ class DataDegradationTests(unittest.TestCase):
             self.assertTrue(all(name.startswith("daily-") for name in backups))
             self.assertEqual(len(result["removed"]), 1)
             self.assertEqual(result["files"], 1)
+
+
+class ContentFreshnessTests(unittest.TestCase):
+    """公告/研报/新闻用内容时间，而不是接口调用时间冒充新鲜度。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.stack = ExitStack()
+        self.addCleanup(self.stack.close)
+        self.addCleanup(self.tmp.cleanup)
+        self.stack.enter_context(
+            patch.object(events, "FRESHNESS_PATH", self.root / "freshness.json")
+        )
+        self.stack.enter_context(patch.object(events, "_FRESHNESS", {}))
+        self.stack.enter_context(patch.object(tc, "HEALTH_PATH", self.root / "health.json"))
+        self.stack.enter_context(patch.object(data, "DAILY_DIR", self.root / "daily"))
+        self.stack.enter_context(patch.object(data, "CAL_PATH", self.root / "cal.parquet"))
+        self.stack.enter_context(
+            patch.object(data, "DEGRADED_PATH", self.root / "degraded.json")
+        )
+        self.stack.enter_context(patch.object(data, "_DEGRADED", {}))
+        tc.reset_health()
+        self.addCleanup(tc.reset_health)
+
+    def test_empty_pull_keeps_content_latest_and_marks_idle(self):
+        frame = pd.DataFrame(
+            {"pub_time": ["2025-01-06 10:00:00"], "title": ["公告"]}
+        )
+        events.record_event_freshness("announcements", frame)
+        events.record_event_freshness("announcements", pd.DataFrame())
+        record = events.event_freshness()["announcements"]
+        self.assertEqual(record["last_rows"], 0)
+        self.assertTrue(record["latest"].startswith("2025-01-06"))
+        self.assertEqual(record["calls"], 1)
+
+        panel = data.data_freshness_panel(today="2025-01-07")
+        row = panel.loc[panel["source"] == "announcements"].iloc[0]
+        self.assertEqual(row["status"], "idle")
+        self.assertTrue(str(row["latest"]).startswith("2025-01-06"))
+        self.assertIn("本次拉取=0 行", row["detail"])
+
+    def test_content_freshness_is_persisted_and_clearable(self):
+        frame = pd.DataFrame({"pub_time": ["2025-01-06 10:00:00"], "title": ["研报"]})
+        events.record_event_freshness("research", frame)
+        payload = json.loads((self.root / "freshness.json").read_text(encoding="utf-8"))
+        self.assertEqual(payload["research"]["last_rows"], 1)
+
+        events.clear_event_freshness()
+        self.assertFalse((self.root / "freshness.json").exists())
+
+
+class RecommendationDegradationTests(unittest.TestCase):
+    """降级帧进入推荐主流程时必须留下数据质量标记，不能伪装成正常数据。"""
+
+    def test_save_marks_degraded_rows_and_item_detail(self):
+        row = {
+            "code": "600519.SH",
+            "name": "贵州茅台",
+            "industry": "白酒",
+            "composite": 80.0,
+            "technical_score": 80.0,
+            "technical_raw": 80.0,
+            "technical_rank": 90.0,
+            "event_score": 70.0,
+            "close": 10.0,
+            "ret20": 0.1,
+            "rsi": 50.0,
+            "reason": "测试",
+            "action": "技术面中性",
+            "data_quality": "degraded",
+            "cache_as_of": "2025-01-06",
+            "degraded_reason": "Tushare 取数失败，降级为 2025-01-06 缓存",
+        }
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(recommend, "REC_DIR", Path(tmp)),
+            patch.object(ledger, "DB_PATH", Path(tmp) / "ledger.db"),
+        ):
+            _, json_path = recommend._save(
+                [row],
+                "震荡",
+                {},
+                {"600519.SH": []},
+                "2025-01-07",
+                "2025-01-08",
+                "rec_degraded",
+                "2025-01-07T18:00:00",
+                diagnostics={
+                    "market_degraded": False,
+                    "degraded_codes": [{"code": "600519.SH"}],
+                },
+            )
+            payload = json.loads(Path(json_path).read_text(encoding="utf-8"))
+
+        self.assertEqual(payload["table"][0]["数据质量"], "降级")
+        self.assertEqual(payload["table"][0]["缓存截至"], "2025-01-06")
+        detail = payload["items_detail"]["600519.SH"]
+        self.assertEqual(detail["data_quality"], "degraded")
+        self.assertEqual(detail["cache_as_of"], "2025-01-06")
+        self.assertIn("Tushare", detail["degraded_reason"])
+        self.assertFalse(payload["data_quality"]["market_degraded"])
+        self.assertEqual(payload["data_quality"]["degraded_codes"][0]["code"], "600519.SH")
+
+    def test_load_many_reports_degraded_quality_without_failing_code(self):
+        frame = pd.DataFrame(
+            {
+                "ts_code": ["600519.SH"],
+                "trade_date": pd.to_datetime(["2025-01-06"]),
+                "open": [10.0],
+                "high": [10.5],
+                "low": [9.8],
+                "close": [10.2],
+                "vol": [1000],
+                "amount": [10000],
+            }
+        )
+        frame.attrs["degraded"] = True
+        frame.attrs["degraded_reason"] = "network down"
+        frame.attrs["cache_as_of"] = pd.Timestamp("2025-01-06")
+        quality: dict[str, dict] = {}
+        with patch.object(recommend, "load_daily", return_value=frame), patch.object(
+            recommend, "enrich", side_effect=lambda value: value
+        ), patch.object(recommend, "_thread_client", return_value=None):
+            out = recommend.load_many(["600519.SH"], quality=quality)
+        self.assertIn("600519.SH", out)
+        self.assertTrue(quality["600519.SH"]["degraded"])
+        self.assertIn("network down", quality["600519.SH"]["reason"])
+
+
+class DataHealthCliTests(unittest.TestCase):
+    """运维入口必须能从一条命令看到面板并触发夜间校验。"""
+
+    def test_panel_command_prints_rows(self):
+        panel = pd.DataFrame(
+            [
+                {
+                    "source": "daily:qfq",
+                    "kind": "market",
+                    "label": "日线 qfq",
+                    "latest": "2025-01-06",
+                    "expected": "2025-01-06",
+                    "gap_days": 0,
+                    "status": "ok",
+                    "degraded": False,
+                    "detail": "",
+                    "checked_at": "2025-01-06T20:00:00",
+                }
+            ],
+            columns=data.FRESHNESS_COLUMNS,
+        )
+        out = io.StringIO()
+        with (
+            patch.object(data_health, "install_file_alert_sink"),
+            patch.object(data, "data_freshness_panel", return_value=panel),
+            redirect_stdout(out),
+        ):
+            code = data_health.main(["panel", "--json"])
+        self.assertEqual(code, 0)
+        self.assertIn("daily:qfq", out.getvalue())
+
+    def test_check_command_exit_code_reflects_failure(self):
+        result = {
+            "status": "fail",
+            "errors": 1,
+            "warnings": 0,
+            "expected_latest": "2025-01-06",
+            "issues": [{"severity": "error", "section": "market", "message": "broken"}],
+        }
+        out = io.StringIO()
+        with (
+            patch.object(data_health, "install_file_alert_sink"),
+            patch.object(data, "nightly_integrity_check", return_value=result),
+            redirect_stdout(out),
+        ):
+            code = data_health.main(["check", "--probe"])
+        self.assertEqual(code, 1)
+        self.assertIn("broken", out.getvalue())
 
 
 class NightlyIntegrityTests(unittest.TestCase):
@@ -1896,6 +2240,8 @@ class NightlyIntegrityTests(unittest.TestCase):
             patch.object(
                 data, "_today", side_effect=lambda: pd.Timestamp("2025-01-06")
             ),
+            patch.object(events, "FRESHNESS_PATH", self.root / "freshness.json"),
+            patch.object(events, "_FRESHNESS", {}),
         ]
         for item in self.patches:
             item.start()
@@ -1934,6 +2280,10 @@ class NightlyIntegrityTests(unittest.TestCase):
         self.assertEqual(probe.calls, ["anns_d", "report_rc"])
         self.assertEqual(result["sections"]["pull"]["probe"]["anns_d"]["rows"], 1)
         self.assertEqual(result["sections"]["pull"]["probe"]["report_rc"]["rows"], 0)
+        self.assertFalse(
+            any("report_rc" in issue["message"] and "0 行" in issue["message"]
+                for issue in result["issues"])
+        )
         self.assertIn("research", {issue["section"] for issue in result["issues"]})
         self.assertIn(result["status"], ("warn", "fail"))
 
