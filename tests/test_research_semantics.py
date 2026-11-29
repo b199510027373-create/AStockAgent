@@ -14,7 +14,17 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from astock import contracts, events, ledger, recommend, scoring, use_cases
+from astock import (
+    contracts,
+    events,
+    jobs,
+    ledger,
+    recommend,
+    scheduler,
+    scoring,
+    use_cases,
+)
+from astock.track import AlphaBanner
 
 ROOT = Path(recommend.__file__).resolve().parents[1]
 
@@ -1873,6 +1883,240 @@ class PortfolioLayerTests(unittest.TestCase):
         self.assertIn("换手与成本", text)
         self.assertIn("rec_report", text)
         self.assertNotIn("关注", text)
+class LiveSampleReviewTests(unittest.TestCase):
+    """plan-20261103-014：实盘 20+ 批次复核（门槛、live/回填分离、BH、自动重跑）。"""
+
+    @staticmethod
+    def _banner(
+        horizon: int,
+        *,
+        p: float | None = None,
+        effective: float = 12.0,
+        live_days: int = 25,
+        top2: float = 1.0,
+        rest: float = 0.2,
+        latest: str = "2026-11-27",
+    ) -> AlphaBanner:
+        state = "insufficient" if p is None else "no_alpha"
+        return AlphaBanner(
+            state=state,
+            horizon=horizon,
+            live_days=live_days,
+            independent_windows=max(1, live_days // horizon),
+            effective_n=effective,
+            p_value=p,
+            top2_mean=top2,
+            rest_mean=rest,
+            latest_live_date=latest,
+        )
+
+    @staticmethod
+    def _batches(live_days: int = 14, backfill_days: int = 35, *, reruns: int = 2):
+        """live 每个交易日重跑 ``reruns`` 次，验证批次只按交易日去重。"""
+        out = []
+        for i in range(live_days):
+            for _ in range(reruns):
+                out.append(
+                    {
+                        "as_of": f"2026-10-{i + 1:02d}",
+                        "source": "live",
+                        "rows": [{"rank": 1}, {"rank": 2}, {"rank": 3}],
+                    }
+                )
+        for i in range(backfill_days):
+            out.append(
+                {
+                    "as_of": f"2026-08-{i + 1:02d}",
+                    "source": "backfill_technical",
+                    "rows": [{"rank": 1}, {"rank": 2}],
+                }
+            )
+        return out
+
+    def _pending_review(self, split):
+        banners = [self._banner(h, p=None) for h in use_cases.REVIEW_HORIZONS]
+        return use_cases.review(split, banners, as_of="2026-11-30")
+
+    def test_gate_counts_distinct_live_trading_days(self):
+        split = use_cases.sample_split(self._batches(live_days=14, reruns=2))
+        # 28 个 live run 只算 14 个交易日批次：重跑不得把样本量灌水。
+        self.assertEqual((split.live_runs, split.live_days), (28, 14))
+        self.assertEqual((split.backfill_runs, split.backfill_days), (35, 35))
+        self.assertEqual(split.live_records, 14 * 2 * 3)
+        self.assertFalse(use_cases.review(split, []).due)
+
+    def test_backfill_batches_never_enter_significance(self):
+        banners = [self._banner(h, p=None) for h in use_cases.REVIEW_HORIZONS]
+        result = use_cases.review(
+            use_cases.sample_split(self._batches(live_days=12)), banners
+        )
+        # 门槛看 live 交易日，不看回填批次：35 个回填批次也不能让复核开始。
+        self.assertFalse(result.due)
+        self.assertEqual(result.verdict, "pending_gate")
+        self.assertTrue(all(not h.testable for h in result.horizons))
+
+    def test_report_separates_live_and_backfill_samples(self):
+        split = use_cases.sample_split(self._batches(live_days=14))
+        text = use_cases.report_markdown(self._pending_review(split))
+        self.assertIn("| 实盘（source=live） | 28 | 14 | 84 | 是 |", text)
+        self.assertIn("| 技术分回填（source=backfill_technical） | 35 | 35 | 70 |", text)
+        self.assertIn("否（事件分固定", text)
+        self.assertIn("同一天多次重跑只算一个交易日批次", text)
+
+    def test_bh_adjusts_only_the_horizons_with_a_p_value(self):
+        banners = [
+            self._banner(1, p=0.03),
+            self._banner(5, p=None, effective=1.8),
+            self._banner(20, p=None, effective=0.0),
+        ]
+        result = use_cases.review(
+            use_cases.sample_split(self._batches(live_days=20)), banners
+        )
+        by_horizon = {h.horizon: h for h in result.horizons}
+        # m = 1（只有 T+1 的 p 可计算），BH 不改变单个 p。
+        self.assertAlmostEqual(by_horizon[1].p_adjusted, 0.03)
+        self.assertIsNone(by_horizon[5].p_adjusted)
+        self.assertIsNone(by_horizon[20].p_adjusted)
+        self.assertFalse(by_horizon[5].testable)
+        self.assertTrue(by_horizon[1].significant)
+
+    def test_bh_can_extinguish_a_raw_significant_result(self):
+        banners = [self._banner(1, p=0.05), self._banner(5, p=0.04), self._banner(20, p=0.03)]
+        result = use_cases.review(
+            use_cases.sample_split(self._batches(live_days=25)),
+            banners,
+            as_of="2026-11-30",
+        )
+        # 三个 horizon 同时检验（m=3）：BH 后 p 都抬到 0.05，不能宣称显著 alpha。
+        self.assertEqual([round(h.p_adjusted, 4) for h in result.horizons], [0.05, 0.05, 0.05])
+        self.assertEqual(result.verdict, "no_alpha")
+        self.assertIn("alpha 仍未证明", use_cases.report_markdown(result))
+
+    def test_significant_result_must_discuss_independence(self):
+        banners = [
+            self._banner(1, p=0.0004),
+            self._banner(5, p=0.0003),
+            self._banner(20, p=None),
+        ]
+        result = use_cases.review(
+            use_cases.sample_split(self._batches(live_days=30)),
+            banners,
+            as_of="2026-11-30",
+        )
+        self.assertEqual(result.verdict, "significant")
+        text = use_cases.report_markdown(result)
+        self.assertIn("多重检验与样本独立性", text)
+        self.assertIn("显著 horizon：T+1, T+5", text)
+        self.assertIn("有效独立样本", text)
+
+    def test_auto_review_skips_below_the_gate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "review.md"
+            with patch.object(
+                use_cases,
+                "review_snapshot",
+                return_value=self._pending_review(
+                    use_cases.sample_split(self._batches(live_days=14))
+                ),
+            ):
+                self.assertIsNone(use_cases.auto_review(path=target))
+            self.assertFalse(target.exists())
+
+    def test_auto_review_writes_once_per_ledger_state(self):
+        split = use_cases.sample_split(self._batches(live_days=21))
+        banners = [self._banner(h, p=0.5) for h in use_cases.REVIEW_HORIZONS]
+        due = use_cases.review(split, banners, as_of="2026-11-30")
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "review.md"
+            with patch.object(use_cases, "review_snapshot", return_value=due):
+                first = use_cases.auto_review(path=target)
+                self.assertIsNotNone(first)
+                self.assertIn("实盘复核已重跑", first)
+                self.assertTrue(target.exists())
+                # 同一台账状态再次调度不得重复写（幂等），台账推进后才重跑。
+                self.assertIsNone(use_cases.auto_review(path=target))
+
+                advanced = use_cases.review(
+                    use_cases.sample_split(self._batches(live_days=22)),
+                    banners,
+                    as_of="2026-12-01",
+                )
+            with patch.object(use_cases, "review_snapshot", return_value=advanced):
+                self.assertIsNotNone(use_cases.auto_review(path=target))
+
+    def test_cli_research_review_forces_a_snapshot(self):
+        split = use_cases.sample_split(self._batches(live_days=14))
+        pending = self._pending_review(split)
+        self.assertFalse(pending.due)
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "review.md"
+            with (
+                patch.object(use_cases, "review_snapshot", return_value=pending),
+                patch.object(use_cases, "default_report_path", return_value=target),
+            ):
+                self.assertEqual(jobs._research_review(force=True), 0)
+            text = target.read_text(encoding="utf-8")
+        self.assertIn("research-review as_of=2026-11-30", text)
+        self.assertIn("未达到", text)
+
+    def test_scheduler_close_success_triggers_auto_review(self):
+        from datetime import datetime
+
+        fake = use_cases.RunResult(
+            "rec_review", "success", {"data_as_of": "2026-11-02"}, {}
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with (
+                patch.object(ledger, "DB_PATH", root / "ledger.db"),
+                patch.object(scheduler, "STATE_PATH", root / "state.json"),
+                patch.object(scheduler, "LOG_PATH", root / "scheduler.log"),
+                patch.object(scheduler, "LOCK_PATH", root / "scheduler.lock"),
+                patch.object(scheduler, "ALERTS_PATH", root / "alerts.jsonl"),
+                patch.object(scheduler, "refresh_tracking", return_value=(0, "skip")),
+                patch.object(
+                    scheduler,
+                    "last_completed_trade_date",
+                    return_value=pd.Timestamp("2026-11-02"),
+                ),
+                patch.object(scheduler, "run_recommendation", return_value=fake),
+                patch.object(
+                    scheduler.use_cases, "auto_review", return_value="复核已重跑"
+                ) as review_mock,
+            ):
+                scheduler.run_once(slot="close", now=datetime(2026, 11, 2, 16, 40))
+        review_mock.assert_called_once_with()
+
+    def test_scheduler_review_failure_does_not_fail_the_job(self):
+        from datetime import datetime
+
+        fake = use_cases.RunResult(
+            "rec_review2", "success", {"data_as_of": "2026-11-02"}, {}
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with (
+                patch.object(ledger, "DB_PATH", root / "ledger.db"),
+                patch.object(scheduler, "STATE_PATH", root / "state.json"),
+                patch.object(scheduler, "LOG_PATH", root / "scheduler.log"),
+                patch.object(scheduler, "LOCK_PATH", root / "scheduler.lock"),
+                patch.object(scheduler, "ALERTS_PATH", root / "alerts.jsonl"),
+                patch.object(scheduler, "refresh_tracking", return_value=(0, "skip")),
+                patch.object(
+                    scheduler,
+                    "last_completed_trade_date",
+                    return_value=pd.Timestamp("2026-11-02"),
+                ),
+                patch.object(scheduler, "run_recommendation", return_value=fake),
+                patch.object(
+                    scheduler.use_cases,
+                    "auto_review",
+                    side_effect=RuntimeError("report io error"),
+                ),
+            ):
+                scheduler.run_once(slot="close", now=datetime(2026, 11, 2, 16, 40))
+                job = ledger.get_job("2026-11-02:close")
+        self.assertEqual(job["status"], "success")
 
 
 if __name__ == "__main__":
