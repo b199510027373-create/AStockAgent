@@ -1962,6 +1962,10 @@ class LiveSampleReviewTests(unittest.TestCase):
         self.assertIn("| 技术分回填（source=backfill_technical） | 35 | 35 | 70 |", text)
         self.assertIn("否（事件分固定", text)
         self.assertIn("同一天多次重跑只算一个交易日批次", text)
+        # 门槛口径统一为「实盘交易日」：标题、表头都不再出现「20+ 批次」的旧说法。
+        self.assertIn("个实盘交易日", text)
+        self.assertIn("待结算 live 交易日", text)
+        self.assertNotIn("20+ 批次", text)
 
     def test_bh_adjusts_only_the_horizons_with_a_p_value(self):
         banners = [
@@ -2117,6 +2121,86 @@ class LiveSampleReviewTests(unittest.TestCase):
                 scheduler.run_once(slot="close", now=datetime(2026, 11, 2, 16, 40))
                 job = ledger.get_job("2026-11-02:close")
         self.assertEqual(job["status"], "success")
+
+
+    def test_pending_gate_report_is_descriptive_not_a_conclusion(self):
+        split = use_cases.sample_split(self._batches(live_days=14))
+        banners = [
+            self._banner(h, p=0.0004, live_days=12) for h in use_cases.REVIEW_HORIZONS
+        ]
+        result = use_cases.review(split, banners, as_of="2026-11-30")
+        self.assertFalse(result.due)
+        text = use_cases.report_markdown(result)
+        # p 值仍可见（描述性诊断），但必须显式声明不构成结论更新，且不发布「显著」结论。
+        self.assertIn("| T+1 | 12 | 0 |", text)
+        self.assertIn("门槛前描述性诊断", text)
+        self.assertIn("门槛前描述性快照", text)
+        self.assertNotIn("本轮出现显著结果", text)
+
+    def test_review_snapshot_reaches_gate_on_real_ledger(self):
+        """验收 1 主路径：真实临时库 → review_snapshot → due 与报告。"""
+
+        def save(run_id: str, day: str, source: str, codes: tuple[str, ...]) -> None:
+            ledger.save_run(
+                {
+                    "run_id": run_id,
+                    "data_as_of": day,
+                    "tradable_from": day,
+                    "generated_at": f"{day}T16:40:00",
+                    "source": source,
+                    "table": [
+                        {"排名": i, "代码": code, "名称": code}
+                        for i, code in enumerate(codes, start=1)
+                    ],
+                }
+            )
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            ledger, "DB_PATH", Path(tmp) / "ledger.db"
+        ):
+            save("live-1", "2026-10-01", "live", ("600001.SH", "600002.SH", "600003.SH"))
+            save("live-2", "2026-10-02", "live", ("600001.SH", "600002.SH", "600003.SH"))
+            save("backfill-1", "2026-09-01", "backfill_technical", ("600519.SH",))
+
+            result = use_cases.review_snapshot(gate=2, as_of="2026-11-30")
+            self.assertEqual(result.split.live_days, 2)
+            self.assertEqual(result.split.live_runs, 2)
+            self.assertEqual(result.split.backfill_days, 1)
+            self.assertEqual(result.split.backfill_runs, 1)
+            self.assertTrue(result.due)
+            self.assertIn("**已达到**", use_cases.report_markdown(result))
+
+            # 同日重跑：run 数增加但交易日仍为 2，不得把样本量灌水。
+            save("live-2-rerun", "2026-10-02", "live", ("600001.SH", "600002.SH", "600003.SH"))
+            again = use_cases.review_snapshot(gate=2, as_of="2026-11-30")
+            self.assertEqual(again.split.live_runs, 3)
+            self.assertEqual(again.split.live_days, 2)
+            self.assertTrue(again.due)
+
+    def test_auto_review_rewrites_when_settlement_advances(self):
+        split = use_cases.sample_split(self._batches(live_days=21))
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "review.md"
+
+            def settled_banners(live_days: int, p: float) -> list[AlphaBanner]:
+                return [
+                    self._banner(h, p=p, live_days=live_days)
+                    for h in use_cases.REVIEW_HORIZONS
+                ]
+
+            first = use_cases.review(
+                split, settled_banners(12, 0.5), as_of="2026-11-30"
+            )
+            advanced = use_cases.review(
+                split, settled_banners(13, 0.6), as_of="2026-11-30"
+            )
+            with patch.object(use_cases, "review_snapshot", return_value=first):
+                self.assertIsNotNone(use_cases.auto_review(path=target))
+            # gate / live_days / latest 都没变，只有结算推进（已结算日数与 p 变化）：
+            # 报告必须重写，不能静默停在旧数字。
+            with patch.object(use_cases, "review_snapshot", return_value=advanced):
+                self.assertIsNotNone(use_cases.auto_review(path=target))
+            self.assertIn("| T+1 | 13 | 0 |", target.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

@@ -16,7 +16,6 @@ UI 会把它直接展示给用户。
 from __future__ import annotations
 
 import contextlib
-import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -877,12 +876,6 @@ REVIEW_HORIZONS: tuple[int, ...] = (1, 5, 20)
 #: 生成的复核报告默认落点。
 REPORT_RELPATH = Path("docs") / "AStockAgent_live_sample_review.md"
 
-_MARKER_RE = re.compile(
-    r"<!-- research-review as_of=(?P<as_of>[^ ]+) gate=(?P<gate>\d+) "
-    r"live_days=(?P<live_days>\d+) latest=(?P<latest>[^ ]*) -->"
-)
-
-
 class SampleSplit:
     """实盘批次与技术分回填批次的分离计数。"""
 
@@ -1004,8 +997,8 @@ class ResearchReview:
     def verdict_text(self) -> str:
         if self.verdict == "pending_gate":
             return (
-                f"实盘批次 {self.split.live_days}/{self.gate} 个交易日，复核门槛未达，"
-                "本轮不更新研究结论。"
+                f"实盘交易日 {self.split.live_days}/{self.gate}，复核门槛未达"
+                "（同一天多次重跑只算一次），本轮不更新研究结论。"
             )
         if self.verdict == "significant":
             return "BH 校正后仍有显著差异；需同时复核多重检验与样本独立性（见报告 §3）。"
@@ -1076,15 +1069,15 @@ def report_markdown(review_result: ResearchReview) -> str:
         f"latest={latest if latest != '—' else ''} -->"
     )
     gate_line = (
-        f"实盘 **{split.live_days}** 个交易日（门槛 {review_result.gate}），"
+        f"实盘 **{split.live_days}** 个交易日（门槛 {review_result.gate} 个实盘交易日），"
         + (
             "**已达到**，本轮已重跑显著性。"
             if review_result.due
-            else "**未达到**，本轮只更新样本台账。"
+            else "**未达到**，本轮只更新样本台账，不产生新结论。"
         )
     )
     lines = [
-        "# 实盘样本复核报告（20+ 批次显著性重跑）",
+        f"# 实盘样本复核报告（门槛：{review_result.gate} 个实盘交易日）",
         "",
         marker,
         "",
@@ -1111,8 +1104,11 @@ def report_markdown(review_result: ResearchReview) -> str:
         "",
         "## 2. 各 horizon 的 Top2 − 其余 检验",
         "",
-        "| 口径 | 已结算交易日 | 独立窗口 | 有效独立样本 | Top2 | 其余 | 差值 | NW p | BH 后 p | 判读 |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        (
+            "| 口径 | 已结算交易日 | 待结算 live 交易日 | 独立窗口 | 有效独立样本 | Top2 | 其余 | "
+            "差值 | NW p | BH 后 p | 判读 |"
+        ),
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for item in review_result.horizons:
         banner = item.banner
@@ -1120,7 +1116,8 @@ def report_markdown(review_result: ResearchReview) -> str:
         if banner.top2_mean is not None and banner.rest_mean is not None:
             diff = banner.top2_mean - banner.rest_mean
         lines.append(
-            f"| T+{banner.horizon} | {banner.live_days} | {banner.independent_windows} | "
+            f"| T+{banner.horizon} | {banner.live_days} | {banner.pending_days} | "
+            f"{banner.independent_windows} | "
             f"{_format_eff(banner.effective_n)} | {_format_pp(banner.top2_mean)} | "
             f"{_format_pp(banner.rest_mean)} | {_format_pp(diff)} | {_format_p(banner.p_value)} | "
             f"{_format_p(item.p_adjusted)} | {item.verdict} |"
@@ -1129,14 +1126,25 @@ def report_markdown(review_result: ResearchReview) -> str:
         "",
         (
             "p 缺失即「有效独立样本 < 10」，按 ADR-006 不展示、也不参与 BH；"
-            "未结算的推荐日计入 pending，不进入统计。"
+            "未结算的推荐日计入「待结算 live 交易日」，不进入统计。"
         ),
         "",
+    ]
+    if not review_result.due:
+        lines += [
+            (
+                f"> **门槛未达（{split.live_days}/{review_result.gate} 个实盘交易日）**："
+                "上表的 p、BH 后 p 与判读都是**门槛前描述性诊断**，不构成结论更新；"
+                "正式结论在实盘交易日达到门槛后由 `auto_review` 重跑生成。"
+            ),
+            "",
+        ]
+    lines += [
         "## 3. 多重检验与样本独立性",
         "",
         (
             "- 同一批数据同时检验 T+1/T+5/T+20 三个 horizon，属于多重比较；"
-            f"报告对 p 可计算的 horizon 一起做 BH（m = 参与个数），"
+            "报告对 p 可计算的 horizon 一起做 BH（m = 参与个数），"
             f"显著性以 **BH 后 p < {ALPHA_LEVEL}** 为准。"
         ),
         (
@@ -1152,13 +1160,13 @@ def report_markdown(review_result: ResearchReview) -> str:
             "混入后既不满足独立性也不满足同口径。"
         ),
         "",
-        "## 4. 结论",
+        "## 4. 结论状态",
         "",
         f"- **{review_result.verdict_text}**",
         "",
     ]
     significant = [f"T+{h.banner.horizon}" for h in review_result.horizons if h.significant]
-    if significant:
+    if review_result.due and significant:
         lines += [
             "本轮出现显著结果：",
             "",
@@ -1169,12 +1177,20 @@ def report_markdown(review_result: ResearchReview) -> str:
             ),
             "",
         ]
+    elif not review_result.due:
+        lines += [
+            (
+                "本轮是门槛前描述性快照：§2 的数字只用于描述样本走向，不作为结论发布；"
+                "结论保持不变，待实盘交易日达到门槛后由 `auto_review` 重跑。"
+            ),
+            "",
+        ]
     lines += [
         "## 5. 如何重跑",
         "",
         "```bash",
         "python -m astock.jobs --research-review            # 达到门槛时写报告",
-        "python -m astock.jobs --research-review --force    # 强制写一份当前快照",
+        "python -m astock.jobs --research-review --force    # 强制写一份当前描述性快照",
         "```",
         "",
         (
@@ -1191,19 +1207,16 @@ def default_report_path() -> Path:
 
 
 def _already_recorded(path: Path, review_result: ResearchReview) -> bool:
+    """现有报告与本次结果的正文逐字一致，才算「已经记录过」。
+
+    只比 marker 的 gate/live_days/latest 会漏掉结算推进：``refresh_tracking``
+    会让「已结算交易日 / 有效独立样本 / p」变化，而这三个字段都不变，报告就会
+    静默停在旧数字上（该报告是研究结论的引用证据，过期比不生成更危险）。
+    """
     try:
-        text = path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8") == report_markdown(review_result)
     except OSError:
         return False
-    match = _MARKER_RE.search(text)
-    if not match:
-        return False
-    latest = review_result.latest_live_date or ""
-    return (
-        match.group("gate") == str(review_result.gate)
-        and match.group("live_days") == str(review_result.split.live_days)
-        and match.group("latest") == latest
-    )
 
 
 def write_report(review_result: ResearchReview, path: Path | None = None) -> Path:
