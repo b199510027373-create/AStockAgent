@@ -265,6 +265,21 @@ def test_compute_ic_reports_coverage_summary_and_per_factor_columns() -> None:
     assert monthly_table["样本数"].sum() == len(panel)
 
 
+def test_compute_ic_with_thin_cross_section_keeps_coverage_visible() -> None:
+    """每日不足 10 只股票时也要返回结果（旧实现按 ICIR 排序会 KeyError）。"""
+    panel = _coverage_panel(n_codes=3, n_dates=40)
+    result = F.compute_ic(panel, horizon=5, neutralize=False, rebalance=5)
+    assert result.ic_table["样本日数"].eq(0).all()
+    assert {"因子", "有效样本", "缺失率%"}.issubset(result.ic_table.columns)
+    # 没有可用横截面时不伪造 IC 列，但仍要能看到覆盖度与缺失率。
+    assert "ICIR" not in result.ic_table.columns
+    assert "覆盖度" in result.status
+    assert "IC 未能计算" in result.status
+    summary, _ = F.coverage_frames(result.coverage)
+    assert "请求股票数" in set(summary["指标"])
+    assert F.ic_figure(result) is not None
+
+
 def test_run_factor_ic_reports_dropped_codes_in_coverage(
     daily_map: dict[str, pd.DataFrame], monkeypatch: pytest.MonkeyPatch
 ) -> None:
