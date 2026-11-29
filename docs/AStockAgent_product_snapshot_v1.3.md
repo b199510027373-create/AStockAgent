@@ -1,6 +1,6 @@
 # AStockAgent 产品快照 v1.3
 
-> 更新：2026-11-03  
+> 更新：2026-11-30（台账与跟踪口径均为 2026-11-30）  
 > 定位：本地单用户 A 股研究台；不是投顾产品，不构成投资建议。  
 > 本文件只写“当前有什么、跑到什么状态”，不写架构决策和长期研究结论。
 
@@ -32,10 +32,9 @@
 ## 3. 当前数据与运行状态
 
 - 股票池：`stocks.csv` 49 只。
-- 最新推荐：
-  - `data_as_of=2026-11-02`
-  - `tradable_from=2026-11-04`
-  - 最新手动批次 2026-11-03 10:55 成功；16:40 调度任务将在收盘后运行
+- 最新推荐（以 ledger 最近一次 live run 为准）：
+  - `rec_20261127T191718_8a3d6229`，`data_as_of=2026-11-27`，`tradable_from=2026-11-30`
+  - 最新手动批次：2026-11-03 10:55 成功（`data_as_of=2026-11-02`），此后由交易日 16:40 的调度任务生成
 - 推荐台账：
   - SQLite `data/astock.db`
   - 65 runs / 313 items / 865 evidence / 750 tracking（2026-11-30 实测）
@@ -48,7 +47,7 @@
   - `stock_basic(D)` 退市过滤
   - `bak_basic` 逐日行业（2016-11+）
   - SW2014 L1 历史成员（2016 年前，7,558 条）
-- 测试：1048 passed + 3 skipped（2026-11-29 本地实测，`pytest tests -q -m "not png"`；CI Linux 1047 passed + 4 skipped；本地覆盖率 81.93%，CI Linux 81.90%，门槛 80.56%）。
+- 测试：1048 passed + 3 skipped（2026-11-29 本地实测，`pytest tests -q -m "not png"`；CI Linux 1047 passed + 4 skipped；本地覆盖率 81.93%，CI Linux 81.90%，门槛 80.56%）。2026-11-30 复核轮复跑：1157 passed + 3 skipped，覆盖率 83.59%（PR #63，`coverage run -m pytest tests -q -m "not png"`）。
 
 ## 4. 产物位置
 
