@@ -16,13 +16,16 @@ UI 会把它直接展示给用户。
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
 from . import ledger
+from .config import BASE_DIR
 from .contracts import ContractError
 from .data import last_completed_trade_date
 from .recommend import (
@@ -30,7 +33,11 @@ from .recommend import (
     generate_recommendation,
     normalize_table,
 )
+from .stats import benjamini_hochberg
 from .track import (
+    ALPHA_LEVEL,
+    MIN_EFFECTIVE_N,
+    AlphaBanner,
     alpha_banner_error_markdown,
     alpha_banner_markdown,
     alpha_banner_snapshot,
@@ -44,13 +51,22 @@ from .track import (
 
 __all__ = [
     "HISTORY_COLUMNS",
+    "LIVE_TRADING_DAY_GATE",
+    "REPORT_RELPATH",
     "RUN_STATUSES",
+    "ResearchReview",
     "RunResult",
+    "auto_review",
+    "report_markdown",
+    "review",
+    "review_snapshot",
     "run_alpha_banner",
     "run_recommendation",
     "run_recommendation_history",
     "run_selected_recommendation",
     "run_tracking",
+    "sample_split",
+    "write_report",
 ]
 
 RUN_STATUSES = ("success", "stale", "failed")
@@ -831,3 +847,401 @@ def run_alpha_banner() -> RunResult:
         "trustworthy": banner.trustworthy,
     }
     return RunResult("", "success", payload, diagnostics)
+
+
+# ---------------------------------------------------------------------------
+# 实盘样本复核（plan-20261103-014）：实盘批次积累到 20+ 个交易日后重跑 Top2−其余 的显著性。
+#
+# 研究结论（``docs/AStockAgent_research_conclusions_v1.3.md``）给出的是
+# 「alpha 仍未证明」，而该结论只在样本增长后才会过期。这里把「什么时候该复核、
+# 复核什么、如何区分实盘与技术分回填」固化成可重复执行的用例：
+#
+# * 门槛：实盘 **交易日** 批次 ≥ LIVE_TRADING_DAY_GATE（同一天多次重跑只算一个
+#   批次，避免重跑把样本量灌水）；
+# * 统计：每个 horizon 复用 ``track.alpha_banner_snapshot``，即 Newey-West
+#   （lag=horizon−1）+ Student-t，有效独立样本 < 10 时 p 置空（ADR-006）；
+#   **不在这里手写任何 p 值**（STAT-01）；
+# * 多重检验：三个 horizon 同时检验，p 可计算者一起做 BH（STAT-01）；
+# * 样本口径：只有 ``source=live`` 的推荐批次进入显著性检验，技术分回填批次
+#   单独计数并在报告里显式标注「不计入显著性」。
+#
+# 调度器在每个收盘批次成功后调用 ``auto_review``：门槛达到且台账已推进时写一份
+# 报告，未达到时安静返回，不产生任何副作用。
+# ---------------------------------------------------------------------------
+
+#: 实盘交易日批次门槛：研究结论只在样本量翻倍后复核才有意义。
+LIVE_TRADING_DAY_GATE = 20
+#: 复核覆盖的 horizon（与横幅/跟踪页一致）。
+REVIEW_HORIZONS: tuple[int, ...] = (1, 5, 20)
+#: 生成的复核报告默认落点。
+REPORT_RELPATH = Path("docs") / "AStockAgent_live_sample_review.md"
+
+class SampleSplit:
+    """实盘批次与技术分回填批次的分离计数。"""
+
+    def __init__(
+        self,
+        *,
+        live_runs: int = 0,
+        live_days: int = 0,
+        live_records: int = 0,
+        backfill_runs: int = 0,
+        backfill_days: int = 0,
+        backfill_records: int = 0,
+    ) -> None:
+        self.live_runs = live_runs
+        self.live_days = live_days
+        self.live_records = live_records
+        self.backfill_runs = backfill_runs
+        self.backfill_days = backfill_days
+        self.backfill_records = backfill_records
+
+    def as_dict(self) -> dict[str, int]:
+        return {
+            "live_runs": self.live_runs,
+            "live_days": self.live_days,
+            "live_records": self.live_records,
+            "backfill_runs": self.backfill_runs,
+            "backfill_days": self.backfill_days,
+            "backfill_records": self.backfill_records,
+        }
+
+
+def sample_split(batches: Iterable[dict]) -> SampleSplit:
+    """按 ``source`` 拆分台账批次，同一天多次重跑只算一个交易日批次。
+
+    ``batches`` 是 ``ledger.recommendation_batches`` 的返回值：``source`` 为
+    ``live`` 或 ``backfill_technical``，``rows`` 为该批推荐记录。
+    """
+    live_days: set[str] = set()
+    backfill_days: set[str] = set()
+    counts = {
+        "live_runs": 0,
+        "live_records": 0,
+        "backfill_runs": 0,
+        "backfill_records": 0,
+    }
+    for batch in batches or []:
+        source = str(batch.get("source") or "live")
+        is_live = source == "live"
+        day = str(batch.get("as_of") or "").strip()
+        rows = batch.get("rows") or []
+        if is_live:
+            counts["live_runs"] += 1
+            counts["live_records"] += len(rows)
+            if day:
+                live_days.add(day)
+        else:
+            counts["backfill_runs"] += 1
+            counts["backfill_records"] += len(rows)
+            if day:
+                backfill_days.add(day)
+    return SampleSplit(
+        live_runs=counts["live_runs"],
+        live_days=len(live_days),
+        live_records=counts["live_records"],
+        backfill_runs=counts["backfill_runs"],
+        backfill_days=len(backfill_days),
+        backfill_records=counts["backfill_records"],
+    )
+
+
+@dataclass(frozen=True)
+class HorizonReview:
+    """单个 horizon 的复核结果：统计量来自 track，BH 校正来自 stats。"""
+
+    horizon: int
+    banner: AlphaBanner
+    p_adjusted: float | None
+
+    @property
+    def testable(self) -> bool:
+        return self.banner.p_value is not None
+
+    @property
+    def significant(self) -> bool:
+        return self.p_adjusted is not None and self.p_adjusted < ALPHA_LEVEL
+
+    @property
+    def verdict(self) -> str:
+        if not self.testable:
+            return "样本不足，隐藏 p"
+        if self.significant:
+            return "BH 后显著"
+        return "不显著"
+
+
+@dataclass(frozen=True)
+class ResearchReview:
+    """一次复核的完整结果。"""
+
+    as_of: str
+    gate: int
+    split: SampleSplit
+    horizons: tuple[HorizonReview, ...]
+    latest_live_date: str | None = None
+
+    @property
+    def due(self) -> bool:
+        return self.split.live_days >= self.gate
+
+    @property
+    def verdict(self) -> str:
+        if not self.due:
+            return "pending_gate"
+        if any(h.significant for h in self.horizons):
+            return "significant"
+        return "no_alpha"
+
+    @property
+    def verdict_text(self) -> str:
+        if self.verdict == "pending_gate":
+            return (
+                f"实盘交易日 {self.split.live_days}/{self.gate}，复核门槛未达"
+                "（同一天多次重跑只算一次），本轮不更新研究结论。"
+            )
+        if self.verdict == "significant":
+            return "BH 校正后仍有显著差异；需同时复核多重检验与样本独立性（见报告 §3）。"
+        return "样本达标后仍无显著 alpha，维持「alpha 仍未证明」。"
+
+
+def review(
+    split: SampleSplit,
+    banners: Sequence[AlphaBanner],
+    *,
+    gate: int = LIVE_TRADING_DAY_GATE,
+    as_of: str | None = None,
+) -> ResearchReview:
+    """把台账样本构成与各 horizon 横幅聚合成一次复核结果。"""
+    adjusted = benjamini_hochberg([banner.p_value for banner in banners])
+    horizons = tuple(
+        HorizonReview(horizon=banner.horizon, banner=banner, p_adjusted=adj)
+        for banner, adj in zip(banners, adjusted)
+    )
+    latest = next(
+        (b.latest_live_date for b in banners if b.latest_live_date),
+        None,
+    )
+    return ResearchReview(
+        as_of=as_of or date.today().isoformat(),
+        gate=max(1, int(gate)),
+        split=split,
+        horizons=horizons,
+        latest_live_date=latest,
+    )
+
+
+def review_snapshot(
+    *,
+    gate: int = LIVE_TRADING_DAY_GATE,
+    horizons: Sequence[int] = REVIEW_HORIZONS,
+    as_of: str | None = None,
+) -> ResearchReview:
+    """读取 ledger 并完成一次复核；DB 错误向上抛给调用方。"""
+    batches = ledger.recommendation_batches(2000)
+    banners = [alpha_banner_snapshot(horizon=int(h)) for h in horizons]
+    return review(sample_split(batches), banners, gate=gate, as_of=as_of)
+
+
+def _format_p(value: float | None) -> str:
+    if value is None:
+        return "—"
+    if value < 0.0001:
+        return "<0.0001"
+    return f"{value:.4f}"
+
+
+def _format_pp(value: float | None) -> str:
+    return "—" if value is None else f"{value * 100:+.2f}%"
+
+
+def _format_eff(value: float) -> str:
+    return f"{value:.1f}"
+
+
+def report_markdown(review_result: ResearchReview) -> str:
+    """生成可提交进 docs/ 的复核报告（Markdown）。"""
+    split = review_result.split
+    latest = review_result.latest_live_date or "—"
+    marker = (
+        f"<!-- research-review as_of={review_result.as_of} "
+        f"gate={review_result.gate} live_days={split.live_days} "
+        f"latest={latest if latest != '—' else ''} -->"
+    )
+    gate_line = (
+        f"实盘 **{split.live_days}** 个交易日（门槛 {review_result.gate} 个实盘交易日），"
+        + (
+            "**已达到**，本轮已重跑显著性。"
+            if review_result.due
+            else "**未达到**，本轮只更新样本台账，不产生新结论。"
+        )
+    )
+    lines = [
+        f"# 实盘样本复核报告（门槛：{review_result.gate} 个实盘交易日）",
+        "",
+        marker,
+        "",
+        f"- 复核日期：{review_result.as_of}",
+        f"- 最新实盘推荐日：{latest}",
+        f"- 门槛：{gate_line}",
+        "- 数据来源：`data/astock.db`（gitignored），数字由 `astock.use_cases` 实时聚合，不人工录入。",
+        (
+            "- 口径：Top2（rank ≤ 2）当日平均超额 − 其余当日平均超额，逐日差值做 Newey-West"
+            "（lag = horizon − 1）+ Student-t；有效独立样本 < 10 时隐藏 p（ADR-006）。"
+        ),
+        "",
+        "## 1. 样本构成（实盘 vs 技术分回填）",
+        "",
+        "| 来源 | 批次（run） | 交易日 | 推荐记录 | 是否进入显著性检验 |",
+        "| --- | --- | --- | --- | --- |",
+        f"| 实盘（source=live） | {split.live_runs} | {split.live_days} | {split.live_records} | 是 |",
+        (
+            f"| 技术分回填（source=backfill_technical） | {split.backfill_runs} | "
+            f"{split.backfill_days} | {split.backfill_records} | 否（事件分固定，见 v1.3 §1） |"
+        ),
+        "",
+        "> 同一天多次重跑只算一个交易日批次，避免重跑把样本量灌水。",
+        "",
+        "## 2. 各 horizon 的 Top2 − 其余 检验",
+        "",
+        (
+            "| 口径 | 已结算交易日 | 待结算 live 交易日 | 独立窗口 | 有效独立样本 | Top2 | 其余 | "
+            "差值 | NW p | BH 后 p | 判读 |"
+        ),
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for item in review_result.horizons:
+        banner = item.banner
+        diff = None
+        if banner.top2_mean is not None and banner.rest_mean is not None:
+            diff = banner.top2_mean - banner.rest_mean
+        lines.append(
+            f"| T+{banner.horizon} | {banner.live_days} | {banner.pending_days} | "
+            f"{banner.independent_windows} | "
+            f"{_format_eff(banner.effective_n)} | {_format_pp(banner.top2_mean)} | "
+            f"{_format_pp(banner.rest_mean)} | {_format_pp(diff)} | {_format_p(banner.p_value)} | "
+            f"{_format_p(item.p_adjusted)} | {item.verdict} |"
+        )
+    lines += [
+        "",
+        (
+            "p 缺失即「有效独立样本 < 10」，按 ADR-006 不展示、也不参与 BH；"
+            "未结算的推荐日计入「待结算 live 交易日」，不进入统计。"
+        ),
+        "",
+    ]
+    if not review_result.due:
+        lines += [
+            (
+                f"> **门槛未达（{split.live_days}/{review_result.gate} 个实盘交易日）**："
+                "上表的 p、BH 后 p 与判读都是**门槛前描述性诊断**，不构成结论更新；"
+                "正式结论在实盘交易日达到门槛后由 `auto_review` 重跑生成。"
+            ),
+            "",
+        ]
+    lines += [
+        "## 3. 多重检验与样本独立性",
+        "",
+        (
+            "- 同一批数据同时检验 T+1/T+5/T+20 三个 horizon，属于多重比较；"
+            "报告对 p 可计算的 horizon 一起做 BH（m = 参与个数），"
+            f"显著性以 **BH 后 p < {ALPHA_LEVEL}** 为准。"
+        ),
+        (
+            "- 重叠窗口：T+5 相邻交易日共享 4 天收益，T+20 共享 19 天；"
+            "有效独立样本 = 已结算交易日 / horizon（ADR-006），未做额外膨胀校正。"
+        ),
+        (
+            "- 样本独立性：同一天多次重跑已去重；同一交易日内的股票间相关性未单独建模，"
+            "因此结论只对该推荐池内的历史样本成立。"
+        ),
+        (
+            "- 实盘与技术分回填批次不合并统计：回填批次的事件分固定，会人为压低差异，"
+            "混入后既不满足独立性也不满足同口径。"
+        ),
+        "",
+        "## 4. 结论状态",
+        "",
+        f"- **{review_result.verdict_text}**",
+        "",
+    ]
+    significant = [f"T+{h.banner.horizon}" for h in review_result.horizons if h.significant]
+    if review_result.due and significant:
+        lines += [
+            "本轮出现显著结果：",
+            "",
+            (
+                f"- 显著 horizon：{', '.join(significant)}（BH 后 p < "
+                f"{ALPHA_LEVEL}）；请同时确认有效独立样本是否 ≥ {MIN_EFFECTIVE_N}、"
+                "是否由单一交易日驱动，并检查更换 horizon 组合后结论是否稳定。"
+            ),
+            "",
+        ]
+    elif not review_result.due:
+        lines += [
+            (
+                "本轮是门槛前描述性快照：§2 的数字只用于描述样本走向，不作为结论发布；"
+                "结论保持不变，待实盘交易日达到门槛后由 `auto_review` 重跑。"
+            ),
+            "",
+        ]
+    lines += [
+        "## 5. 如何重跑",
+        "",
+        "```bash",
+        "python -m astock.jobs --research-review            # 达到门槛时写报告",
+        "python -m astock.jobs --research-review --force    # 强制写一份当前描述性快照",
+        "```",
+        "",
+        (
+            "调度器在每个收盘批次成功后自动调用 `use_cases.auto_review()`；"
+            "门槛未达时静默返回，台账推进后自动重跑，无需人工触发。"
+        ),
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def default_report_path() -> Path:
+    return Path(BASE_DIR) / REPORT_RELPATH
+
+
+def _already_recorded(path: Path, review_result: ResearchReview) -> bool:
+    """现有报告与本次结果的正文逐字一致，才算「已经记录过」。
+
+    只比 marker 的 gate/live_days/latest 会漏掉结算推进：``refresh_tracking``
+    会让「已结算交易日 / 有效独立样本 / p」变化，而这三个字段都不变，报告就会
+    静默停在旧数字上（该报告是研究结论的引用证据，过期比不生成更危险）。
+    """
+    try:
+        return path.read_text(encoding="utf-8") == report_markdown(review_result)
+    except OSError:
+        return False
+
+
+def write_report(review_result: ResearchReview, path: Path | None = None) -> Path:
+    """把复核报告写到 ``docs/``（或调用方指定路径）。"""
+    target = Path(path) if path else default_report_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(report_markdown(review_result), encoding="utf-8")
+    return target
+
+
+def auto_review(
+    *,
+    path: Path | None = None,
+    gate: int = LIVE_TRADING_DAY_GATE,
+) -> str | None:
+    """调度器钩子：门槛达到且台账已推进时重跑并写报告。
+
+    返回写入说明；门槛未达或报告已是最新时返回 ``None``。任何异常由调用方
+    （调度器）记录，不得影响推荐任务状态。
+    """
+    review_result = review_snapshot(gate=gate)
+    if not review_result.due:
+        return None
+    target = Path(path) if path else default_report_path()
+    if _already_recorded(target, review_result):
+        return None
+    written = write_report(review_result, target)
+    return f"实盘复核已重跑（{review_result.verdict}）：{written}"

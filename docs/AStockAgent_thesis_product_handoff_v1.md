@@ -59,13 +59,13 @@
 | `smallcap-beta-tilt` | “模型偏好小市值 / 高 beta” | v3 主口径相反（偏大市值 1.3–3.6 倍） |
 | `half-life-2m` | “半衰期约 2 个月” | 五层均不可估，估计器 RMSE 与真值同量级 |
 | `alla-180m-live-extrapolation` | 把缩小版外推到全 A / 180 个月 / 实盘 | 样本与口径都不同，等 `gate-thesis-005-formal` 关闭 |
-| `product-live-as-thesis-evidence` | 产品 195 条（实盘 20）当论文实证样本 | T+5/T+20 有效独立样本约 6.8/1.0；回填批次事件分固定 50 |
+| `product-live-as-thesis-evidence` | 产品实盘样本（含技术分回填批次）当论文实证样本 | 实盘仅 14 个交易日（as_of 2026-11-30），T+5/T+20 有效独立样本 1.8/0.0；回填批次事件分固定 50 |
 | `synthetic-as-ashare-evidence` | 用合成面板证明“事件驱动因子在 A 股有效” | 合成只验证管道 |
 | `sw-cross-version-ic` | 跨 2021-12-13 直接比较行业 IC | 全 A 31.14% 股票、沪深300 14.70% 权重换标签 |
 
 ### 3.3 只允许产品口径引用
 
-产品样本数字（`live-sample-observation`：39 批次 / 195 条，Top2−其余 T+1 +0.34pp、p≈0.197，p 隐藏规则；`product-walkforward`：连续 WF 跑输沪深300、11 因子无 BH 显著项）**只能**以 `product-observation` 标签出现在产品文档、UI 与面试材料里，不得写入论文结果章，也不得与论文数字拼成一句话。
+产品样本数字（`live-sample-observation`：as_of 2026-11-30 实盘 30 run/14 交易日/138 条、回填 35/35/175、Top2−其余 T+1 +0.13%（BH 后 p=0.7649）、T+5/T+20 有效样本 1.8/0.0 隐藏 p；`product-walkforward`：连续 WF 跑输沪深300、11 因子无 BH 显著项）**只能**以 `product-observation` 标签出现在产品文档、UI 与面试材料里，不得写入论文结果章，也不得与论文数字拼成一句话。历史口径（2026-11-03 的 39 批次/195 条/+0.34pp/p≈0.197）已被复核报告取代，只在 `research_conclusions §1` 作演进记录保留。
 
 ---
 

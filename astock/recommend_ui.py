@@ -21,6 +21,9 @@ RESEARCH_NOTE = (
     "请结合仓位、流动性和自身风险承受能力复核。\n\n"
     "技术面（日线趋势/动量/量能/波动）+ 事件面（公告/研报/新闻/政策库）综合打分，"
     "再用 DeepSeek 做归因表述。**AI 不改变量化排序，不构成投资建议。**\n\n"
+    "> 实盘批次每积累到 20 个交易日，调度器自动重跑一次 Top2−其余 的显著性，"
+    "并更新 `docs/AStockAgent_live_sample_review.md`；"
+    "研究结论见 `docs/AStockAgent_research_conclusions_v1.3.md`。\n\n"
     "> 应用运行时，每个交易日 16:40 自动生成一次（`ASTOCK_AUTO_RECOMMEND=0` 可关闭；"
     "也可单独运行 `start_scheduler.bat`）。"
 )

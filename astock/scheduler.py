@@ -10,7 +10,7 @@ from typing import Any
 
 import pandas as pd
 
-from . import ledger
+from . import ledger, use_cases
 from .config import BASE_DIR
 from .data import last_completed_trade_date, load_trade_cal
 from .track import refresh_tracking
@@ -605,6 +605,14 @@ def run_once(
             _log(f"跟踪结算：{message}")
         except Exception:  # noqa: BLE001 - 结算失败不影响本次推荐状态
             _log("跟踪结算失败：" + traceback.format_exc())
+        # 实盘样本复核：实盘交易日达到 20 时自动重跑显著性并覆盖报告；
+        # 门槛未达或报告已是最新时静默返回，失败不得影响本次推荐状态。
+        try:
+            reviewed = use_cases.auto_review()
+            if reviewed:
+                _log(f"研究复核：{reviewed}")
+        except Exception:  # noqa: BLE001 - 复核失败不影响本次推荐状态
+            _log("研究复核失败：" + traceback.format_exc())
         _log("完成：" + result.status)
         return result
     except Exception as exc:  # noqa: BLE001 - 单轮推荐任何异常都必须落库为 failed 后返回，不能冒泡到线程
