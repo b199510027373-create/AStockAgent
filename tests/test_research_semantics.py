@@ -1378,7 +1378,10 @@ class PortfolioLayerTests(unittest.TestCase):
         )
         constraints = block["constraints"]
         self.assertEqual(constraints["status"]["market_cap"], "unavailable")
-        self.assertEqual(constraints["status"]["beta"], "partial")
+        # 完全拿不到 beta：明确记为 unavailable（不是 partial / 更不是按 1.0 顶替）。
+        self.assertEqual(constraints["status"]["beta"], "unavailable")
+        self.assertIsNone(constraints["beta_portfolio"])
+        self.assertIn("未做 beta 校验", recommend._portfolio_markdown(block, level=2))
         self.assertEqual(constraints["cap_unknown"], ["600000.SH"])
         self.assertEqual(constraints["beta_missing"], ["600000.SH"])
         self.assertAlmostEqual(block["exposures"]["after"]["gross"], 0.2, places=6)
@@ -1702,9 +1705,7 @@ class PortfolioLayerTests(unittest.TestCase):
         replayed = recommend.replay_portfolio(block)
         self.assertEqual(replayed["turnover"]["previous_run_id"], "rec_prev")
 
-    def test_beta_missing_is_skipped_and_zero_counts_as_value(self):
-        self.assertEqual(recommend._beta_or_default({"X": None}, "X"), 1.0)
-        self.assertEqual(recommend._beta_or_default({"X": 0.0}, "X"), 0.0)
+    def test_missing_beta_is_skipped_and_zero_stays_zero(self):
         block = recommend.build_portfolio(self._holdings(3, betas=[0.0, 1.0, 1.0]))
         self.assertAlmostEqual(block["exposures"]["after"]["beta"], 2.0 / 3.0, places=6)
         holdings = self._holdings(3, betas=[0.0, 1.0, 1.0])
@@ -1712,9 +1713,113 @@ class PortfolioLayerTests(unittest.TestCase):
         block = recommend.build_portfolio(holdings)
         self.assertAlmostEqual(block["exposures"]["after"]["beta"], 0.5, places=6)
         self.assertEqual(block["constraints"]["beta_missing"], ["000002.SZ"])
-        text = recommend._portfolio_markdown(block, level=2)
+        # 区间内但缺 beta：状态 partial，报告说明缺失者不参与 beta 计算。
+        in_band = self._holdings(3, betas=[0.9, 1.0, 1.0])
+        in_band[2]["beta"] = None
+        in_band_block = recommend.build_portfolio(in_band)
+        self.assertEqual(in_band_block["constraints"]["status"]["beta"], "partial")
+        text = recommend._portfolio_markdown(in_band_block, level=2)
         self.assertIn("不参与组合 beta", text)
         self.assertNotIn("按 beta=1.0 参与计算", text)
+
+    def test_missing_beta_name_does_not_move_on_shift(self):
+        # 只平移有 beta 的个票：缺失 beta 的权重必须原样保留，与报告口径一致。
+        weights = {"A": 0.1, "B": 0.4, "C": 0.2, "M": 0.2}
+        betas = {"A": 0.3, "B": 1.8, "C": 1.5, "M": None}
+        shifted = recommend._shift_beta(weights, betas, 0.8, 1.2, 0.5)
+        self.assertAlmostEqual(shifted["M"], 0.2, places=9)
+        self.assertGreater(shifted["A"], 0.1)
+        self.assertLess(shifted["B"], 0.4)
+        self.assertAlmostEqual(sum(shifted.values()), sum(weights.values()), places=9)
+        self.assertLessEqual(recommend._weighted_beta(shifted, betas), 1.2 + 1e-9)
+
+    def test_beta_status_discloses_relaxed_and_missing(self):
+        # beta 缺失不能把“已越出目标区间”掩盖成 partial。
+        holdings = self._holdings(3, betas=[0.0, 1.0, None])
+        block = recommend.build_portfolio(holdings)
+        status = block["constraints"]["status"]
+        self.assertEqual(status["beta"], "relaxed")
+        self.assertFalse(block["constraints"]["beta_in_band"])
+        self.assertAlmostEqual(block["constraints"]["beta_portfolio"], 0.5, places=6)
+        text = recommend._portfolio_markdown(block, level=2)
+        self.assertIn("缺少 beta 历史", text)
+        self.assertIn("未能落在目标区间", text)
+        self.assertIn("组合 beta 0.50", text)
+
+    def test_cov_snapshot_covers_all_holdings_for_replay(self):
+        # cov 只覆盖部分个票（新股/停牌没有 20 个收益）时，快照仍须是完整矩阵：
+        # 否则 replay 会把“整行 null”补出来，digest 与权重就不可复现。
+        holdings = self._holdings(3, vols=[0.2, 0.3, 0.25])
+        codes = [item["code"] for item in holdings]
+        matrix = pd.DataFrame(
+            [[0.04, 0.01], [0.01, 0.09]],
+            index=codes[:2],
+            columns=codes[:2],
+        )
+        block = recommend.build_portfolio(holdings, cov=matrix)
+        self.assertEqual(list(block["inputs"]["cov"]), codes)
+        self.assertIsNone(block["inputs"]["cov"][codes[2]][codes[0]])
+        self.assertEqual(block["constraints"]["status"]["risk_model"], "diagonal")
+        replayed = recommend.replay_portfolio(block)
+        self.assertEqual(replayed["digest"], block["digest"])
+        self.assertEqual(
+            [row["weight"] for row in replayed["weights"]],
+            [row["weight"] for row in block["weights"]],
+        )
+        self.assertEqual(
+            replayed["exposures"]["after"]["vol"], block["exposures"]["after"]["vol"]
+        )
+
+    def test_same_block_receivers_share_block_room(self):
+        # 两个接收方同属一个 block：释放的权重超过该 block 余量时不能各拿一份全额余量。
+        weights = {"S1": 0.4, "S2": 0.4, "M1": 0.2, "M2": 0.0}
+        group_of = {"S1": "g", "S2": "g", "M1": "m", "M2": "m"}
+        block_of = {"S1": "a", "S2": "a", "M1": "blk", "M2": "blk"}
+        out = recommend._cap_groups(
+            weights,
+            group_of,
+            {"g": 0.4},
+            0.5,
+            block_of=block_of,
+            block_caps={"blk": 0.3},
+        )
+        self.assertAlmostEqual(out["S1"] + out["S2"], 0.4, places=9)
+        self.assertLessEqual(out["M1"] + out["M2"], 0.3 + 1e-9)
+
+    def test_turnover_basis_ignores_future_and_backfilled_runs(self):
+        run_ids = {
+            index: f"rec_202601{46 - index:02d}T000000_{index:08x}" for index in range(1, 46)
+        }
+        with (
+            tempfile.TemporaryDirectory() as tmp, patch.object(recommend, "REC_DIR", Path(tmp)),
+        ):
+            for index, run_id in run_ids.items():
+                payload = {
+                    "run_id": run_id,
+                    "data_as_of": f"2026-01{index:02d}",
+                    "portfolio": {"weights": [{"code": "000001.SZ", "weight": index / 100}]},
+                }
+                # 文件名与 run_id 先后无关（模拟回填/恢复的历史批次）。
+                (Path(tmp) / f"recommend_{index:04d}.json").write_text(
+                    json.dumps(payload, ensure_ascii=False), encoding="utf-8"
+                )
+            (Path(tmp) / "recommend_9999.json").write_text(
+                json.dumps(
+                    {
+                        "run_id": "rec_99999999T000000_ffffffff",
+                        "data_as_of": "2099-12-31",
+                        "portfolio": {"weights": [{"code": "000001.SZ", "weight": 0.9}]},
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            weights, previous_run_id, previous_data_as_of = recommend._previous_weights(
+                "rec_20260199T000000_current0"
+            )
+        self.assertEqual(previous_run_id, run_ids[1])
+        self.assertEqual(previous_data_as_of, "2026-0101")
+        self.assertAlmostEqual(weights["000001.SZ"], 0.01, places=9)
 
     def test_portfolio_view_reports_generation_failure(self):
         with (

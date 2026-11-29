@@ -1036,6 +1036,7 @@ def _cap_groups(
             if freed <= 1e-12:
                 continue
             room: dict[str, float] = {}
+            block_room: dict[str, float] = {}
             for code, weight in out.items():
                 if group_of.get(code, "") == group or weight >= single_cap - 1e-12:
                     continue
@@ -1044,25 +1045,33 @@ def _cap_groups(
                     block = block_of.get(code, "")
                     block_cap = block_caps.get(block, math.inf)
                     if not math.isinf(block_cap):
-                        limit = min(limit, max(0.0, block_cap - block_totals.get(block, 0.0)))
+                        if block not in block_room:
+                            block_room[block] = max(0.0, block_cap - block_totals.get(block, 0.0))
+                        limit = min(limit, block_room[block])
                 if limit > 1e-12:
                     room[code] = limit
             total_room = sum(room.values())
             if total_room <= 1e-12:
                 continue
             add = min(freed, total_room)
-            for code, remainder in room.items():
-                out[code] += add * (remainder / total_room)
+            shares = {code: add * (limit / total_room) for code, limit in room.items()}
+            # 同一 block 的多个接收方共用一份余量：按 block 压缩后再落权重，避免重复使用额度。
+            blocks: dict[str, str] = block_of if block_of is not None else {}
+            for block, left in block_room.items():
+                block_alloc = sum(
+                    share for code, share in shares.items() if blocks.get(code, "") == block
+                )
+                if block_alloc > left + 1e-12 and block_alloc > 0:
+                    factor = left / block_alloc
+                    for code, share in shares.items():
+                        if blocks.get(code, "") == block:
+                            shares[code] = share * factor
+            for code, share in shares.items():
+                out[code] += share
             moved = True
         if not moved:
             break
     return out
-
-
-def _beta_or_default(betas: dict[str, float | None], code: str) -> float:
-    """排序用 beta：缺失按 1.0 参与排序，但 0.0 是有效值，不能被当成缺失。"""
-    value = _pf_num(betas.get(code))
-    return 1.0 if value is None else value
 
 
 def _weighted_beta(weights: dict[str, float], betas: dict[str, float | None]) -> float | None:
@@ -1086,32 +1095,47 @@ def _shift_beta(
     hi: float,
     single_cap: float,
 ) -> dict[str, float]:
-    """beta 区间：从高 beta 股票向低 beta 股票平移权重（反向同理）。"""
+    """beta 区间：从高 beta 股票向低 beta 股票平移权重（反向同理）。
+
+    只平移有 beta 的个票：缺失 beta 的权重保持不变（与报告口径一致，不按 1.0 顶替）。
+    """
     out = dict(weights)
+    known = {
+        code: value
+        for code, value in ((code, _pf_num(betas.get(code))) for code in out)
+        if value is not None
+    }
+    if len(known) < 2:
+        return out
+    ordered = sorted(known, key=lambda code: (known[code], code))
     for _ in range(128):
         beta_now = _weighted_beta(out, betas)
         if beta_now is None or lo - 1e-9 <= beta_now <= hi + 1e-9:
             break
         if beta_now > hi:
-            donors = sorted(out, key=lambda code: (-_beta_or_default(betas, code), code))
-            receivers = sorted(out, key=lambda code: (_beta_or_default(betas, code), code))
+            donors = list(reversed(ordered))
+            receivers = ordered
             gap = beta_now - hi
         else:
-            donors = sorted(out, key=lambda code: (_beta_or_default(betas, code), code))
-            receivers = sorted(out, key=lambda code: (-_beta_or_default(betas, code), code))
+            donors = ordered
+            receivers = list(reversed(ordered))
             gap = lo - beta_now
         donor = next((code for code in donors if out[code] > 1e-12), None)
+        if donor is None:
+            break
         receiver = next(
             (
                 code
                 for code in receivers
-                if code != donor and out[code] < single_cap - 1e-12
+                if code != donor
+                and known[code] != known[donor]
+                and out[code] < single_cap - 1e-12
             ),
             None,
         )
-        if donor is None or receiver is None:
+        if receiver is None:
             break
-        spread = abs(_beta_or_default(betas, donor) - _beta_or_default(betas, receiver))
+        spread = abs(known[donor] - known[receiver])
         if spread <= 1e-12:
             break
         amount = min(gap / spread, out[donor], single_cap - out[receiver])
@@ -1384,21 +1408,22 @@ def _exposures(
 
 
 def _cov_digest(cov: pd.DataFrame | None, codes: list[str]) -> dict[str, dict[str, float | None]]:
-    """协方差快照：NaN 记为 null（不能写成 0.0，否则 replay 会改走协方差路径）。"""
+    """协方差快照：始终输出 codes × codes 全矩阵，缺失行列与 NaN 都记 null。
+
+    不能只输出 cov 实际拥有的行列：replay 会按 holdings 重建完整矩阵并补 null，
+    快照若是子集就会出现“整行整列 null 多出来”，digest 不可复现。
+    """
     if cov is None:
         return {}
     out: dict[str, dict[str, float | None]] = {}
     for left in codes:
-        if left not in cov.index:
-            continue
         row: dict[str, float | None] = {}
         for right in codes:
-            if right not in cov.columns:
-                continue
-            number = _pf_num(cov.loc[left, right])
+            number = None
+            if left in cov.index and right in cov.columns:
+                number = _pf_num(cov.loc[left, right])
             row[right] = None if number is None else round(number, 8)
-        if row:
-            out[left] = row
+        out[left] = row
     return out
 
 
@@ -1527,6 +1552,15 @@ def build_portfolio(
         beta_after is not None
         and resolved.beta_lo - 1e-6 <= float(beta_after) <= resolved.beta_hi + 1e-6
     )
+    # 缺失与越界必须分开披露：只报 partial 会把“beta 已越出区间”藏起来。
+    if beta_after is None:
+        beta_status = "unavailable"
+    elif not beta_in_band:
+        beta_status = "relaxed"
+    elif beta_missing:
+        beta_status = "partial"
+    else:
+        beta_status = "ok"
     final_vol = exposures_after.get("vol")
     vol_model = exposures_after.get("risk_model")
     if final_vol is None:
@@ -1560,7 +1594,7 @@ def build_portfolio(
         "binding": binding,
         "status": {
             "market_cap": cap_status,
-            "beta": "partial" if beta_missing else ("ok" if beta_in_band else "relaxed"),
+            "beta": beta_status,
             "vol_target": vol_status,
             "turnover": turnover["status"],
             "hard_caps": "relaxed" if breaches else "ok",
@@ -1568,6 +1602,7 @@ def build_portfolio(
             "cash": "constraints_bind" if exposures_after["cash"] > 1e-6 else "fully_invested",
         },
         "beta_missing": beta_missing,
+        "beta_in_band": beta_in_band,
         "cap_unknown": unknown_buckets,
         "vol_missing": exposures_after.get("vol_missing") or [],
         "breaches": breaches,
@@ -1717,14 +1752,15 @@ def _previous_weights(
 
     排序基准只有 payload 里的 run_id（rec_YYYYMMDDTHHMMSS_xxx，字典序即批次先后）：
     文件 mtime 会被复制/恢复/备份改掉，文件名里的 stamp 是落盘时钟而非 run 语义时间，
-    两者都会让换手基准漂移。窗口取文件名字典序最后 40 个，再按 run_id 选最大的一批。
+    两者都会让换手基准漂移。只取 run_id 严格早于当前批次的最大者：
+    回填的历史批次、未来时间的批次都不允许成为换手基准。
     """
     try:
         files = sorted(REC_DIR.glob("recommend_*.json"), key=lambda path: path.name)
     except OSError:
         return None, None, None
     candidates: list[tuple[str, str | None, dict[str, float]]] = []
-    for path in files[-40:]:
+    for path in files:
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -1733,6 +1769,8 @@ def _previous_weights(
             continue
         candidate_id = str(payload.get("run_id") or "")
         if not candidate_id or candidate_id == run_id:
+            continue
+        if run_id and candidate_id >= run_id:
             continue
         block = payload.get("portfolio") or {}
         weights = {
@@ -1909,10 +1947,25 @@ def _portfolio_markdown(block: dict | None, *, level: int = 2) -> str:
         lines.append("- 市值档：上游市值缓存不可用，本次全部按 unknown 处理，未施加小市值上限。")
     elif status.get("market_cap") == "partial":
         lines.append("- 市值档：部分股票缺少市值，缺失者按 unknown 处理。")
-    if status.get("beta") == "partial":
-        lines.append("- beta：部分股票缺少 beta 历史，这些个票不参与组合 beta 与 beta 平移（保留为缺失）。")
+    beta_text = (
+        f"组合 beta {_pf_ratio(constraints.get('beta_portfolio'))}"
+        f"，目标区间 [{_pf_ratio(band[0])}, {_pf_ratio(band[1])}]"
+    )
+    missing_beta = constraints.get("beta_missing") or []
+    missing_text = (
+        f"；{len(missing_beta)} 只缺少 beta 历史，不参与组合 beta 与 beta 平移" if missing_beta else ""
+    )
+    if status.get("beta") == "unavailable":
+        lines.append(f"- beta：缺少可用的 beta 历史，本次未做 beta 校验（{beta_text}）。")
     elif status.get("beta") == "relaxed":
-        lines.append("- beta：受单票/行业上限限制，组合 beta 未能落在目标区间。")
+        lines.append(
+            f"- beta：受单票/行业上限限制，组合 beta 未能落在目标区间（{beta_text}{missing_text}）。"
+        )
+    elif status.get("beta") == "partial":
+        lines.append(
+            "- beta：部分股票缺少 beta 历史，这些个票不参与组合 beta 与 beta 平移（保留为缺失）；"
+            f"缺失不影响区间判断（{beta_text}）。"
+        )
     if status.get("vol_target") == "unavailable":
         lines.append("- 波动率：缺少可用的个股波动率历史，本次未做波动率目标校验（缺失不按 0 处理）。")
     elif status.get("vol_target") == "partial":
