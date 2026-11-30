@@ -534,12 +534,29 @@ def _effective_end(end: Any) -> pd.Timestamp:
     - 显式历史区间（``end < today``）不受影响：回放/研究必须能按原区间取数。
     """
     end_ts = pd.Timestamp(end).normalize()
-    end_eff = pd.Timestamp(last_open_date(end_ts) or end_ts).normalize()
+    try:
+        end_eff = pd.Timestamp(last_open_date(end_ts) or end_ts).normalize()
+    except TushareError as exc:
+        # 测试/无 token 环境用显式 fake client 时不应为了日历去碰全局客户端；
+        # 真正的取数仍会走 fake client 或失败。
+        if "未配置 TUSHARE_TOKEN" not in str(exc):
+            raise
+        return end_ts
     if end_ts < _today().normalize():
         return end_eff
-    completed = last_completed_trade_date(_now())
+    try:
+        completed = last_completed_trade_date(_now())
+    except TushareError as exc:
+        if "未配置 TUSHARE_TOKEN" not in str(exc):
+            raise
+        completed = None
     if completed is None:
-        completed = last_open_date(_today())
+        try:
+            completed = last_open_date(_today())
+        except TushareError as exc:
+            if "未配置 TUSHARE_TOKEN" not in str(exc):
+                raise
+            completed = None
     if completed is not None:
         completed = pd.Timestamp(completed).normalize()
         if end_eff > completed:
@@ -582,9 +599,11 @@ def _end_confirmed(meta: Mapping[str, Any], last_bar: Any, end_eff: Any) -> bool
     - 末行早于 ``end_eff``：只有缓存确实是按 ``meta.end >= end_eff`` 请求、
       且补抓发生在 ``end_eff`` 落定之后，才能确认「该股当天就是没有 bar」
       （停牌/退市/未上市），否则只是数据还没到，必须重拉。
-    - 落定后的「无 bar」确认只在确认当天有效：数据源可能晚于落定时刻才发布
-      K 线，下一交易日首次扫描必须复核一次。复核后仍无 bar 时写入
-      ``end_checked_on``，当天后续扫描不再重复请求（停牌股不反复联网）。
+    - 落定后的「无 bar」确认只对确认日所在的最近开市日有效：数据源可能晚于
+      落定时刻才发布 K 线，下一个开市日首次扫描必须复核一次。复核后仍无 bar
+      时写入 ``end_checked_on``，该开市日后续扫描不再重复请求（停牌股不反复联网）。
+      周末/节假日 ``_today`` 会前进但最近开市日不变，复核边界必须按
+      ``last_open_date(_today())`` 计算，否则停牌股会在每个休市日各联网一次。
     """
     end_eff = pd.Timestamp(end_eff).normalize()
     if last_bar is not None and pd.Timestamp(last_bar).normalize() >= end_eff:
@@ -592,8 +611,9 @@ def _end_confirmed(meta: Mapping[str, Any], last_bar: Any, end_eff: Any) -> bool
     requested_end = _parse_timestamp(meta.get("end"))
     if requested_end is None or requested_end.normalize() < end_eff:
         return False
+    recheck_day = pd.Timestamp(last_open_date(_today()) or _today()).normalize()
     checked = _parse_timestamp(meta.get("end_checked_on"))
-    if checked is not None and checked.normalize() == _today().normalize():
+    if checked is not None and checked.normalize() >= recheck_day:
         return True
     if not _fetched_after_settle(meta, end_eff):
         return False
@@ -601,7 +621,7 @@ def _end_confirmed(meta: Mapping[str, Any], last_bar: Any, end_eff: Any) -> bool
     horizon = pd.Timestamp(completed).normalize() if completed is not None else _today().normalize()
     if end_eff >= horizon:
         confirmed = _confirmation_day(meta)
-        return confirmed is not None and confirmed.normalize() >= _today().normalize()
+        return confirmed is not None and confirmed.normalize() >= recheck_day
     return True
 
 
