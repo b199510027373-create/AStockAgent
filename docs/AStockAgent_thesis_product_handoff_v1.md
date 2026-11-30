@@ -1,10 +1,10 @@
 # 产品 × 论文协同交接说明（panel v2 / 因子方向 / 结果引用）
 
-> 版本：v1.0 · 日期：2026-11-28 · 主导计划：plan-20261128-006
-> 论文对照计划：plan-20261123-005（正式版）、plan-20261123-006（论文交付）
+> 版本：v1.2 · 日期：2026-12-01 · 主导计划：plan-20261128-006
+> 论文对照计划：plan-20261123-005（正式版，live）；plan-20261123-006（论文交付，**2026-11-29 已被论文侧归档**，见 §5）
 > 产品对照计划：plan-20261128-002（证据链）、plan-20261128-003（组合层）、plan-20261103-014（实盘复核）
 > 机器可读事实源：[docs/thesis_product_fact_source_v1.json](thesis_product_fact_source_v1.json)（本页所有数字由它派生，冲突时以它为裁决输入）
-> 验证命令：`python tools/check_thesis_sync.py --check`（论文数据未挂载时返回 `unavailable`，不是失败）
+> 验证命令：`python tools/check_thesis_sync.py --check --data-root "D:\毕业论文\论文需要\data" --thesis-root D:\毕业论文`（数据未挂载且未给 `--data-root` 时返回 `unavailable`/2，不是失败）
 
 ---
 
@@ -27,12 +27,14 @@
 | 环节 | 输入（只读） | 输出（谁写） | 明确禁止 |
 |---|---|---|---|
 | 论文 005 正式版 | panel v2、方向表、日线缓存、compose 代码（`DEFAULT_PANEL` 需切到 v2） | 正式结果目录、中性化/bootstrap 口径、可复现哈希（论文侧写） | 沿用缩小版数字冒充正式版；改方向表不升版本 |
-| 论文 006 论文交付 | 005 产物、论文框架 v1.0、局限分析 v1.0 | 正文/表/图/附录、口径对照、open items（论文侧写） | 表图与代码版本脱钩；正文与附录两套数字 |
+| 论文 006 论文交付（已归档） | 005 产物、论文框架 v1.0、局限分析 v1.0 | 正文/表/图/附录、口径对照、open items（论文侧写） | 表图与代码版本脱钩；正文与附录两套数字 |
 | 产品 002 证据链 | panel v2（经 `astock/thesis_sync.py` 校验）、台账、既有 run | run_id/evidence_id 追溯、TopN 复盘、证据包（产品侧写） | 重跑论文实证或另建面板；改排序后宣称 alpha |
 | 产品 003 组合层 | 002 证据链、panel v2 波动率/流动性字段、成本模型 | 组合权重与约束、换手/成本报告（产品侧写） | 均值-方差优化器；用组合层结果反推因子有效性 |
 | 产品 014 实盘复核 | 台账实盘批次（live 20 条）、002 统计口径 | 实盘显著性复核（`product-observation` 口径） | 当论文实证；与论文数字合并；n<10 显示 p |
 
 一句话：**论文侧产出“口径与数字”，产品侧产出“可追溯的产品证据”；两者不互相代跑。**
+
+**论文 006 的现状**：论文侧 2026-11-29 把文本交付类任务整体归档（`D:\毕业论文\.devloop\plan\archive\text-tasks-20261129\plan-20261123-006.json`，同批还有 20261125-001、20261127-001/002/004），改用 `plan-20261129-001`（开题数据附件）＋论文工作台 M2-1..M2-5 写正文。因此 006 已不在论文侧 `items` 里，本仓库不再向它写 links；上表的输入输出边界仍然有效，只是“谁写”一栏现在落在论文工作台的任务上。
 
 ---
 
@@ -75,25 +77,26 @@
 2. **数字只出现一次**：同一指标在产品文档里必须直接引用论文数并注明“论文口径 + 样本期”；不允许四舍五入后再造一个数。
 3. **面板或方向表变更**：改 `panel.sha256` / `direction_table.version`（`gate-panel-hash` 触发）→ 冻结一切既有引用 → 论文侧重跑 → 更新 `citable.evidence` → 产品侧重新跑 `tools/check_thesis_sync.py --check`。未走完流程前不发布数字。
 4. **闸门**：`gate-thesis-005-formal`（正式版未落地）与 `gate-thesis-006-final`（论文未定稿）未关闭时，对外材料标“工作稿”，只引用 §3.1。
-5. **论文侧计划 links 闸门** `gate-thesis-plan-links`：已关闭（2026-11-28）。plan-20261123-005/006 均已写入 `fact_source` / `handoff` / `sync_check` / `data` / `counterpart_plan` 五键（写前备份 `*.json.bak`），复跑 `--dry-run` 返回 SKIP，`tools/check_thesis_sync.py` 仍为 OK。后续论文侧若改 links，只需重跑同一命令（只增不改）。
+5. **论文侧计划 links 闸门** `gate-thesis-plan-links`：已关闭（2026-11-30）。论文侧现在只有 `plan-20261123-005` 是 live 计划，其 `links` 已含 `fact_source` / `handoff` / `sync_check` / `data` / `counterpart_plan` 五键（写前备份 `plan-20261123-005.json.bak`），复跑 `--dry-run` 返回 SKIP。`plan-20261123-006` 于 2026-11-29 被论文侧归档，已从 manifest `thesis_link_patch` 移除；再往已归档计划项写 links 会被 `validate_manifest` 直接判 `invalid`。后续论文侧若改 links，只需重跑同一命令（只增不改）。
 
 ---
 
 ## 5. 两边计划怎么引用
 
-产品侧已写入（本次改动，`devloop_plan update`，只增不改）：
-`plan-20261128-006` 的 `links` 增加 `fact_source`、`handoff`、`module`、`checker`、`tests`、`test`、`thesis_plans`；
-`plan-20261128-002/003/014` 与 `plan-20261128-001/005` 增加 `fact_source`、`handoff`（002/003/014 另加 `sync_check`）。
+产品侧（`devloop_plan update`，只增不改）：
+`plan-20261128-006` 的 `links` 含 `fact_source`、`handoff`、`module`、`checker`、`tests`、`test`、`thesis_plans`；
+`plan-20261128-002/003/014` 与 `plan-20261128-001/005` 含 `fact_source`、`handoff`（002/003/014 另加 `sync_check`）。
+`thesis_plans` 只列仍然存在的论文计划项，即 `D:\毕业论文\.devloop\plan\items\plan-20261123-005.json`；已归档的 006 不进 `thesis_plans`（归档路径写在 `thesis_archived`，事实源里写在 `roles.thesis-006.archive_path`）。
 
-论文侧（`D:\毕业论文\.devloop`）：**已合并（2026-11-28）**，`plan-20261123-005` 与 `plan-20261123-006` 的 `links` 已写入下面五个键，写前各留一份 `*.json.bak`；复跑 `--dry-run` 返回 SKIP（幂等）。脚本内容来自 manifest 的 `thesis_link_patch`，只增不改：
+论文侧（`D:\毕业论文\.devloop`）：**live 计划只有 `plan-20261123-005`，五键已写入（2026-11-28，2026-11-30 复核）**，写前留一份 `plan-20261123-005.json.bak`；复跑 `--dry-run` 返回 SKIP（幂等）。脚本内容来自 manifest 的 `thesis_link_patch`，只增不改：
 
 ```powershell
 cd C:\Users\b1995\Documents\AStockAgent
-python tools/apply_thesis_plan_links.py --root D:\毕业论文 --dry-run   # 先看差异
+python tools/apply_thesis_plan_links.py --root D:\毕业论文 --dry-run   # 先看差异（首行打印实际处理的 plan id）
 python tools/apply_thesis_plan_links.py --root D:\毕业论文             # 写入，备份 *.json.bak
 ```
 
-合并进 `plan-20261123-005` 与 `plan-20261123-006` 的 `links`：
+合并进 `plan-20261123-005` 的 `links`：
 
 ```json
 {
@@ -105,7 +108,9 @@ python tools/apply_thesis_plan_links.py --root D:\毕业论文             # 写
 }
 ```
 
-冲突规则：已存在同名 key 且值不同 → 报 `links.<key> 已存在且不同` 并退出 1，不覆盖；先人工对齐再重跑。
+**006 为什么不在上面这段**：论文侧 2026-11-29 归档了全部文本类任务，006 现在只在 `.devloop\plan\archive\text-tasks-20261129\plan-20261123-006.json`（里面还留着 2026-11-28 写入的五键快照）。往归档文件写 links 没有意义，复跑 `apply --dry-run` 只会因为 `plan-20261123-006.json` 不存在而报错，所以 manifest 不再收录它。若论文侧恢复 live 006，把 id 加回 `thesis_link_patch` 并复跑即可（`validate_manifest` 只拒绝“roles 标 archived 却仍在 patch 里”的矛盾状态，恢复时同步改 `roles.thesis-006.plan_status`）。
+
+冲突规则：已存在同名 key 且值不同 → 报 `links.<key> 已存在且不同` 并退出 1，不覆盖；计划项文件不存在 → 报“计划项文件不存在”并退出 1（提示该计划已归档或改名）；先人工对齐再重跑。
 
 写入权限提示：本仓库 `.venv` 里的 python 写 `D:\毕业论文` 会被系统拒绝（`PermissionError: [Errno 13]`），而同一目录用 `C:\Anaconda\python.exe` 或 PowerShell 可写；论文会话在自己环境执行即可，无需改脚本。
 
@@ -114,11 +119,15 @@ python tools/apply_thesis_plan_links.py --root D:\毕业论文             # 写
 ## 6. 自检
 
 ```powershell
-python tools/check_thesis_sync.py --check          # 有论文数据：校验 hash/行数/列/方向表
-python tools/check_thesis_sync.py --check --json   # 机器可读
-python tools/apply_thesis_plan_links.py --root D:\毕业论文 --dry-run   # 论文侧 links 差异
+# 完整核对：面板 hash/行数/列/区间 + factor_def_v2.csv + 至少一份导出方向表 + 论文侧计划 links
+python tools/check_thesis_sync.py --check --data-root "D:\毕业论文\论文需要\data" --thesis-root D:\毕业论文
+python tools/check_thesis_sync.py --check --json   # 机器可读；与 --thesis-root 同用时是单一 envelope
+python tools/apply_thesis_plan_links.py --root D:\毕业论文 --dry-run   # 论文侧 links 差异（首行打印实际 plan id）
 pytest tests/test_thesis_sync.py -q                # 契约与文档一致性测试
 ```
 
-检查项：manifest 结构合法 → 面板 sha256 / 行数 / 列数 / 月份起止一致 → 12 个基础方向与 `factor_def_v2.csv` 一致 → 40 行方向表与导出 CSV 一致（多副本逐一比对，任一漂移即失败）→ 五个计划角色齐全、citable 与 not_citable 不交叠 → 交接文档覆盖全部条目标签。
-数据未挂载时输出 `unavailable`（退出码 2），这是环境事实，不是口径失败。
+检查项：manifest 结构合法 → 面板 sha256 / 行数 / 列数 / 只数 / 月份数 / 起止一致 → 12 个基础方向与 `factor_def_v2.csv` 一致 → 40 行方向表与导出 CSV 一致（多副本逐一比对，任一漂移即失败）→ 五个计划角色齐全、citable 与 not_citable 不交叠、`thesis_link_patch` 不指向已归档计划 → 交接文档覆盖全部条目标签。
+
+退出码（条件式）：`0` = 数据一致；**同时给了 `--thesis-root`** 时还要求论文侧 links 已齐全（只跑 `--data-root` 不核对 links，单个 `0` 不代表 links 状态）。`1` = 不一致、或计划 links 冲突 / 计划项已归档或改名 / **links 尚未写全**（`--thesis-root` 是校验而不是预演，`待写入` 也返回 1）。`2` = 论文数据未挂载（**仅当没给 `--data-root` 且 manifest 指向的面板也不存在**）。一旦显式给了 `--data-root`，就进入完整核对模式：面板、`factor_def_v2.csv`、导出方向表副本三者缺一即 `invalid`（退出 1），不会退化成“跳过”。
+
+`--json` 输出单个 JSON 对象：顶层固定为 `status` / `ok` / `errors` / `warnings` / `facts`，给了 `--thesis-root` 时再附加 `plan_links: {dry_run, error, patches}`（不给就没有这个键），stdout 可被 `json.loads` / `jq` 直接解析。manifest 缺 `thesis_link_patch` 时退出码为 1：文本模式在 stderr 打一行 `ERROR: ...`；`--json` 模式把错误放进 `plan_links.error`（stdout 仍是合法 JSON）。两种情况都不抛 traceback。
