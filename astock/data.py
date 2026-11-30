@@ -400,7 +400,7 @@ UNFETCHABLE_PERMANENT = "permanent"
 - ``transient``：网络抖动/限流/临时 5xx 等，补抓一次失败不代表没有数据；
   同一交易日内过了 TTL 就允许重试（避免盘中一次抖动把股票锁死一整天）。
 - ``permanent``：无行情数据/无权限/代码不存在/已退市，重拉也修不好；
-  当天不再请求，跨日由 ``built_day`` 闸门整份作废后重新尝试。
+  当天不再请求；跨日 ``_carry_unfetchable`` 不再携带该记录，重建后重新尝试。
 
 旧版 meta 只有日期形式的 ``attempted_at``、没有 ``failure_kind``：按
 ``permanent`` 处理，保持「当天不重复请求」的既有语义。
@@ -461,9 +461,10 @@ def _normalize_codes(codes: Iterable[str] | str | None) -> list[str]:
 def _now() -> pd.Timestamp:
     """本地当前时间；日期跟随 :func:`_today`，时分秒取墙钟。
 
-    日期取 ``_today()`` 是为了让测试/回放固定「今天」时，``attempted_at`` 与
-    TTL 判定仍与数据集 ``built_day`` 同一天；时分秒必须真实，否则无法表达
-    「同一天内过了 TTL」。测试可直接 patch 本函数固定时刻。
+    日期取 ``_today()`` 是为了让测试/回放固定「今天」时，``attempted_at``、
+    ``fetched_at_ts`` 与 TTL 判定仍落在同一个「今天」；时分秒必须真实，否则
+    无法表达「同一天内过了 TTL」或「收盘后数据已落定」。测试可直接 patch
+    本函数固定时刻。
     """
     wall = pd.Timestamp.now()
     return _today().normalize() + (wall - wall.normalize())
@@ -1295,6 +1296,13 @@ def _dataset_usable(
             continue
         if record.get("fetched_at") != today:
             return False
+        cache_meta = _read_meta(_cache_paths(code, adj)[1])
+        # 逐股缓存 meta 的复权基准被改写（即使 parquet 签名没变）也必须重建：
+        # 数据集里的价格是按构建时 base_factor/adj_base 解释的。
+        if cache_meta.get("base_factor") != record.get("base_factor"):
+            return False
+        if cache_meta.get("adj_base") != record.get("adj_base"):
+            return False
         signature = _file_signature(_cache_paths(code, adj)[0])
         if not signature:
             return False
@@ -1305,7 +1313,7 @@ def _dataset_usable(
             continue
         signature = _file_signature(_cache_paths(code, adj)[0])
         if signature is None:
-            # 从来就没有缓存文件（退市/代码不存在）：当天构建过就按 built_day 容忍；
+            # 从来就没有缓存文件（退市/代码不存在）：本次构建已确认的缺口按无签名容忍；
             # 一旦缓存出现，签名比对会失败并触发重建，把新代码纳入。
             if record.get("mtime_ns") is not None or record.get("size") is not None:
                 return False
@@ -1542,7 +1550,7 @@ def scan_daily(
         ``stale_end`` 缺口会针对该 code 补抓一次：抓到了就 ``meta.end`` 覆盖到
         ``end_eff``、下次扫描入集；抓不到（退市日早于请求 start、代码不存在、
         本来就没有缓存）则记为 ``unfetchable``，当天的后续扫描不再重拉、也不再
-        整池重建（跨日由 ``built_day`` 闸门整份作废后重新尝试；缓存文件被改写时
+        整池重建（跨日该记录不再被携带、重建后重新尝试；缓存文件被改写时
         立即重试）。同一天内的重建（缓存在别处被刷新、build 目录被另一进程清理）
         会携带当天已确认的 ``unfetchable`` 缺口，避免一只永久抓不到的代码把整池
         又降级回逐股 ``load_daily``。
@@ -1576,7 +1584,9 @@ def scan_daily(
         if not usable:
             scope = requested if requested is not None else _iter_cache_codes(adj)
             meta = build_daily_dataset(scope, start=_fmt(start_eff), end=end, adj=adj, unfetchable=carry)
-            usable = _dataset_usable(meta, adj, requested, start_eff, end_eff)
+            # refresh 明确要求绕过数据集：即使刚用本地缓存重建成功，也不能拿它
+            # 冒充「已强制重拉」的结果；下面会逐股 load_daily(refresh=True)。
+            usable = not refresh and _dataset_usable(meta, adj, requested, start_eff, end_eff)
         if usable:
             try:
                 frame = _scan_dataset(meta, adj, requested, start_eff, end_eff)
@@ -1592,7 +1602,7 @@ def scan_daily(
     # 只有「重拉也修不好」的缺口才抑制重拉；stale_end 必须补抓一次，否则一只
     # 昨日缓存的活跃股会永久缺席横截面（ADR-007 只容忍真的没有行）。补抓失败的
     # code 记成 unfetchable（attempted_at=当天），当天的后续扫描不再重复失败；
-    # 跨日重试由 _dataset_usable 的 built_day 闸门保证（整份 meta 作废后重建）。
+    # 跨日重试由 _carry_unfetchable 只携带当天记录保证（旧记录在重建后重新尝试）。
     known = {
         code: record
         for code, record in (meta.get("excluded") or {}).items()
@@ -1604,7 +1614,11 @@ def scan_daily(
         # 缺口记录原样交给调用方，覆盖度才能显示首次失败的真实原因（含 last_error）。
         gaps.update({code: dict(record) for code, record in known.items() if code not in present})
     candidates = requested if requested is not None else _iter_cache_codes(adj)
-    missing = [code for code in candidates if code not in present and (refresh or code not in known)]
+    if refresh:
+        # 强制刷新：所有候选代码都重拉，不被数据集命中或 known gap 短路。
+        missing = list(candidates)
+    else:
+        missing = [code for code in candidates if code not in present and code not in known]
 
     loaded: list[str] = []
     failed: dict[str, str] = {}
