@@ -1,0 +1,166 @@
+{
+  "id": "ho-20261201-010",
+  "role": "developer",
+  "kind": "initial",
+  "planItemId": "plan-20261128-003",
+  "threadId": null,
+  "sessionId": "",
+  "title": "plan-20261128-003 约束型组合层交付核验（已合并）",
+  "summary": "plan-20261128-003 的约束型组合层已于 2026-11-29 随 PR #60 合并到 main（merge 6fca9a467e734b1181353cb14caa1f5f546cc16b，CI run 46280771171 的 test/png-export 均 success）。本次会话核验实现与四条验收标准：组合输出含波动率目标、行业/市值档/beta 约束、单票上限、换手与成本；约束前后对比与 digest 可 replay；权重与净值同 run 落盘并由 UI 读取；无均值方差/风险平价优化器；35 个 PortfolioLayerTests 覆盖且 TopN 顺序不变。补跑目标/相关/全量测试与 ruff/mypy，全部通过，并补齐此前缺失的计划项证据与 developer handoff；本次未改动业务代码。",
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "组合输出含波动率目标：params.vol_target、volatility.scale、exposures.after.vol 与 status.vol_target 同块落盘；只向下缩放不加杠杆。",
+      "source": "任务描述；验收标准 1"
+    },
+    {
+      "id": "R2",
+      "text": "行业约束：单一行业权重不超过 industry_cap（默认 40%），约束触发项写入 constraints.binding/status；行业裁剪时接收方同时受小市值档剩余空间限制。",
+      "source": "任务描述；验收标准 1"
+    },
+    {
+      "id": "R3",
+      "text": "市值约束：按 total_mv 分档，小市值档总权重不超过 small_cap_cap（默认 30%），缺失市值显式记 unavailable 而不是静默放行。",
+      "source": "任务描述；验收标准 1"
+    },
+    {
+      "id": "R4",
+      "text": "beta 约束：组合 beta 目标区间 [beta_lo=0.80, beta_hi=1.20]，在高/低 beta 股票间平移权重；受单票/行业上限阻塞时标 relaxed 并解释，缺失 beta 不按 1.0 顶替。",
+      "source": "任务描述；验收标准 1"
+    },
+    {
+      "id": "R5",
+      "text": "单票上限：任一股票权重不超过 single_name_cap（默认 20%），裁剪后余额留现金并记录 cash 状态。",
+      "source": "任务描述；验收标准 1"
+    },
+    {
+      "id": "R6",
+      "text": "换手与成本：按单边换手上限 max_turnover（默认 30%）向上一批权重做凸组合，成本按 cost_bps（默认 10bp/单边）计；记录 basis、previous_run_id、previous_data_as_of、capped/forced_by_constraints。",
+      "source": "任务描述；验收标准 1"
+    },
+    {
+      "id": "R7",
+      "text": "约束前后对比可复现：同一 holdings/params/cov 生成 exposures.before/after、weights 与 digest；replay_portfolio 从落盘 inputs 复算得到相同 digest 与权重。",
+      "source": "验收标准 2"
+    },
+    {
+      "id": "R8",
+      "text": "权重与净值追溯到同一 run：build_run_portfolio 写入 run_id/data_as_of 并用同一批 weights 计算静态权重净值；_save 把 portfolio 写入同一推荐 JSON，UI load_portfolio 读取该 run 的块。",
+      "source": "验收标准 2"
+    },
+    {
+      "id": "R9",
+      "text": "不引入均值方差/风险平价优化器：等权起点 + 上限裁剪 + beta 平移 + 波动率缩放 + 换手混合；测试对 recommend.py 做 AST 断言，禁止 scipy/cvxpy/optimize/riskfolio。",
+      "source": "任务描述；验收标准 3"
+    },
+    {
+      "id": "R10",
+      "text": "有单测且不改变已有 TopN 排序：PortfolioLayerTests 35 用例覆盖约束、波动率、换手、replay、同一 run、降级与无优化器；weights 顺序与 rank 保持最终推荐列表顺序。",
+      "source": "验收标准 4"
+    },
+    {
+      "id": "R11",
+      "text": "与论文 003/005 协调：复用同一 panel/因子与推荐结果，不重跑论文实证；组合层只消费推荐 final_rows 与同一批日线。",
+      "source": "任务描述"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/recommend.py",
+      "summary": "约束型组合层：PortfolioParams 默认参数、单票/行业/小市值档裁剪、beta 带平移、波动率目标只降杠杆、换手混合与成本、exposures before/after、digest 与 replay_portfolio、静态权重净值、build_run_portfolio 同 run 落盘、_portfolio_markdown 视图；generate_recommendation 捕获组合失败写入 diagnostics 不阻断推荐。",
+      "commit": "4ecf5ed（后续修复 2a6aba6、d7cfbb5）"
+    },
+    {
+      "path": "astock/recommend_ui.py",
+      "summary": "组合视图装配：load_portfolio(run_id) 读取 recommend.portfolio_view_markdown，切换 run 时刷新，UI 不重算权重。",
+      "commit": "4ecf5ed"
+    },
+    {
+      "path": "tests/test_research_semantics.py",
+      "summary": "新增 PortfolioLayerTests 35 个用例：约束裁剪与留现金、beta 平移/relaxed、波动率目标、换手与成本、硬约束优先、旧持仓卖出、replay digest、TopN 顺序、缺失市值/beta/vol 降级、无优化器 AST 断言、同一 run 权重+净值+落盘+UI、协方差 NaN 复算、换手基准按 run_id、lookback 分离等。",
+      "commit": "4ecf5ed（后续修复 2a6aba6、d7cfbb5）"
+    }
+  ],
+  "tests": [
+    {
+      "command": ".\\\\.venv\\\\Scripts\\\\python.exe -m pytest tests/test_research_semantics.py::PortfolioLayerTests -q",
+      "result": "35 passed, 1 warning",
+      "passed": true,
+      "evidence": "14.55s；组合层 35 个用例全绿"
+    },
+    {
+      "command": ".\\\\.venv\\\\Scripts\\\\python.exe -m pytest tests/test_research_semantics.py -q",
+      "result": "109 passed, 1 warning",
+      "passed": true,
+      "evidence": "84.06s；研究语义全文件通过"
+    },
+    {
+      "command": ".\\\\.venv\\\\Scripts\\\\python.exe -m pytest tests/test_recommend.py tests/test_research_semantics.py tests/test_scheduler_ledger.py tests/test_backfill_ledger_contract.py -q",
+      "result": "151 passed, 1 warning",
+      "passed": true,
+      "evidence": "99.30s；推荐/台账/研究语义相关模块全绿"
+    },
+    {
+      "command": ".\\\\.venv\\\\Scripts\\\\python.exe -m pytest tests -q -m \"not png\"",
+      "result": "1248 passed, 3 skipped, 6 deselected, 52 subtests passed",
+      "passed": true,
+      "evidence": "317.68s；与 CI 相同的 png 排除口径，全量绿"
+    },
+    {
+      "command": ".\\\\.venv\\\\Scripts\\\\python.exe -m ruff check astock tests",
+      "result": "All checks passed!",
+      "passed": true,
+      "evidence": "与 CI lint 同口径"
+    },
+    {
+      "command": ".\\\\.venv\\\\Scripts\\\\python.exe -m mypy astock app.py",
+      "result": "Success: no issues found in 47 source files",
+      "passed": true,
+      "evidence": "与 CI type-check 同口径"
+    },
+    {
+      "command": "临时验收脚本：build_portfolio(8 只、行业/市值/beta/vol 混合) + replay_portfolio",
+      "result": "ACCEPTANCE_OK",
+      "passed": true,
+      "evidence": "输出含 constraints/weights/exposures.before/after/turnover/volatility/digest；digest=pf_70c3a5494ce0 与 replay 一致，权重顺序不变"
+    },
+    {
+      "command": "gh pr view 60 --json state,mergeCommit,statusCheckRollup",
+      "result": "MERGED; 6fca9a4; test=SUCCESS, png-export=SUCCESS",
+      "passed": true,
+      "evidence": "CI run 46280771171（2026-11-29）"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "GitHub CLI (gh) 读取 PR/CI",
+      "reason": "核对 PR #60 合并状态与 CI 结果；本机 gh 已登录，使用 C:\\Program Files\\GitHub CLI\\gh.exe 直接调用。",
+      "status": "granted"
+    },
+    {
+      "name": "文件写入（workspace-write/danger-full-access）",
+      "reason": "运行测试、写入 DevLoop 计划/handoff/日历记录；未申请沙箱提权。",
+      "status": "granted"
+    }
+  ],
+  "delivery": {
+    "branch": "feat/plan-20261128-003-portfolio（已合并；当前分支 feat/plan-20261128-005-agent-experience 含同一实现）",
+    "commit": "6fca9a467e734b1181353cb14caa1f5f546cc16b（merge）；实现 4ecf5ed；修复 2a6aba6、d7cfbb5",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/60",
+    "ci": "GitHub Actions run 46280771171：test success、png-export success",
+    "merge": "2026-11-29T16:05:56Z 合并到 main",
+    "status": "merged"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": null,
+  "next": "实现与验收均已闭环，无剩余开发项。后续论文 003/005 直接复用同一 panel/因子与 portfolio 块；复核时可用 replay_portfolio 对任意落盘 run 抽检 digest 与权重一致性。计划项可置 done/100。",
+  "createdAt": "2026-11-30T16:50:25.260Z",
+  "markdownPath": ".devloop/handoffs/ho-20261201-010.md"
+}

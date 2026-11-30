@@ -2,14 +2,14 @@
   "id": "plan-20261128-003",
   "title": "产品组合层：波动率目标、约束与成本",
   "description": "P1 组合层：在推荐结果之上做波动率目标、行业/市值/beta 约束、单票上限、换手与成本控制；先做约束型组合，不做均值方差/风险平价优化器。与论文 003/005 协调：使用同一 panel/因子，不重跑论文实证。",
-  "status": "todo",
+  "status": "done",
   "priority": "P1",
   "milestone": "ms-product",
   "owner": "human",
   "start": "2026-12-08",
   "due": "2026-12-12",
   "estimateH": 16,
-  "progress": 0,
+  "progress": 100,
   "acceptance": [
     "组合输出含波动率目标、行业/市值/beta 约束、单票上限与换手/成本",
     "约束前后对比可复现，权重与净值可追溯到同一 run",
@@ -34,8 +34,22 @@
     ],
     "fact_source": "docs/thesis_product_fact_source_v1.json",
     "handoff": "docs/AStockAgent_thesis_product_handoff_v1.md",
-    "sync_check": "tools/check_thesis_sync.py"
+    "sync_check": "tools/check_thesis_sync.py",
+    "test": [
+      "pytest tests/test_research_semantics.py::PortfolioLayerTests -q → 35 passed（14.55s）",
+      "pytest tests/test_research_semantics.py -q → 109 passed（84.06s）",
+      "pytest tests/test_recommend.py tests/test_research_semantics.py tests/test_scheduler_ledger.py tests/test_backfill_ledger_contract.py -q → 151 passed（99.30s）",
+      "pytest tests -q -m \"not png\" → 1248 passed, 3 skipped, 6 deselected, 52 subtests（317.68s）",
+      "ruff check astock tests → All checks passed",
+      "mypy astock app.py → Success: no issues in 47 source files",
+      "临时验收脚本 → ACCEPTANCE_OK, digest pf_70c3a5494ce0, replay 一致"
+    ],
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/60",
+    "commit": "6fca9a467e734b1181353cb14caa1f5f546cc16b",
+    "ci": "46280771171 (test success, png-export success)",
+    "delivery_handoff": "ho-20261201-010"
   },
   "createdAt": "2026-11-27T20:47:20.415Z",
-  "updatedAt": "2026-11-27T21:21:42.106Z"
+  "updatedAt": "2026-11-30T16:50:29.630Z",
+  "devSessionId": "session-d95a0ebd-76c3-4448-8161-a0089c7225a7"
 }
