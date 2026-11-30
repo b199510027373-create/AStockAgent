@@ -1710,7 +1710,11 @@ class PortfolioLayerTests(unittest.TestCase):
         ]
         with (
             patch.object(recommend, "_market_caps", return_value=({}, "unavailable")),
-            patch.object(recommend, "_previous_weights", return_value=(None, None, None)),
+            patch.object(
+                recommend,
+                "_previous_weights_detail",
+                return_value=(None, None, None, "missing", None),
+            ),
             patch.object(recommend, "_index_returns", return_value=None),
         ):
             block = recommend.build_run_portfolio(rows, daily_map, "2026-11-06", "rec_pf")
@@ -1884,7 +1888,11 @@ class PortfolioLayerTests(unittest.TestCase):
             patch.object(recommend, "_covariance", _fake_cov),
             patch.object(recommend, "_index_returns", _fake_index),
             patch.object(recommend, "_market_caps", return_value=({}, "unavailable")),
-            patch.object(recommend, "_previous_weights", return_value=(None, None, None)),
+            patch.object(
+                recommend,
+                "_previous_weights_detail",
+                return_value=(None, None, None, "missing", None),
+            ),
         ):
             block = recommend.build_run_portfolio(
                 rows,
@@ -1963,8 +1971,8 @@ class PortfolioLayerTests(unittest.TestCase):
             patch.object(recommend, "_index_returns", return_value=None),
             patch.object(
                 recommend,
-                "_previous_weights",
-                return_value=(previous, "rec_prev", "2026-11-05"),
+                "_previous_weights_detail",
+                return_value=(previous, "rec_prev", "2026-11-05", "ledger", None),
             ),
         ):
             block = recommend.build_run_portfolio(rows, daily_map, "2026-11-06", "rec_next")
@@ -2088,8 +2096,9 @@ class PortfolioLayerTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            # 回填批次：run_id 比当前批次大，但 source 明确是 backfill，必须跳过。
-            backfill_id = "rec_20990101T000000_backfill"
+            # 回填批次：run_id 落在 run_ids[1] 与当前批次之间，台账能选中，
+            # 必须由 source 过滤显式跳过；否则它会以 0.95 权重成为基准。
+            backfill_id = "rec_20260150T000000_backfill"
             backfill_path = Path(tmp) / "recommend_backfill.json"
             backfill_payload = {
                 "run_id": backfill_id,
@@ -2154,6 +2163,63 @@ class PortfolioLayerTests(unittest.TestCase):
         self.assertEqual(previous_run_id, old_id)
         self.assertEqual(previous_data_as_of, "2026-11-01")
         self.assertAlmostEqual(weights["000001.SZ"], 0.4, places=9)
+
+    def test_previous_weights_reports_missing_and_unavailable(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(recommend, "REC_DIR", Path(tmp)),
+            patch.object(ledger, "DB_PATH", Path(tmp) / "ledger.db"),
+        ):
+            missing = recommend._previous_weights_detail(
+                "rec_20261103T000000_current0"
+            )
+            self.assertEqual(missing[:3], (None, None, None))
+            self.assertEqual(missing[3], "missing")
+            self.assertIsNone(missing[4])
+            with patch.object(
+                recommend, "transaction", side_effect=RuntimeError("db locked")
+            ):
+                unavailable = recommend._previous_weights_detail(
+                    "rec_20261103T000000_current0"
+                )
+        self.assertEqual(unavailable[:3], (None, None, None))
+        self.assertEqual(unavailable[3], "unavailable")
+        self.assertIn("db locked", unavailable[4] or "")
+
+    def test_portfolio_markdown_distinguishes_missing_and_unavailable_basis(self):
+        holdings = [
+            {
+                "code": "000001.SZ",
+                "name": "股票一",
+                "industry": "银行",
+                "total_mv": 1e7,
+                "vol": 0.2,
+                "beta": 1.0,
+            },
+            {
+                "code": "000002.SZ",
+                "name": "股票二",
+                "industry": "医药",
+                "total_mv": 1e7,
+                "vol": 0.2,
+                "beta": 1.0,
+            },
+        ]
+        missing = recommend.build_portfolio(holdings, basis_source="missing")
+        missing_md = recommend._portfolio_markdown(missing)
+        self.assertIn("上一批次权重：无", missing_md)
+        self.assertNotIn("台账不可用", missing_md)
+        unavailable = recommend.build_portfolio(
+            holdings,
+            basis_source="unavailable",
+            basis_error="RuntimeError: db locked",
+        )
+        unavailable_md = recommend._portfolio_markdown(unavailable)
+        self.assertIn("上一批次权重：台账不可用", unavailable_md)
+        self.assertIn("RuntimeError: db locked", unavailable_md)
+        self.assertEqual(
+            unavailable["turnover"]["basis_error"], "RuntimeError: db locked"
+        )
 
     def _generate(self, *, fail_portfolio: bool):
         """跑一次真实 generate_recommendation：组合层成功/失败两条路径。"""
