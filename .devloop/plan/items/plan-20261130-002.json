@@ -27,33 +27,33 @@
     "plan-20261128-002"
   ],
   "links": {
-    "report": "docs/reports/daily_cache_compute_ic_profile_20261130.md",
-    "module": [
-      "data",
-      "factors"
-    ],
+    "branch": "feat/plan-20261128-005-agent-experience",
+    "ci": "PR #65 最新 run 46408562863（head d62dfc0）：test pass 3m11s、png-export pass 1m1s；前一 run 46407863446（f185be1）同样全绿",
+    "commit": "6d34dca (+ f185be1, d62dfc0 devloop 记录)",
     "files": [
       "astock/data.py",
       "astock/factors.py"
     ],
-    "branch": "feat/plan-20261128-005-agent-experience",
-    "commit": "6d34dca",
+    "module": [
+      "data",
+      "factors"
+    ],
     "pr": "https://github.com/b199510027373-create/AStockAgent/pull/65",
-    "ci": "PR #65 checks passed：test 2m30s、png-export 1m15s（run 46407863446）",
+    "report": "docs/reports/daily_cache_compute_ic_profile_20261130.md",
     "test": [
       "[6d34dca] python -m pytest tests/test_data_pit_events.py -k \"short_history or truncated or later_request\" -x -q -> 7 passed, 110 deselected, 1 warning (9.44s)",
       "[6d34dca] python -m pytest tests/test_data_pit_events.py tests/test_data_time_semantics.py tests/test_data_adj_caliber.py tests/test_factors_panel.py -q -> 207 passed, 22 subtests passed (112.83s)",
       "[6d34dca] python -m ruff check astock tests -> All checks passed",
       "[6d34dca] python -m mypy astock app.py -> Success: no issues found in 47 source files",
       "[fc244bb] python -m pytest tests/test_data_pit_events.py -k \"short_history or truncated\" -x -q -> 4 passed, 58 deselected (1.52s)",
-      "[fc244bb] python -m pytest tests/test_data_pit_events.py tests/test_data_time_semantics.py tests/test_data_adj_caliber.py tests/test_factors_panel.py -q -> 136 passed, 18 subtests passed (71.89s)",
-      "[41e626a] python -m pytest tests/test_data_pit_events.py -k \"short_history or truncated\" -q -> 8 passed, 67 deselected (3.79s)",
-      "[41e626a] python -m pytest tests/test_data_pit_events.py tests/test_data_time_semantics.py tests/test_data_adj_caliber.py tests/test_factors_panel.py -q -> 153 passed, 22 subtests passed (55.65s)",
-      "远端 CI：PR #65 test/png-export 均 pass（2026-11-30）",
+      "[fc244bb] 四文件相关全量 -> 136 passed, 18 subtests passed (71.89s)",
+      "[41e626a] 目标 short_history -> 8 passed, 67 deselected (3.79s)",
+      "[41e626a] 四文件相关全量 -> 153 passed, 22 subtests passed (55.65s)",
+      "远端 CI：PR #65 两次 run 均全绿（46407863446 / 46408562863）",
       "说明：fc244bb/41e626a 已被上游 rebase 移出主线，现行实现以 6d34dca 为准"
     ]
   },
   "createdAt": "2026-11-29T17:43:41.652Z",
-  "updatedAt": "2026-11-30T11:21:02.288Z",
+  "updatedAt": "2026-11-30T11:24:54.741Z",
   "devSessionId": "session-9c804ea6-118c-44b0-b7ce-23923f587013"
 }
