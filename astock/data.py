@@ -659,9 +659,10 @@ def _end_confirmed(meta: Mapping[str, Any], last_bar: Any, end_eff: Any) -> bool
     if requested_end is None or requested_end.normalize() < end_eff:
         return False
     checked = _parse_timestamp(meta.get("end_checked_on"))
-    # 若已按 ``end_eff`` 确认过，不必为了计算复核日再碰交易日历（周末/节假日
-    # 以及无 token 的测试环境都不应触发全局客户端）。
-    if checked is not None and checked.normalize() >= end_eff:
+    # 只允许「当天已复核」走快速路径；跨日必须继续走 recheck_day。
+    # 否则 D 收盘后写入的 end_checked_on=D 会让 D+1 盘前直接返回已确认，
+    # 漏掉数据源迟到补发的 D K 线。
+    if checked is not None and checked.normalize() >= _today().normalize():
         return True
     recheck_day = _last_open_or(_today(), _today())
     if checked is not None and checked.normalize() >= recheck_day:

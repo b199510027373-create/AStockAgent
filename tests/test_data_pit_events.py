@@ -1197,6 +1197,73 @@ class DailyDatasetTests(unittest.TestCase):
                 again = self.scan(start=self.START, end="2025-01-13")
         self.assertEqual(len(again), len(self.CODES) * 7)
 
+    def test_late_bar_after_recheck_is_refetched_next_open_day(self):
+        """D 收盘后复核仍无 bar 并写下 end_checked_on=D，D+1 迟到 K 线不得被跳过。"""
+        self.daily, self.factors = _universe_frames(self.CODES, days=6)
+        with self.env():
+            self.seed(end="2025-01-09")
+            for code in self.CODES:
+                _, meta_path = data._cache_paths(code, "qfq")
+                cache_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                cache_meta.update(
+                    {
+                        "end": "20250110",
+                        "fetched_at": "2025-01-10",
+                        "fetched_at_ts": "2025-01-10T17:00:00",
+                    }
+                )
+                meta_path.write_text(json.dumps(cache_meta, ensure_ascii=False), encoding="utf-8")
+            data._DAILY_MEM.clear()
+
+            # D 17:00 因起始窗口未覆盖而重拉，数据源仍无 D bar：
+            # 复核后应写下 end_checked_on=D。
+            client = FakeUniverseClient(self.daily, self.factors)
+            with (
+                patch.object(data, "_today", return_value=pd.Timestamp("2025-01-10")),
+                patch.object(data, "_now", return_value=pd.Timestamp("2025-01-10 17:00")),
+                patch.object(data, "last_completed_trade_date", return_value=pd.Timestamp("2025-01-10")),
+                patch.object(data, "get_client", return_value=client),
+            ):
+                for code in self.CODES:
+                    data.load_daily(code, start="2025-01-01", end="2025-01-10", adj="qfq", client=client)
+            for code in self.CODES:
+                _, meta_path = data._cache_paths(code, "qfq")
+                self.assertEqual(
+                    json.loads(meta_path.read_text(encoding="utf-8")).get("end_checked_on"),
+                    "2025-01-10",
+                )
+
+            # D+1 盘前数据源补发 D bar：end_checked_on=D 不能再被当成已完成。
+            self.daily, self.factors = _universe_frames(self.CODES, days=7)
+            client = FakeUniverseClient(self.daily, self.factors)
+            with (
+                patch.object(data, "_today", return_value=pd.Timestamp("2025-01-13")),
+                patch.object(data, "_now", return_value=pd.Timestamp("2025-01-13 08:00")),
+                patch.object(data, "last_completed_trade_date", return_value=pd.Timestamp("2025-01-10")),
+                patch.object(data, "get_client", return_value=client),
+                patch.object(data, "load_daily", wraps=data.load_daily) as load_spy,
+                patch.object(data, "_fetch_daily", wraps=data._fetch_daily) as fetch_spy,
+            ):
+                out = self.scan(start=self.START, end="2025-01-13")
+                refetched = [call.args[0] for call in load_spy.call_args_list]
+                fetched = [call.args[1] for call in fetch_spy.call_args_list]
+            self.assertEqual(sorted(refetched), sorted(self.CODES))
+            self.assertEqual(sorted(fetched), sorted(self.CODES))
+            self.assertEqual(pd.Timestamp(out["trade_date"].max()), pd.Timestamp("2025-01-10"))
+            self.assertTrue(data.dataset_status("qfq")["usable"])
+
+            # 同日第二次扫描不再请求。
+            with (
+                patch.object(data, "_today", return_value=pd.Timestamp("2025-01-13")),
+                patch.object(data, "_now", return_value=pd.Timestamp("2025-01-13 09:00")),
+                patch.object(data, "last_completed_trade_date", return_value=pd.Timestamp("2025-01-10")),
+                patch.object(data, "load_daily", side_effect=AssertionError("同日不应再次补抓")),
+                patch.object(data, "build_daily_dataset", side_effect=AssertionError("同日不应再重建")),
+                patch.object(data, "_fetch_daily", side_effect=AssertionError("同日不应再联网")),
+            ):
+                again = self.scan(start=self.START, end="2025-01-13")
+        self.assertEqual(len(again), len(self.CODES) * 7)
+
     def test_suspended_no_bar_recheck_once_per_day(self):
         """次日复核仍无 bar：记下 end_checked_on，当天后续扫描不再重复联网。"""
         with self.env():
@@ -1234,7 +1301,19 @@ class DailyDatasetTests(unittest.TestCase):
                 patch.object(data, "_fetch_daily", side_effect=AssertionError("同日不应再联网")),
             ):
                 again = self.scan(start=self.START, end="2025-01-13")
+
+            # D+2 仍请求历史 D：复核边界已过，不应再次重复请求。
+            with (
+                patch.object(data, "_today", return_value=pd.Timestamp("2025-01-14")),
+                patch.object(data, "_now", return_value=pd.Timestamp("2025-01-14 08:00")),
+                patch.object(data, "last_completed_trade_date", return_value=pd.Timestamp("2025-01-13")),
+                patch.object(data, "load_daily", side_effect=AssertionError("历史区间不应重复补抓")),
+                patch.object(data, "build_daily_dataset", side_effect=AssertionError("历史区间不应再重建")),
+                patch.object(data, "_fetch_daily", side_effect=AssertionError("历史区间不应再联网")),
+            ):
+                historical = self.scan(start=self.START, end="2025-01-10")
         self.assertEqual(len(again), len(self.CODES) * 6)
+        self.assertEqual(len(historical), len(self.CODES) * 6)
 
     def test_load_daily_reuses_across_day_when_cache_covers_completed_end(self):
         """load_daily 自身跨日复用：缓存已覆盖最近完成日时盘前零联网。"""
