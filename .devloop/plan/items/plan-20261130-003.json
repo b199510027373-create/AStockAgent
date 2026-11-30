@@ -1,0 +1,54 @@
+{
+  "id": "plan-20261130-003",
+  "title": "compute_ic 批量中性化与分位/单次 groupby 优化",
+  "description": "profile 显示 UI 默认 neutralize=True 时 compute_ic 10.8–13.3s，其中 _neutralize 6.22s（48%）：每个“日期×因子”重复构建设计矩阵并 lstsq（1463 次）。实现：按 (date, row-mask) 分组，同一掩码共享行业/规模设计矩阵，多列 RHS 一次 lstsq；禁止 11 因子共用共同样本（会改变逐因子样本）。同时把 11 次 groupby 合成一次、dropna 掩码复用；分位用 numpy（rank + np.quantile/np.bincount）绕开 pd.qcut + 小 groupby，并保留 Q1–Q5、Q5-Q1、单调性输出。目标默认 11–13s→约 5.5–7s（中性化省 3–4s + 分位/单次 groupby 省 2–3s），并保持 IC/分位/t/p 数值等价。",
+  "status": "in_review",
+  "priority": "P1",
+  "milestone": "ms-quality",
+  "owner": "human",
+  "start": null,
+  "due": null,
+  "estimateH": 6,
+  "progress": 95,
+  "acceptance": [
+    "按 (date,row-mask) 分组；不同缺失模式的因子不共用样本",
+    "与当前逐因子实现在 IC、分位均值（Q1–Q5、Q5-Q1）、t/p 上 1e-9 等价（缺失模式不同的测试面板）",
+    "默认 neutralize=True 从 11–13s 降到约 5.5–7s（中性化省 3–4s + 分位/单次 groupby 省 2–3s；同机同面板，记录命令/前后数值）",
+    "分位/桶均值输出列与顺序不变；neutralize=False 快路径保留",
+    "目标测试 + 相关全量测试 + mypy/ruff 全绿"
+  ],
+  "tags": [
+    "performance",
+    "factors",
+    "p1",
+    "after-profile"
+  ],
+  "deps": [
+    "plan-20261129-002",
+    "plan-20261128-002"
+  ],
+  "links": {
+    "branch": "feat/plan-20261128-005-agent-experience",
+    "commit": "a8f89bd",
+    "files": [
+      "astock/factors.py",
+      "tests/test_factors_panel.py"
+    ],
+    "module": [
+      "factors"
+    ],
+    "report": "docs/reports/daily_cache_compute_ic_profile_20261130.md",
+    "test": [
+      "python -m pytest tests/test_factors_panel.py -q => 12 passed, 1 warning in 22.81s（含 rebase 后 main 新增的薄横截面用例 + 本任务 3 组新测试）",
+      "python -m pytest tests/test_factors_panel.py tests/test_optimize.py tests/test_agent_chart_render.py -q => 90 passed",
+      "python -m pytest tests -q --deselect tests/test_ci_quality_gates.py::test_mypy_exclude_matches_frozen_ui_whitelist => 1108 passed, 3 skipped, 1 deselected（全绿）",
+      "python -m ruff check astock tests/test_factors_panel.py => All checks passed",
+      "python -m mypy astock tests/test_factors_panel.py => Success: no issues found in 47 source files",
+      "python .bench_tmp_quick.py（133 日期×49 代码×11 因子，min of 3）=> neutralize=True 0.767s（改前 12.569s）、False 0.657s（改前 8.517s）",
+      "等价性：混合缺失面板逐值对照（IC 序列/IC 均值与标准差/t/p/有效独立样本/Q1–Q5/Q5-Q1%/单调性/样本日数）由 test_compute_ic_matches_legacy_per_factor_implementation[True/False] 以 1e-9 守卫"
+    ]
+  },
+  "createdAt": "2026-11-29T17:43:41.726Z",
+  "updatedAt": "2026-11-30T01:20:25.638Z",
+  "devSessionId": "session-c6a885d9-e811-4225-9f2b-35dcd552bc93"
+}

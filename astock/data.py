@@ -530,6 +530,20 @@ def _is_calendar_unavailable(exc: TushareError) -> bool:
     return "未配置 TUSHARE_TOKEN" in text or "trade_cal 返回为空" in text
 
 
+def _last_open_or(end: Any, fallback: pd.Timestamp) -> pd.Timestamp:
+    """``last_open_date`` 的容错版本：日历不可用时返回 ``fallback``。
+
+    测试与无 token 环境不应为了判定缓存是否可用而触发全局 Tushare 客户端；
+    真实环境仍优先使用交易日历。
+    """
+    try:
+        return pd.Timestamp(last_open_date(end) or fallback).normalize()
+    except TushareError as exc:
+        if not _is_calendar_unavailable(exc):
+            raise
+        return pd.Timestamp(fallback).normalize()
+
+
 def _effective_end(end: Any) -> pd.Timestamp:
     """本次请求的有效截止交易日（数据集与逐股缓存共用同一口径）。
 
@@ -625,7 +639,7 @@ def _end_confirmed(meta: Mapping[str, Any], last_bar: Any, end_eff: Any) -> bool
     requested_end = _parse_timestamp(meta.get("end"))
     if requested_end is None or requested_end.normalize() < end_eff:
         return False
-    recheck_day = pd.Timestamp(last_open_date(_today()) or _today()).normalize()
+    recheck_day = _last_open_or(_today(), _today())
     checked = _parse_timestamp(meta.get("end_checked_on"))
     if checked is not None and checked.normalize() >= recheck_day:
         return True
@@ -2055,7 +2069,7 @@ def load_index_daily(
             and (
                 meta.get("fetched_at") == _today().strftime("%Y-%m-%d")
                 and cached["trade_date"].min() <= pd.Timestamp(start)
-                and cached["trade_date"].max() >= (last_open_date(end) or pd.Timestamp(end))
+                and cached["trade_date"].max() >= _last_open_or(end, pd.Timestamp(end))
             )
         ):
             cached = validate_bars(

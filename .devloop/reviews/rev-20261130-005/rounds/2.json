@@ -1,0 +1,19 @@
+{
+  "id": "rev-20261130-005-r2",
+  "threadId": "rev-20261130-005",
+  "roundNo": 2,
+  "scope": "full",
+  "scopeReason": "手动指定",
+  "status": "completed",
+  "verdict": "request_changes",
+  "summary": "第 2 轮评审结论：request_changes。上轮 3 个问题已按 aa0a7b5 的实现与新增测试核对为已修复：iss-mx2k1usq-c0169f（晚到 K 线次日复核）由 `_end_confirmed` 的 `end_checked_on` 与 `test_late_bar_after_settle_is_refetched_next_day_once`（tests/test_data_pit_events.py:1115-1164）覆盖；iss-mx2k1xsx-9ef611（load_daily 跨日复用）由 `test_load_daily_reuses_across_day_when_cache_covers_completed_end` 与 base_factor 变更用例（:1205-1249）覆盖；iss-mx2k20g0-ff9d56（周末/节假日）由 `test_weekend_scan_reuses_friday_dataset`、`test_holiday_scan_reuses_previous_trading_day_dataset`（:1251-1300）覆盖。开发声称 149 passed/4 subtests、194 passed/20 subtests、mypy/ruff 全绿；测试执行归开发，本轮只审充分性，未独立执行。\n\n本轮新增 1 个 P1（iss-mx2lom0b-76a7a8）：停牌股在周末/节假日仍按自然日逐日复核并联网。`_end_confirmed` 第 596/604 行拿 `end_checked_on`/confirmation day 与 `_today()` 比较；休市日 `_today()` 前进但最近开市日未变，导致周五 17:00 已确认无 bar 的停牌股在周六、周日、每个节假日各触发一次 `_fetch_daily`，违反验收 #1（周末/节假日零网络、零写盘）和 #4（known gap 不重复请求）；现有 weekend/holiday 测试只含活跃股，未覆盖停牌路径。修复方式：复核边界改用 `last_open_date(_today())`（或仅在 `_today()` 为开市日时复核），第 596 行改为 `checked >= recheck_day`、第 604 行改为 `confirmed >= recheck_day`，并在 weekend/holiday 用例加入“周五 17:00 已确认无 bar”的停牌股，断言零 load/零 fetch/签名与 `end_checked_on` 不变；再补节后首个交易日复核一次、同日第二次不请求。\n\n收口条件：由 plan-20261130-001 开发者在下一提交修复上述 P1，重跑目标两文件、四文件相关全量测试、mypy/ruff，并更新 links.test 的命令与结果；下一轮复审 openP0=0 且 openP1=0、verdict=approve 才算完全解决。GitHub 推送/PR/CI 仍受代理不可达影响，不作为本轮阻断项。",
+  "startedAt": "2026-11-30T01:32:29.898Z",
+  "finishedAt": "2026-11-30T01:39:59.802Z",
+  "rulesVersion": "v1.1",
+  "counts": {
+    "P0": 0,
+    "P1": 1,
+    "P2": 0,
+    "total": 1
+  }
+}

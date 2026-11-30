@@ -1,83 +1,53 @@
 # PR 评审：评审：跨日缓存新鲜度：end_eff 夹取与 dataset/load_daily 复用门禁
 
-> 自动生成于 2026-11-30T00:54:13.403Z；可直接转交开发会话。
+> 自动生成于 2026-11-30T01:39:59.802Z；可直接转交开发会话。
 
 ## 概览
 
 - 线程：`rev-20261130-005`
 - 计划项：`plan-20261130-001`
 - 分支：`—` → `main`
-- 轮次：第 1 轮（full）
+- 轮次：第 2 轮（full）
 - 结论：需要修改（request_changes）
 - 开发会话：`session-96db1cac-4a32-4c29-a7a3-908cdc7daa41`
-- 本轮问题：3（P0 0 / P1 2 / P2 1）
-- 线程未闭环：P0 0 / P1 2 / P2 1
+- 本轮问题：1（P0 0 / P1 1 / P2 0）
+- 线程未闭环：P0 0 / P1 3 / P2 1
 
 ## 本轮结论
 
-第 1 轮全量评审完成（针对 de83a06 的 astock/data.py + 两个测试文件，并核对 ADR-008/ADR-011、计划验收和 ho-20261130-032）。结论：request_changes（openP0=0，openP1=2，openP2=1）。
+第 2 轮评审结论：request_changes。上轮 3 个问题已按 aa0a7b5 的实现与新增测试核对为已修复：iss-mx2k1usq-c0169f（晚到 K 线次日复核）由 `_end_confirmed` 的 `end_checked_on` 与 `test_late_bar_after_settle_is_refetched_next_day_once`（tests/test_data_pit_events.py:1115-1164）覆盖；iss-mx2k1xsx-9ef611（load_daily 跨日复用）由 `test_load_daily_reuses_across_day_when_cache_covers_completed_end` 与 base_factor 变更用例（:1205-1249）覆盖；iss-mx2k20g0-ff9d56（周末/节假日）由 `test_weekend_scan_reuses_friday_dataset`、`test_holiday_scan_reuses_previous_trading_day_dataset`（:1251-1300）覆盖。开发声称 149 passed/4 subtests、194 passed/20 subtests、mypy/ruff 全绿；测试执行归开发，本轮只审充分性，未独立执行。
 
-必须由 plan-20261130-001 的开发者修复：
-1) P1 正确性：`_end_confirmed`/`_fetched_after_settle` 在 16:40 落定后把“无当日 bar”永久当成停牌；若数据源 16:40 后才发布当日 K 线，缓存/数据集到次日盘前仍复用，不会补抓，违反验收 #3。请按 issue iss-mx2k1usq-c0169f 二选一：增加“落定后无 bar 的代码在下一交易日首次扫描复核一次/接入停牌日历”，或明确修改验收 #3 的 SLA 并写文档；同时补“17:00 无 bar、次日 08:00 到达”的回归测试。
-2) P1 测试充分性：盘前测试把 `load_daily` 整体 patch 成 AssertionError，R2 的 load_daily 跨日复用没有直接测试；现有 load_daily 测试只用显式历史 end 且同一天。请按 iss-mx2k1xsx-9ef611 增加直接调用 `load_daily(start, end=今天)` 的盘前零网络测试，以及 base_factor 变化时必须重拉的断言。
-3) P2 提示：验收 #1 的周末/节假日仍用周一 + patch `last_completed_trade_date` 代替真实日历；建议按 iss-mx2k20g0-ff9d56 参数化周六/周日/节假日，验证 `_effective_end` 落在最近交易日且零网络、零写盘。
+本轮新增 1 个 P1（iss-mx2lom0b-76a7a8）：停牌股在周末/节假日仍按自然日逐日复核并联网。`_end_confirmed` 第 596/604 行拿 `end_checked_on`/confirmation day 与 `_today()` 比较；休市日 `_today()` 前进但最近开市日未变，导致周五 17:00 已确认无 bar 的停牌股在周六、周日、每个节假日各触发一次 `_fetch_daily`，违反验收 #1（周末/节假日零网络、零写盘）和 #4（known gap 不重复请求）；现有 weekend/holiday 测试只含活跃股，未覆盖停牌路径。修复方式：复核边界改用 `last_open_date(_today())`（或仅在 `_today()` 为开市日时复核），第 596 行改为 `checked >= recheck_day`、第 604 行改为 `confirmed >= recheck_day`，并在 weekend/holiday 用例加入“周五 17:00 已确认无 bar”的停牌股，断言零 load/零 fetch/签名与 `end_checked_on` 不变；再补节后首个交易日复核一次、同日第二次不请求。
 
-验证与收口条件：开发者完成上述 P1（P2 可选但建议一并补）后，在最终提交上重跑 `tests/test_data_pit_events.py tests/test_data_time_semantics.py`、四文件相关全量测试以及 mypy/ruff，并把新命令/结果写入 links.test；随后进入下一轮复审。只有下一轮 openP0=0 且 openP1=0、verdict=approve 时，本计划才算完全解决。当前分支 HEAD 已前进到 e13c510（factors 性能改动，属于其他计划），不在本次 plan-20261130-001 的评审范围；本结论只针对 de83a06 的跨日缓存改动。GitHub 推送/PR/CI 因代理不可达暂缓，不作为本轮阻断项。
+收口条件：由 plan-20261130-001 开发者在下一提交修复上述 P1，重跑目标两文件、四文件相关全量测试、mypy/ruff，并更新 links.test 的命令与结果；下一轮复审 openP0=0 且 openP1=0、verdict=approve 才算完全解决。GitHub 推送/PR/CI 仍受代理不可达影响，不作为本轮阻断项。
 
 ## 本轮问题
 
-### P1 · 落定后无当日 bar 被永久视为停牌，收盘后迟到的 K 线不会补抓
+### P1 · 停牌股在周末/节假日仍按日历日逐日复核并联网，违反零网络与 known gap 不重复请求
 
-- 位置：`astock/data.py:444-458, 941, 986-995, 1137, 1287, 1318`
+- 位置：`astock/data.py:596-604, 1251-1300`
 - 状态：未闭环
-- 置信度：0.72
+- 置信度：0.86
 
 **证据**
 
-`_end_confirmed` 在 `last_bar < end_eff` 时只要求 `meta.end >= end_eff` 且 `_fetched_after_settle` 为真；`_fetched_after_settle` 对 `fetched_at_ts >= settle`（默认 16:40）直接返回 True。于是 17:00 抓取但数据源尚未发布当日 bar 的缓存会被判定为“当天就是没有 bar”，`build_daily_dataset` 以 `end_confirmed=True` 入集，`_dataset_usable` 第 1287/1318 行继续信任该标记；次日盘前 `end_eff` 仍是同一交易日，不会重拉，直到下一次 15:00 后 `end_eff` 前进才可能补抓。`tests/test_data_pit_events.py:910-921` 的 `test_stale_last_bar_from_fresh_cache_is_included` 甚至在 17:00 场景断言“不该联网重拉”，把该行为固定下来。若 Tushare 在 16:40 之后才发布当日日线，验收 #3“收盘后新 K 线出现时必须补抓”不成立，面板会缺当日 bar 一整天。
+`_end_confirmed` 的“下一交易日复核”实际按自然日判断：第 596 行只认 `end_checked_on == _today()`，第 604 行要求 `_confirmation_day(meta) >= _today()`。对停牌股（last_bar < end_eff，周五 17:00 已确认无 bar），周六/周日/节假日时 `_today()` 是休市日，而 confirmation_day/end_checked_on 仍是周五，因此 `_end_confirmed` 返回 False。`_dataset_usable`（约 :1481）随即把该数据集判为不可用，`scan_daily` 重建后把 stale_end 代码列入 missing（:1800），`load_daily` 因 `cache_ok` 为 False 且 stale_no_bar 为 True 触发 `_fetch_daily`。结果是停牌股在周六、周日以及每个节假日各联网一次并写 `end_checked_on`，而验收 #1 要求“周末/节假日首次扫描零网络、零写盘”，验收 #4 要求“停牌等 known gap 不重复请求”。新增的 `test_weekend_scan_reuses_friday_dataset`（tests/test_data_pit_events.py:1251-1273）和 `test_holiday_scan_reuses_previous_trading_day_dataset`（:1275-1300）只用有 bar 的活跃股，未覆盖该路径，所以测试全绿也发现不了。周五 17:00 的缓存若在周六被复核，还会把 `end_checked_on` 写成周六；周日、节假日继续失效，形成逐日请求。
 
 **建议**
 
-请二选一并在代码/验收中明确：(a) 对“落定后仍无 bar”的代码在下一交易日首次扫描强制复核一次（仍保持同一天停牌不重复请求），或接入停牌/退市日历把 known gap 与迟到数据区分开，并新增“17:00 无 bar、次日 08:00 数据到达必须补抓”的回归测试；(b) 若产品接受 16:40 后到达的数据要等到下一交易日 15:00 后才入集，则修改验收 #3 的措辞并在文档写明该 SLA。当前实现不能直接声称满足 #3。
+把复核边界从自然日改为“最近开市日”：在 `_end_confirmed` 中计算 `recheck_day = last_open_date(_today())`（或仅在 `_today()` 本身为开市日时才允许复核），第 596 行改为 `checked.normalize() >= recheck_day.normalize()`，第 604 行改为 `confirmed.normalize() >= recheck_day.normalize()`；这样周六/周日/节假日沿用周五的确认，下一开市日（周一或节后首个交易日）才复核一次。补回归：在 weekend/holiday 测试的股票池中加入一只“周五 17:00 已确认无 bar”的停牌股，断言 `load_daily`/`_fetch_daily`/`build_daily_dataset` 均不被调用、缓存签名和 `end_checked_on` 不变；再补“节后首个交易日复核一次、同日第二次扫描不再请求”的用例。完成后在最终提交重跑目标测试、四文件相关全量测试、mypy/ruff，并更新 links.test。当前 `_end_confirmed` docstring（:585-587）说“下一交易日首次扫描”但实现是自然日，也需要同步修正。
 
-### P1 · load_daily 跨日复用没有直接回归测试，盘前测试把该路径整体 patch 掉了
+## 历史未闭环问题
 
-- 位置：`tests/test_data_pit_events.py:87-105, 924-951`
-- 状态：未闭环
-- 置信度：0.85
-
-**证据**
-
-验收 #1 的场景测试 `test_premarket_scan_reuses_completed_dataset_without_network_or_write` 把 `data.load_daily` 直接 patch 成 AssertionError（tests/test_data_pit_events.py:937），只验证了 dataset 复用路径；一旦 dataset 不可用，`load_daily` 自身的跨日缓存复用（data.py:908-945 的 end_eff 夹取、covers、_end_confirmed、_cache_base_valid、切片）没有任何新增测试覆盖。唯一直接测 load_daily 磁盘缓存的是 `test_load_daily_disk_cache_avoids_second_fetch`（tests/test_data_pit_events.py:87-105），但它用显式历史 end=2025-01-06 且同一天调用，既不走 `_effective_end` 的盘前夹取，也不验证“meta.end=昨日、请求 end=今日”的跨日复用。计划 R2 是本次核心改动，现有测试无法防止该路径回退。
-
-**建议**
-
-补一条直接针对 `data.load_daily` 的跨日回归：先 seed 到 2025-01-10 17:00，再 patch `_today=2025-01-13`、`_now=2025-01-13 01:00`、`last_completed_trade_date=2025-01-10`，把 `_fetch_daily`/`get_client` patch 成 AssertionError，调用 `data.load_daily(code, start="2025-01-02", end="2025-01-13")`，断言无网络、最大 trade_date=2025-01-10、缓存文件签名未变；再补一条 base_factor 被改写时同一调用必须重新拉取的断言。这样 R2 与验收 #1 才有直接证据。
-
-### P2 · 周末/节假日首次扫描仍缺真实日历回归，现有测试用周一 + patch 替代
-
-- 位置：`tests/test_data_pit_events.py:924-951`
-- 状态：未闭环
-- 置信度：0.7
-
-**证据**
-
-验收 #1 明确写了“盘前/周末/节假日”，但新增的盘前测试把 `_today` 固定在 2025-01-13（周一）并把 `last_completed_trade_date` 直接 patch 成 2025-01-10（tests/test_data_pit_events.py:934-936），没有让 `_effective_end` 走真实的周末/节假日日历分支；同测试只额外断言了 `_effective_end("2025-01-06")` 这个显式历史日期（第 943 行）。也就是说，`last_completed_trade_date` 在周六/周日/节假日上的返回值、以及 `_effective_end(end=今天)` 对非交易日的夹取，都没有在本次目标测试中验证。若该函数在节假日边界出错，盘前零网络会退化成全量补抓，而现有测试仍会通过。
-
-**建议**
-
-把盘前测试参数化或复制三份：`_today` 分别取周六（2025-01-11）、周日（2025-01-12）和春节/国庆节假日，使用真实交易日历或按日历返回 Friday 的 stub，调用 `scan_daily(start=..., end=今天)`，断言 `_effective_end` 落在最近交易日、`load_daily`/`build_daily_dataset`/`_fetch_daily` 均未调用、缓存与数据集签名不变。这样验收 #1 的三种时点各有直接证据。
+- P1 · 落定后无当日 bar 被永久视为停牌，收盘后迟到的 K 线不会补抓 · `astock/data.py:444-458, 941, 986-995, 1137, 1287, 1318`（第 1 轮）
+- P1 · load_daily 跨日复用没有直接回归测试，盘前测试把该路径整体 patch 掉了 · `tests/test_data_pit_events.py:87-105, 924-951`（第 1 轮）
+- P2 · 周末/节假日首次扫描仍缺真实日历回归，现有测试用周一 + patch 替代 · `tests/test_data_pit_events.py:924-951`（第 1 轮）
 
 ## 变更文件
 
-- `.bench-tmp/oracle_old.pkl`
-- `.bench-tmp/panel_complete.pkl`
-- `.bench-tmp/panel_mixed.pkl`
-- `.bench_tmp_bench.py`
-- `.bench_tmp_debug.py`
-- `.bench_tmp_probe2.py`
+- `.bench_tmp_quick.py`
 - `.bench_tmp_script.py`
-- `.bench_tmp_verify.py`
+- `.coveragerc`
 - `.probe-root.txt`
 - `.thesis_compose_out/config.yaml`
 - `.thesis_compose_out/decay.csv`
@@ -139,33 +109,46 @@
 - `.tmp-run-full.txt`
 - `.tmp-run-pit.txt`
 - `.tmp-run-scheduler.txt`
+- `.wt-check-003/`
 - `Del.bat`
+- `README.md`
 - `__probe.txt`
 - `__probe2.txt`
 - `__w.tmp`
 - `astock/agent/chat.py`
+- `astock/agent/tools/market_tools.py`
 - `astock/agent_chat_ui.py`
 - `astock/data.py`
 - `astock/events.py`
 - `astock/factor_ui.py`
 - `astock/factors.py`
+- `astock/jobs.py`
 - `astock/ledger.py`
 - `astock/recommend.py`
 - `astock/recommend_ui.py`
+- `astock/scheduler.py`
 - `astock/scoring.py`
 - `astock/thesis_sync.py`
+- `astock/tushare_client.py`
+- `astock/use_cases.py`
 - `docs/AStockAgent_CI_work_calendar.md`
 - `docs/AStockAgent_architecture_v1.3.md`
 - `docs/AStockAgent_development_status_2026-11-08.md`
+- `docs/AStockAgent_live_sample_review.md`
+- `docs/AStockAgent_product_snapshot_v1.3.md`
+- `docs/AStockAgent_research_conclusions_v1.3.md`
 - `docs/AStockAgent_scheduler_5d_acceptance_2026-11-27.md`
 - `docs/AStockAgent_thesis_product_handoff_v1.md`
 - `docs/calibration/event_labels_v1.csv`
+- `docs/calibration/ranking_comparison_v1.json`
 - `docs/reports/daily_cache_compute_ic_profile_20261130.md`
 - `docs/reports/event_scoring_calibration_20261128.md`
 - `docs/thesis_product_fact_source_v1.json`
 - `font_test.docx`
 - `tests/test_agent_chat.py`
+- `tests/test_agent_runtime.py`
 - `tests/test_ci_quality_gates.py`
+- `tests/test_contracts.py`
 - `tests/test_data_adj_caliber.py`
 - `tests/test_data_pit_events.py`
 - `tests/test_data_time_semantics.py`
@@ -187,16 +170,10 @@
 - `thesis_compose_src/finalize_v2.py`
 - `thesis_compose_src/requirements.txt`
 - `thesis_compose_src/tests/test_compose.py`
-- `tmpjoiw_ii_`
-- `tmpzpp6mnqi`
+- `tools/__init__.py`
 - `tools/apply_thesis_plan_links.py`
 - `tools/check_thesis_sync.py`
-- `warning: in the working copy of '.devloop/calendar/2026-11.json', LF will be replaced by CRLF the next time Git touches it`
-- `warning: in the working copy of '.devloop/calendar/2026-12.json', LF will be replaced by CRLF the next time Git touches it`
-- `warning: in the working copy of '.devloop/calendar/2027-01.json', LF will be replaced by CRLF the next time Git touches it`
-- `warning: in the working copy of '.devloop/plan/items/plan-20261103-014.json', LF will be replaced by CRLF the next time Git touches it`
-- `warning: in the working copy of '.devloop/worklog/2026-11.jsonl', LF will be replaced by CRLF the next time Git touches it`
-- `warning: in the working copy of 'astock/recommend.py', LF will be replaced by CRLF the next time Git touches it`
+- `tools/data_health.py`
 
 ## 交给开发会话
 
