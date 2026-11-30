@@ -1061,7 +1061,8 @@ def load_daily(
 
     # 当前最近完成日的「无 bar 确认」只对确认当天有效；内存缓存必须按天失效，
     # 否则次日盘前会直接命中昨天 17:00 记住的结果，绕过磁盘复核。
-    completed = last_completed_trade_date(_now())
+    # 显式 client（测试/注入）不应触发全局交易日历；交易日历只在默认生产路径加载。
+    completed = last_completed_trade_date(_now()) if client is None else None
     horizon = pd.Timestamp(completed).normalize() if completed is not None else _today().normalize()
     mem_marker = _fmt(_today()) if end_eff >= horizon else ""
     mem_key = (ts_code, adj or "raw", f"{_fmt(start_eff)}-{_fmt(end_eff)}:{mem_marker}")
