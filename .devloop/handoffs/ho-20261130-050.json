@@ -1,0 +1,133 @@
+{
+  "id": "ho-20261130-050",
+  "role": "developer",
+  "kind": "update",
+  "planItemId": "plan-20261130-002",
+  "threadId": null,
+  "sessionId": "",
+  "title": "短缓存静默短历史：short_history 诊断与截断缓存回归",
+  "summary": "复审 rev-20261130-004 第 2 轮（request_changes 唯一原因为台账未闭环 + 1 条 P2）处理完成：从 fc244bb 取回并适配 test_run_factor_ic_keeps_short_history_in_coverage（35ccd97），4 条 issue 全部回填 feedback=fixed（3 条引 6d34dca，1 条引 35ccd97）；本地目标/相关全量 208 passed、ruff/mypy 全绿。计划项回 in_review 98%，等待 reviewer targeted 轮复核并关闭 issue。相对上一份交付的修改痕迹：新增 35ccd97（tests/test_factors_panel.py 恢复 short_history 覆盖度断言）；plan links 更新（ci/commit/test 追加 [35ccd97] 证据）；calendar 一条 test 记录；issue JSON feedback/feedbackHistory 回填。",
+  "requirements": [
+    {
+      "id": "R-REV-P2-4",
+      "text": "复审第 2 轮 P2：run_factor_ic 的 short_history 透传与覆盖度「短历史」行在 rebase 后失去测试，需从 fc244bb 取回或用例端到端覆盖，跑 pytest tests/test_factors_panel.py 并回写证据",
+      "source": "rev-20261130-004-r2 / iss-mx3825yj-1d3238"
+    },
+    {
+      "id": "R-REV-FEEDBACK",
+      "text": "为 rev-20261130-004 的 4 条 issue 回填 feedback：option=fixed、verdict=good、effective=true、comment 引用提交与用例名，status 改 fixed，供 reviewer 开 targeted 轮复核",
+      "source": "rev-20261130-004-r2 未闭环项"
+    },
+    {
+      "id": "AC-3",
+      "text": "截断缓存回归测试覆盖 build_daily_dataset + load_daily_panel/run_factor_ic",
+      "source": "plan-20261130-002 验收标准"
+    },
+    {
+      "id": "AC-4",
+      "text": "完整缓存路径行为与性能不回退；目标测试 + 相关全量测试 + mypy/ruff 全绿",
+      "source": "plan-20261130-002 验收标准"
+    }
+  ],
+  "changes": [
+    {
+      "path": "tests/test_factors_panel.py",
+      "summary": "恢复 test_run_factor_ic_keeps_short_history_in_coverage（332-386）：fake load_daily_panel 注入 coverage[\"short_history\"]，fake compute_ic 捕获 coverage，断言 result.coverage 保留、coverage_frames 出现「短历史」行且含 code/cache_start",
+      "commit": "35ccd97"
+    },
+    {
+      "path": ".devloop/reviews/rev-20261130-004/issues/iss-mx2jsima-b76087.json",
+      "summary": "feedback=fixed（6d34dca + test_verified_short_history_is_degraded_not_refetched）",
+      "commit": "本次记录提交"
+    },
+    {
+      "path": ".devloop/reviews/rev-20261130-004/issues/iss-mx2jsinq-2a7786.json",
+      "summary": "feedback=fixed（6d34dca + test_resolved_short_history_survives_dataset_rebuild_failure）",
+      "commit": "本次记录提交"
+    },
+    {
+      "path": ".devloop/reviews/rev-20261130-004/issues/iss-mx2jsip4-d82183.json",
+      "summary": "feedback=fixed（6d34dca + test_short_history_failure_context_survives_second_scan）",
+      "commit": "本次记录提交"
+    },
+    {
+      "path": ".devloop/reviews/rev-20261130-004/issues/iss-mx3825yj-1d3238.json",
+      "summary": "feedback=fixed（35ccd97 + test_run_factor_ic_keeps_short_history_in_coverage）",
+      "commit": "本次记录提交"
+    },
+    {
+      "path": ".devloop/plan/items/plan-20261130-002.json",
+      "summary": "status=in_review、progress=98、links.test 追加 [35ccd97] 两条证据与 CI 说明",
+      "commit": "本次记录提交"
+    },
+    {
+      "path": ".devloop/calendar/2026-11.json",
+      "summary": "worklog log-1796040845835-3e1c1e（test，45min）",
+      "commit": "本次记录提交"
+    }
+  ],
+  "tests": [
+    {
+      "command": "python -m pytest tests/test_factors_panel.py -q",
+      "result": "16 passed in 26.99s",
+      "passed": true,
+      "evidence": "含恢复的 test_run_factor_ic_keeps_short_history_in_coverage"
+    },
+    {
+      "command": "python -m pytest tests/test_data_pit_events.py tests/test_data_time_semantics.py tests/test_data_adj_caliber.py tests/test_factors_panel.py -q",
+      "result": "208 passed, 22 subtests passed in 123.93s",
+      "passed": true,
+      "evidence": "35ccd97 工作区"
+    },
+    {
+      "command": "python -m ruff check astock tests",
+      "result": "All checks passed!",
+      "passed": true,
+      "evidence": "35ccd97 工作区"
+    },
+    {
+      "command": "python -m mypy astock app.py",
+      "result": "Success: no issues found in 47 source files",
+      "passed": true,
+      "evidence": "35ccd97 工作区"
+    },
+    {
+      "command": "gh run list / gh pr checks（35ccd97 新 head）",
+      "result": "待推送后运行",
+      "passed": false,
+      "evidence": "本地提交已建，推送与 CI 结果以 PR #65 最新 run 为准"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "push / CI 观察",
+      "reason": "35ccd97 与记录提交需推送到 PR #65 分支并等待 CI",
+      "status": "granted"
+    },
+    {
+      "name": "reviewer targeted 复核",
+      "reason": "台账已闭环，需 reviewer 开 targeted 轮 approve 并关闭 4 条 issue",
+      "status": "needed"
+    }
+  ],
+  "delivery": {
+    "branch": "feat/plan-20261128-005-agent-experience",
+    "commit": "35ccd97（+ 本次 .devloop 记录提交）",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/65",
+    "ci": "此前 head 全绿；35ccd97 推送后以最新 run 为准",
+    "merge": "未合并",
+    "status": "pr-open"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261130-044",
+  "next": "1) 推送 35ccd97 与记录提交，确认 PR #65 最新 head 的 test/png-export 全绿并回写 links.ci；2) reviewer 对 rev-20261130-004 开 targeted 轮复核台账（4 条 fixed）并 approve；3) 合并 PR #65 后把计划项置 done。",
+  "createdAt": "2026-11-30T12:14:16.122Z",
+  "markdownPath": ".devloop/handoffs/ho-20261130-050.md"
+}

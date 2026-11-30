@@ -1,0 +1,33 @@
+{
+  "id": "iss-mx3825yj-1d3238",
+  "threadId": "rev-20261130-004",
+  "roundNo": 2,
+  "severity": "P2",
+  "category": "test",
+  "file": "tests/test_factors_panel.py",
+  "lines": "264-280",
+  "title": "run_factor_ic 的 short_history 透传与覆盖度「短历史」行在 rebase 后失去测试",
+  "evidence": "当前 tests/test_factors_panel.py 全文没有 short_history / 短历史 断言；coverage_frames 只在 :264、:280 被调用（test_compute_ic_reports_coverage_summary_and_per_factor_columns / thin cross section），未注入 short_history。fc244bb 的 tests/test_factors_panel.py 确有 test_run_factor_ic_keeps_short_history_in_coverage（断言 result.coverage[\"short_history\"] 保留、compute_ic 捕获一致、coverage_frames 出现「短历史」行且含 code/cache_start），rebase 到 6d34dca 时该文件被 main 版本整体覆盖，用例丢失；astock/factors.py:534-546 的覆盖度「短历史」行、:642-647 的 coverage.update（不覆盖 short_history）因此没有回归保护，交付的 207 passed 不含该断言。A3 的 build+load_daily_panel 路径已由 7 个数据测试覆盖，故本条按 P2 提示、不阻断。",
+  "suggestion": "从 fc244bb 取回 test_run_factor_ic_keeps_short_history_in_coverage（fake load_daily_panel 往 coverage 注入 short_history、fake compute_ic 捕获 coverage，断言 result.coverage[\"short_history\"] == [short]、coverage_frames 的「短历史」行含 code 与 cache_start），或补一个 truncate_cache → 真实 load_daily_panel → run_factor_ic 的端到端断言；跑 `pytest tests/test_factors_panel.py -q` 并把结果写回 planItem.links.test / handoff。修复后 CI 需在 PR #65 新 head 重跑。",
+  "confidence": 0.9,
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "35ccd97 从 fc244bb 取回并适配 test_run_factor_ic_keeps_short_history_in_coverage（tests/test_factors_panel.py:332-386）：fake load_daily_panel 注入 coverage[\"short_history\"]，fake compute_ic 捕获 coverage，断言 result.coverage 保留该记录、coverage_frames 出现「短历史」行且含 000001.SZ/20241101。tests/test_factors_panel.py 16 passed；四文件相关全量 208 passed（含本用例）；ruff/mypy 绿。",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T12:13:30.000Z"
+  },
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "35ccd97 从 fc244bb 取回并适配 test_run_factor_ic_keeps_short_history_in_coverage（tests/test_factors_panel.py:332-386）：fake load_daily_panel 注入 coverage[\"short_history\"]，fake compute_ic 捕获 coverage，断言 result.coverage 保留该记录、coverage_frames 出现「短历史」行且含 000001.SZ/20241101。tests/test_factors_panel.py 16 passed；四文件相关全量 208 passed（含本用例）；ruff/mypy 绿。",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T12:13:30.000Z"
+    }
+  ],
+  "createdAt": "2026-11-30T12:06:03.691Z"
+}

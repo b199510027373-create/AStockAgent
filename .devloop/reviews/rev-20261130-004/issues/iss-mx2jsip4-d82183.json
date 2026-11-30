@@ -10,7 +10,24 @@
   "evidence": "补抓失败后重建数据集，build_daily_dataset 对 `code in failed` 写 `excluded[code] = _unfetchable_record(...)`（1099-1103），该记录只有 last_error/failure_kind/attempted_at/TTL/签名，没有 cache_start/requested_start/gap_days，reason 也不是 short_history；_short_history_records 只认 reason == short_history 的 excluded（1028-1041）。所以第一次 load_daily_panel 能看到 dropped（test_short_history_refetch_failure_is_explicit_in_coverage 已覆盖），但第二次调用时（unfetchable 在 TTL 内被 _carry_unfetchable 携带、不会重抓）coverage[\"short_history\"] 为空，dropped 原因退化为 _panel_coverage 的兜底「扫描无数据或未加载到日线」（1733-1758），排障无法区分「短历史补抓失败」和普通缺数据，AC-2「补抓失败则显式降级并在 coverage 中可见」在后续扫描中失效。",
   "suggestion": "_merge_unfetchable/_unfetchable_record 为 short_history 补抓失败保留上下文：build_daily_dataset 的 failed 分支若上一版 excluded 里该 code 是 short_history，就把 cache_start/requested_start/gap_days 带进 unfetchable 记录并置 short_history=True；_short_history_records 对带该标记的 unfetchable 返回 status=\"dropped\"、last_error=记录里的 last_error。补一例连续两次 load_daily_panel（FailingClient），断言第二次 coverage[\"short_history\"] 仍含该 code 且 dropped 原因含「连接超时」。",
   "confidence": 0.75,
-  "status": "open",
-  "feedback": null,
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "6d34dca：_unfetchable_record 复制 cache_start/requested_start/gap_days，_short_history_records 将带上下文的 unfetchable 归为 dropped，_panel_coverage 的 dropped 原因回落到短历史 reason。回归 test_short_history_failure_context_survives_second_scan（tests/test_data_pit_events.py:2084-2124）连续两次 load_daily_panel 均保留 cache_start/requested_start 与「连接超时」。",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T12:13:25.000Z"
+  },
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "6d34dca：_unfetchable_record 复制 cache_start/requested_start/gap_days，_short_history_records 将带上下文的 unfetchable 归为 dropped，_panel_coverage 的 dropped 原因回落到短历史 reason。回归 test_short_history_failure_context_survives_second_scan（tests/test_data_pit_events.py:2084-2124）连续两次 load_daily_panel 均保留 cache_start/requested_start 与「连接超时」。",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T12:13:25.000Z"
+    }
+  ],
   "createdAt": "2026-11-30T00:46:42.856Z"
 }
