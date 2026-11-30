@@ -487,6 +487,7 @@ class _EvidenceChainFixtures(unittest.TestCase):
             "tradable_from": "2026-11-30",
             "generated_at": "2026-11-27T18:00:00",
             "source": "live",
+            "diagnostics": {"candidate_n": 3, "technical_rank_n": 3},
             "items": items,
             "items_detail": {
                 "600519.SH": {
@@ -573,7 +574,10 @@ class RecommendationDetailTests(_EvidenceChainFixtures):
         self.assertIn("ev_abc123456789", markdown)
         self.assertIn("同批入选对比", markdown)
         self.assertIn("0.45×技术原始分 78.0", markdown)
-        self.assertIn("0.55×批内排名分 90.0", markdown)
+        self.assertIn("0.55×加载标的分位 90.0（全池 N=3", markdown)
+        self.assertIn("综合分分位 92.0%（候选池 N=3）", markdown)
+        self.assertIn("综合分位", markdown)
+        self.assertNotIn("批内排名分", markdown)
         self.assertIn("展示技术 84.6", markdown)
         self.assertIn("80.0 → 78.0", markdown)
         self.assertNotIn("截断前合计", markdown)
@@ -656,6 +660,75 @@ class BatchReviewTests(_EvidenceChainFixtures):
         self.assertEqual(drawdown["n_codes"], 2)
         self.assertAlmostEqual(drawdown["value"], -0.1818, places=4)
 
+    def test_daily_nav_drawdown_includes_entry_day_drop(self):
+        run = self._run()
+        run["tradable_from"] = "2026-11-20"
+        dates = pd.to_datetime(["2026-11-20", "2026-11-23"])
+        frames = {
+            "600519.SH": pd.DataFrame(
+                {"trade_date": dates, "open": [100.0, 90.0], "close": [90.0, 90.0]}
+            ),
+            "000001.SZ": pd.DataFrame(
+                {"trade_date": dates, "open": [100.0, 90.0], "close": [90.0, 90.0]}
+            ),
+        }
+        review = recommend.batch_review(
+            run, tracking=self._tracking(), top_n=2, price_frames=frames
+        )
+        drawdown = review["drawdown"]
+        self.assertEqual(drawdown["caliber"], "daily_nav")
+        self.assertAlmostEqual(drawdown["value"], -0.1, places=4)
+        self.assertFalse(drawdown["partial"])
+
+    def test_settled_horizon_drawdown_includes_entry_baseline(self):
+        tracking = [
+            {"code": "600519.SH", "rank": 1, "horizon": 1, "ret": -0.10,
+             "excess": -0.10, "entry_date": "2026-11-30", "exit_date": "2026-12-01"},
+            {"code": "000001.SZ", "rank": 2, "horizon": 1, "ret": -0.10,
+             "excess": -0.10, "entry_date": "2026-11-30", "exit_date": "2026-12-01"},
+        ]
+        review = recommend.batch_review(
+            self._run(), tracking=tracking, top_n=2, price_frames={}
+        )
+        drawdown = review["drawdown"]
+        self.assertEqual(drawdown["caliber"], "settled_horizons")
+        self.assertAlmostEqual(drawdown["value"], -0.1, places=4)
+        self.assertEqual(drawdown["start"], "T+0")
+        self.assertEqual(drawdown["observations"], 2)
+
+    def test_daily_drawdown_reports_skipped_entry_bar(self):
+        run = self._run()
+        run["tradable_from"] = "2026-11-20"
+        frames = {
+            "600519.SH": pd.DataFrame(
+                {
+                    "trade_date": pd.to_datetime(["2026-11-19", "2026-11-23"]),
+                    "open": [100.0, 90.0],
+                    "close": [100.0, 90.0],
+                }
+            ),
+            "000001.SZ": pd.DataFrame(
+                {
+                    "trade_date": pd.to_datetime(["2026-11-20", "2026-11-23"]),
+                    "open": [100.0, 90.0],
+                    "close": [90.0, 90.0],
+                }
+            ),
+        }
+        review = recommend.batch_review(
+            run, tracking=self._tracking(), top_n=2, price_frames=frames
+        )
+        drawdown = review["drawdown"]
+        self.assertEqual(
+            drawdown["skipped_codes"],
+            [{"code": "600519.SH", "reason": "missing_entry_bar"}],
+        )
+        self.assertEqual(drawdown["gap_codes"], ["600519.SH"])
+        self.assertTrue(drawdown["partial"])
+        markdown = recommend.batch_review_markdown(run, review)
+        self.assertIn("跳过：600519.SH(missing_entry_bar)", markdown)
+        self.assertIn("缺口 1 只", markdown)
+
     def test_review_markdown_lists_topn_and_hit_rate(self):
         review = recommend.batch_review(
             self._run(), tracking=self._tracking(), top_n=2, price_frames={}
@@ -682,6 +755,7 @@ class BriefExportTests(_EvidenceChainFixtures):
         self.assertIn("T+5", text)
         self.assertIn("run_id", text)
         self.assertIn("evidence_id", text)
+        self.assertIn("综合分位", text)
 
 
 class RunIdTraceabilityTests(_EvidenceChainFixtures):
