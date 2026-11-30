@@ -679,6 +679,8 @@ class BatchReviewTests(_EvidenceChainFixtures):
         self.assertEqual(drawdown["caliber"], "daily_nav")
         self.assertAlmostEqual(drawdown["value"], -0.1, places=4)
         self.assertFalse(drawdown["partial"])
+        self.assertEqual(review["skipped_codes"], drawdown["skipped_codes"])
+        self.assertEqual(review["skipped_codes"], [])
 
     def test_settled_horizon_drawdown_includes_entry_baseline(self):
         tracking = [
@@ -725,6 +727,7 @@ class BatchReviewTests(_EvidenceChainFixtures):
         )
         self.assertEqual(drawdown["gap_codes"], ["600519.SH"])
         self.assertTrue(drawdown["partial"])
+        self.assertEqual(review["skipped_codes"], drawdown["skipped_codes"])
         markdown = recommend.batch_review_markdown(run, review)
         self.assertIn("跳过：600519.SH(missing_entry_bar)", markdown)
         self.assertIn("缺口 1 只", markdown)

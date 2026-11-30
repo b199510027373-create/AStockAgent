@@ -3070,6 +3070,10 @@ def batch_review(
         drawdown["gap_codes"] = sorted(expected_codes - covered)
         drawdown["partial"] = bool(drawdown["gap_codes"])
 
+    # _drawdown_from_prices 内部复制传入列表，这里回填顶层字段，避免
+    # review["skipped_codes"] 与 review["drawdown"]["skipped_codes"] 不一致。
+    skipped_codes = list((drawdown or {}).get("skipped_codes") or [])
+
     return {
         "run_id": str(run.get("run_id") or ""),
         "data_as_of": run.get("data_as_of") or run.get("as_of") or "",
