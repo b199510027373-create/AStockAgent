@@ -1,0 +1,19 @@
+{
+  "id": "rev-20261130-008-r2",
+  "threadId": "rev-20261130-008",
+  "roundNo": 2,
+  "scope": "full",
+  "scopeReason": "手动指定",
+  "status": "completed",
+  "verdict": "approve",
+  "summary": "第 2 轮复核对象为修复提交 ffa2fca（基于第 1 轮 4ad80aa），重点核对 rev-20261130-008 的 4 条历史问题。四条均已关闭：\n\n1) P1 iss-mx3anqcq-6ca2c7 已修：astock/scoring.py 新增 CALIBRATION_PRIOR_TYPE_WEIGHTS / RATING_WEIGHT / POLICY_BONUS 与 calibration_prior_params()，calibrate_event_weights 增加显式 prior 参数，网格 cfg 显式构造且不再调用 event_scoring_config()；grouped_holdout_event_config 每折传同一固定 prior。fold4 选出 1.2/1.2/0.4/0.8（≠全样本常量 1.2/0.8/0.4/0.6），测试与报告 §3.1 均有证据。\n2) P2 iss-mx3antns-521b09 已修：EVENT_DEFAULT_TYPE_WEIGHT 恢复 0.7，event_scoring_params 写入 default_type_weight，报告 §1 表格与未知类型测试同步。\n3) P2 iss-mx3aoe23-634d56 已修：calibrate_event_weights docstring、实现排序键、报告 §3 统一为“同分取离固定先验更近”。\n4) P2 iss-mx3aom2p-ec08fd 已修：CALIBRATION_METHOD 改为 synthetic_labels_grid_search，新增 CALIBRATION_LABEL_PROTOCOL（annotators=1、无 Kappa、151/153 规则一致、c17/c36 人工覆盖、未与词典隔离），并写入 run.params 与报告 §2/§6；CSV 注释同步。\n\n已核对：event_scoring_params() 仍输出完整权重快照与 calibration.prior/label_protocol/default_type_weight；scoring 不 import LLM；events.py 仍仅 re-export；1219 passed/3 skipped（not png）、324 passed/6 subtests、109 passed、ruff/mypy 全绿均由开发 handoff 提供，reviewer 未独立跑 pytest。无新增 P0/P1/P2 阻塞项。\n\n结论 approve，openP0=0、openP1=0，评审层面完全解决。交付层面 ffa2fca 尚未合并、尚无 PR/远端 CI（handoff 记录 branch-ready）；该合并与 CI 由开发按流程完成，不影响本轮代码评审结论。残留风险（标签与打分词典同源、单标注者、无外部人工标注）已在报告 §6 和 run.params 中如实披露，属于后续独立标注工作，不是本次阻塞项。",
+  "startedAt": "2026-11-30T15:39:58.031Z",
+  "finishedAt": "2026-11-30T15:40:54.664Z",
+  "rulesVersion": "v1.1",
+  "counts": {
+    "P0": 0,
+    "P1": 0,
+    "P2": 0,
+    "total": 0
+  }
+}

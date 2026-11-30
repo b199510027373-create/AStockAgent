@@ -1,0 +1,33 @@
+{
+  "id": "iss-mx3ao8ab-f78ff4",
+  "threadId": "rev-20261130-007",
+  "roundNo": 1,
+  "severity": "P1",
+  "category": "correctness",
+  "file": "docs/thesis_product_fact_source_v1.json",
+  "lines": "410-417",
+  "title": "论文侧 006 计划项已归档，manifest/产品计划仍指向 items 路径，计划 links 自检实际未覆盖",
+  "evidence": "`thesis_link_patch` 仍包含 `plan-20261123-006`；`.devloop/plan/items/plan-20261128-006.json:42-46` 的 `thesis_plans` 也指向 `D:\\毕业论文\\.devloop\\plan\\items\\plan-20261123-006.json`。该 live 文件已不存在：items 下只剩 `plan-20261123-006.json.bak`（`links: {}`），带五键的副本被移到 `D:\\毕业论文\\.devloop\\plan\\archive\\text-tasks-20261129\\plan-20261123-006.json`。因此 `python tools/apply_thesis_plan_links.py --root D:\\毕业论文 --dry-run` 会对 006 报 `计划项文件不存在` 并退出 1；而 `tools/check_thesis_sync.py` 的 `main()`（:721）只调用 `check_source`，`--check` 根本不校验计划 links，计划项 `thesis_links` 里“--check 只读核对返回 0”的交付证据不成立。handoff `docs/AStockAgent_thesis_product_handoff_v1.md:88` 仍写“006 已合并”，也与当前状态不符。",
+  "suggestion": "先与论文侧对齐 006 的归属：若 006 仍应活跃，将其恢复到 `D:\\毕业论文\\.devloop\\plan\\items\\plan-20261123-006.json`；若已并入归档/其他计划，则从 `thesis_link_patch` 删除 006，并把产品计划 `thesis_plans` 改为仍然活跃的论文计划（至少 005，必要时补新的交付计划）。随后执行 `python tools/apply_thesis_plan_links.py --root D:\\毕业论文 --dry-run`，确认 005/006（或替代计划）全部 SKIP 且退出 0；同步修正 handoff §5 与 plan item 的 `thesis_links`，让证据引用真正执行过的命令。若希望 `--check` 覆盖计划 links，需在 `check_thesis_sync.py` 中增加对 `main_plan_links(..., dry_run=True)` 的调用并定义退出码。",
+  "confidence": 0.95,
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T15:57:49.266Z"
+  },
+  "createdAt": "2026-11-30T13:19:12.371Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T15:57:49.266Z"
+    }
+  ]
+}

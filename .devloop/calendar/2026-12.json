@@ -2,6 +2,87 @@
   "month": "2026-12",
   "events": [
     {
+      "id": "cal-rev-20261130-007-r3",
+      "type": "review",
+      "title": "评审：评审：产品×论文协同：数据版本、因子口径与结果交接",
+      "start": "2026-11-30T16:23:25.228Z",
+      "end": "2026-11-30T16:25:09.549Z",
+      "planItemId": "plan-20261128-006",
+      "source": "reviewer-agent",
+      "notes": "第 3 轮 · approve"
+    },
+    {
+      "id": "cal-rev-20261201-001-r1",
+      "type": "review",
+      "title": "评审：评审：Agent 体验：引用、表格图、导出与可重放",
+      "start": "2026-11-30T16:27:20.615Z",
+      "end": "2026-11-30T16:34:05.830Z",
+      "planItemId": "plan-20261128-005",
+      "source": "reviewer-agent",
+      "notes": "第 1 轮 · request_changes"
+    },
+    {
+      "id": "cal-rev-20261130-007-r4",
+      "type": "review",
+      "title": "评审：评审：产品×论文协同：数据版本、因子口径与结果交接",
+      "start": "2026-11-30T16:43:54.316Z",
+      "end": "2026-11-30T16:44:10.432Z",
+      "planItemId": "plan-20261128-006",
+      "source": "reviewer-agent",
+      "notes": "第 4 轮 · approve"
+    },
+    {
+      "id": "cal-rev-20261201-001-r2",
+      "type": "review",
+      "title": "评审：评审：Agent 体验：引用、表格图、导出与可重放",
+      "start": "2026-11-30T16:51:00.743Z",
+      "end": "2026-11-30T16:57:32.427Z",
+      "planItemId": "plan-20261128-005",
+      "source": "reviewer-agent",
+      "notes": "第 2 轮 · request_changes"
+    },
+    {
+      "id": "cal-rev-20261201-002-r1",
+      "type": "review",
+      "title": "评审：评审：产品组合层：波动率目标、约束与成本",
+      "start": "2026-11-30T17:00:18.241Z",
+      "end": "2026-11-30T17:05:43.506Z",
+      "planItemId": "plan-20261128-003",
+      "source": "reviewer-agent",
+      "notes": "第 1 轮 · request_changes"
+    },
+    {
+      "id": "cal-rev-20261201-001-r3",
+      "type": "review",
+      "title": "评审：评审：Agent 体验：引用、表格图、导出与可重放",
+      "start": "2026-11-30T17:04:14.178Z",
+      "end": "2026-11-30T17:04:37.626Z",
+      "planItemId": "plan-20261128-005",
+      "source": "reviewer-agent",
+      "notes": "第 3 轮 · approve"
+    },
+    {
+      "id": "cal-rev-20261130-004-r4",
+      "type": "review",
+      "title": "评审：评审：短缓存静默短历史：short_history 诊断与截断缓存回归",
+      "start": "2026-11-30T17:12:27.344Z",
+      "end": "2026-11-30T17:12:37.723Z",
+      "planItemId": "plan-20261130-002",
+      "source": "reviewer-agent",
+      "notes": "第 4 轮 · approve"
+    },
+    {
+      "id": "cal-plan-20261128-002-planned",
+      "type": "planned",
+      "title": "产品证据链：推荐详情、批次复盘与可追溯导出",
+      "start": "2026-12-01T00:00:00+08:00",
+      "end": "2026-12-05T23:59:00+08:00",
+      "allDay": true,
+      "planItemId": "plan-20261128-002",
+      "source": "devloop",
+      "notes": "由计划项自动生成"
+    },
+    {
       "id": "cal-plan-20261124-001-planned",
       "type": "planned",
       "title": "table_chart 表格图表能力：契约、UI 集成与 PNG 导出",
@@ -9,6 +90,28 @@
       "end": "2026-12-03T23:59:00+08:00",
       "allDay": true,
       "planItemId": "plan-20261124-001",
+      "source": "devloop",
+      "notes": "由计划项自动生成"
+    },
+    {
+      "id": "cal-plan-20261128-003-planned",
+      "type": "planned",
+      "title": "产品组合层：波动率目标、约束与成本",
+      "start": "2026-12-08T00:00:00+08:00",
+      "end": "2026-12-12T23:59:00+08:00",
+      "allDay": true,
+      "planItemId": "plan-20261128-003",
+      "source": "devloop",
+      "notes": "由计划项自动生成"
+    },
+    {
+      "id": "cal-plan-20261128-005-planned",
+      "type": "planned",
+      "title": "Agent 体验：引用、表格图、导出与可重放",
+      "start": "2026-12-08T00:00:00+08:00",
+      "end": "2026-12-10T23:59:00+08:00",
+      "allDay": true,
+      "planItemId": "plan-20261128-005",
       "source": "devloop",
       "notes": "由计划项自动生成"
     },
@@ -42,17 +145,6 @@
       "end": "2026-12-30T23:59:00+08:00",
       "allDay": true,
       "planItemId": "plan-20261103-010",
-      "source": "devloop",
-      "notes": "由计划项自动生成"
-    },
-    {
-      "id": "cal-plan-20261103-011-planned",
-      "type": "planned",
-      "title": "日线缓存按 trade_date 分区 + 横截面扫描",
-      "start": "2026-12-31T00:00:00+08:00",
-      "end": "2027-01-08T23:59:00+08:00",
-      "allDay": true,
-      "planItemId": "plan-20261103-011",
       "source": "devloop",
       "notes": "由计划项自动生成"
     }

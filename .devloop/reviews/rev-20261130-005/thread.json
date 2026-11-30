@@ -6,8 +6,6 @@
   "branch": "",
   "base": "main",
   "files": [
-    ".bench_tmp_quick.py",
-    ".bench_tmp_script.py",
     ".coveragerc",
     ".probe-root.txt",
     ".thesis_compose_out/config.yaml",
@@ -65,12 +63,12 @@
     ".thesis_plan_patch/reviews/rev-20261123-001/thread.json",
     ".thesis_plan_patch/reviews/rev-20261124-001/thread.json",
     ".tmp-pytest-full-closeout.txt",
+    ".tmp-run-full-b17e24e.txt",
     ".tmp-run-full-closeout-2.txt",
     ".tmp-run-full-closeout-3.txt",
     ".tmp-run-full.txt",
     ".tmp-run-pit.txt",
     ".tmp-run-scheduler.txt",
-    ".wt-check-003/",
     "Del.bat",
     "README.md",
     "__probe.txt",
@@ -133,11 +131,13 @@
     "thesis_compose_src/tests/test_compose.py",
     "tools/__init__.py",
     "tools/apply_thesis_plan_links.py",
+    "tools/bench_compute_ic.py",
     "tools/check_thesis_sync.py",
-    "tools/data_health.py"
+    "tools/data_health.py",
+    "warning: in the working copy of '.devloop/calendar/2026-11.json', LF will be replaced by CRLF the next time Git touches it"
   ],
-  "status": "changes_requested",
+  "status": "approved",
   "createdAt": "2026-11-30T00:48:45.141Z",
-  "updatedAt": "2026-11-30T01:39:59.802Z",
+  "updatedAt": "2026-11-30T13:00:10.712Z",
   "reviewSessionId": "session-bcb3fc80-ebf6-406b-acc7-511557b36c5c"
 }

@@ -10,7 +10,24 @@
   "evidence": "`_end_confirmed` 的“下一交易日复核”实际按自然日判断：第 596 行只认 `end_checked_on == _today()`，第 604 行要求 `_confirmation_day(meta) >= _today()`。对停牌股（last_bar < end_eff，周五 17:00 已确认无 bar），周六/周日/节假日时 `_today()` 是休市日，而 confirmation_day/end_checked_on 仍是周五，因此 `_end_confirmed` 返回 False。`_dataset_usable`（约 :1481）随即把该数据集判为不可用，`scan_daily` 重建后把 stale_end 代码列入 missing（:1800），`load_daily` 因 `cache_ok` 为 False 且 stale_no_bar 为 True 触发 `_fetch_daily`。结果是停牌股在周六、周日以及每个节假日各联网一次并写 `end_checked_on`，而验收 #1 要求“周末/节假日首次扫描零网络、零写盘”，验收 #4 要求“停牌等 known gap 不重复请求”。新增的 `test_weekend_scan_reuses_friday_dataset`（tests/test_data_pit_events.py:1251-1273）和 `test_holiday_scan_reuses_previous_trading_day_dataset`（:1275-1300）只用有 bar 的活跃股，未覆盖该路径，所以测试全绿也发现不了。周五 17:00 的缓存若在周六被复核，还会把 `end_checked_on` 写成周六；周日、节假日继续失效，形成逐日请求。",
   "suggestion": "把复核边界从自然日改为“最近开市日”：在 `_end_confirmed` 中计算 `recheck_day = last_open_date(_today())`（或仅在 `_today()` 本身为开市日时才允许复核），第 596 行改为 `checked.normalize() >= recheck_day.normalize()`，第 604 行改为 `confirmed.normalize() >= recheck_day.normalize()`；这样周六/周日/节假日沿用周五的确认，下一开市日（周一或节后首个交易日）才复核一次。补回归：在 weekend/holiday 测试的股票池中加入一只“周五 17:00 已确认无 bar”的停牌股，断言 `load_daily`/`_fetch_daily`/`build_daily_dataset` 均不被调用、缓存签名和 `end_checked_on` 不变；再补“节后首个交易日复核一次、同日第二次扫描不再请求”的用例。完成后在最终提交重跑目标测试、四文件相关全量测试、mypy/ruff，并更新 links.test。当前 `_end_confirmed` docstring（:585-587）说“下一交易日首次扫描”但实现是自然日，也需要同步修正。",
   "confidence": 0.86,
-  "status": "open",
-  "feedback": null,
-  "createdAt": "2026-11-30T01:39:39.755Z"
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T12:02:28.168Z"
+  },
+  "createdAt": "2026-11-30T01:39:39.755Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T12:02:28.168Z"
+    }
+  ]
 }

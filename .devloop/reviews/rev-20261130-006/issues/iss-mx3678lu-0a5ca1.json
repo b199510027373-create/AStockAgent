@@ -1,0 +1,33 @@
+{
+  "id": "iss-mx3678lu-0a5ca1",
+  "threadId": "rev-20261130-006",
+  "roundNo": 2,
+  "severity": "P2",
+  "category": "documentation",
+  "file": "astock/factors.py",
+  "lines": "311",
+  "title": "新注释称 11 个因子共用缺失掩码，与逐因子掩码实现相悖，易诱发破坏验收 #1 的共享优化",
+  "evidence": "astock/factors.py:311 写「一次装配矩阵 + 单次日期 groupby：11 个因子共用同一份日期分组与缺失掩码」。实际 312-313 行只共用 matrix/fwd；缺失掩码在 _ic_and_quantile_means 内按因子各自计算（astock/factors.py:225 `valid = ~np.isnan(values)`），_neutralize_matrix 也按每列自己的 mask 分组（astock/factors.py:256-297）。验收 #1 明确要求不同缺失模式不共用样本，该注释与实现相反，后续维护者若照注释合并掩码会直接改变逐因子样本。",
+  "suggestion": "把 311 行改为「共用同一份日期分组与因子矩阵；每个因子仍按自身 factor/fwd 非空掩码独立中性化与计算」，并在 _neutralize_matrix 的 docstring/注释中明确 mask 按列独立，防止后续做「共享掩码」优化。",
+  "confidence": 0.95,
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T12:01:41.151Z"
+  },
+  "createdAt": "2026-11-30T11:14:01.170Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T12:01:41.151Z"
+    }
+  ]
+}

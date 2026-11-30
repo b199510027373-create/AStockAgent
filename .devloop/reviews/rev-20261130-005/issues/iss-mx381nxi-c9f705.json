@@ -1,0 +1,33 @@
+{
+  "id": "iss-mx381nxi-c9f705",
+  "threadId": "rev-20261130-005",
+  "roundNo": 4,
+  "severity": "P1",
+  "category": "correctness",
+  "file": "astock/data.py",
+  "lines": "661-668, 1329-1339",
+  "title": "合并后的 `_end_confirmed` 早退路径会跳过“次一开市日复核”，迟到 K 线仍可能漏一天",
+  "evidence": "`_end_confirmed` 新增了 `if checked is not None and checked.normalize() >= end_eff: return True`（astock/data.py:661-665）。当某个交易日 D 收盘后（16:40 之后）`load_daily` 因缓存过期而重拉、数据源尚未发布 D 的 bar 时，`stale_no_bar` 为真，写入 `fresh_meta[\"end\"] = D` 和 `fresh_meta[\"end_checked_on\"] = D`（:1322, :1337-1339）。次日 D+1 盘前，`_effective_end` 仍把请求夹到最近完成日 D，于是 `checked = D >= end_eff = D`，`_end_confirmed` 在 :664 直接返回 True；`load_daily` 的 `covers/cache_ok` 与 `_dataset_usable` 的逐股复核（:1664）都因此认为缓存已确认，不会重拉。若 D 的 K 线在 D 收盘后才由数据源补发，它要等到 D+1 15:00 后 `end_eff` 前进才会被补抓，面板仍缺 D 一天，违反验收 #3“收盘后新 K 线出现时必须补抓”和上一轮 iss-mx2k1usq-c0169f 的闭环目标。现有测试没有覆盖该路径：`test_late_bar_after_settle_is_refetched_next_day_once`（tests/test_data_pit_events.py:1149-1198）的缓存没有 `end_checked_on`；`test_suspended_no_bar_recheck_once_per_day`（:1200-1237）只验证复核当天 09:00，不再验证 D+1 08:00。该早退路径是合并后相对 d0b38b8 新出现的（`2702ad4` 一类“avoid calendar lookups when end already confirmed”改动），属于本轮 diff 引入的回归。",
+  "suggestion": "不要把 `end_checked_on` 与 `end_eff` 比较。两种改法任选其一：(a) 删除 :661-665 的早退，保留 :666-668 的 `recheck_day` 判定；`_last_open_or` 已对无 token/测试环境做 fallback，不会因日历不可用而失败。(b) 若要保留“同日不重复请求”的快速路径，只允许 `checked.normalize() >= _today().normalize()`（同一天），次日必须继续走 `recheck_day`；周末/节假日仍由 `_last_open_or(_today())` 保持节前确认。并补一条直接回归：D 16:40 后重拉但无 D 的 bar（写 `end_checked_on=D`），D+1 08:00 数据源补发 D 的 bar，断言 `load_daily`/`_fetch_daily` 被调用一次、最终 max trade_date=D、随后同日第二次扫描不再请求；同时覆盖停牌股 D+1 复核一次后 D+2 不再重复。修复后在最终提交重跑 cachefresh19/20、mypy/ruff，并更新 links.test。",
+  "confidence": 0.9,
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T12:26:03.898Z"
+  },
+  "createdAt": "2026-11-30T12:05:40.326Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T12:26:03.898Z"
+    }
+  ]
+}

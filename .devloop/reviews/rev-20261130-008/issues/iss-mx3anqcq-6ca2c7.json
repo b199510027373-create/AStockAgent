@@ -1,0 +1,33 @@
+{
+  "id": "iss-mx3anqcq-6ca2c7",
+  "threadId": "rev-20261130-008",
+  "roundNo": 1,
+  "severity": "P1",
+  "category": "calibration-methodology",
+  "file": "astock/scoring.py",
+  "lines": "530, 544-556, 566, 463",
+  "title": "5 折留出把全样本已选常量当作同分先验，留出指标不是独立泛化证据",
+  "evidence": "`astock/scoring.py:530` 的 `prior = event_scoring_config()` 取的是当前提交常量（公告 1.2 / 研报 0.8 / 新闻 0.4 / 政策 0.6，rating 0.35，policy_bonus 0.0）；`astock/scoring.py:544-556` 先算 `prior_deviation`，`astock/scoring.py:566` 用 `(objective, -prior_deviation)` 作为排序键，即 objective 同分时选“离当前常量最近”的配置。`grouped_holdout_event_config()` 在 `astock/scoring.py:463` 对每个训练折调用 `calibrate_event_weights(train, now=current, top_k=1)`，而 `prior` 仍是全样本调出来的 `EVENT_TYPE_WEIGHTS`，因此留出折的选择在同分时被留出 case 的信息污染。`docs/reports/event_scoring_calibration_20261128.md:90-94` 却写“只在训练 case 上重新做 648 点网格选择”，并据此把 §3.1 当作泛化证据。`tests/test_research_semantics.py:1169-1176` 又断言校准结果等于 `scoring.EVENT_TYPE_WEIGHTS`，但 prior 本身就是它，测试无法区分“数据选出”还是“先验拉回”。648 点网格中大量配置预测相同，objective 同分很常见，这不是理论风险。",
+  "suggestion": "给 `calibrate_event_weights()` 增加显式 `prior` 参数：全样本校准用固定的 `legacy_event_config()` 或等权配置，留出折传同一个固定 prior，禁止读取当前 `EVENT_TYPE_WEIGHTS`。修完后重跑全量校准与 5 折留出，更新 `CALIBRATION_HOLDOUT`、报告 §3.1 和 `tests/test_research_semantics.py:1169-1256`；补一个回归测试（例如 monkeypatch `event_scoring_config()` 返回不同常量，断言校准选择不变），证明结果不依赖被验证的常量。报告里“只在训练 case 上重新选权重”的表述要改为与实际 prior 一致。完成前不要把 holdout 作为独立泛化证据，也不要把该计划项标记为完全解决。",
+  "confidence": 0.9,
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T15:39:36.827Z"
+  },
+  "createdAt": "2026-11-30T13:18:49.130Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T15:39:36.827Z"
+    }
+  ]
+}

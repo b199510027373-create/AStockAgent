@@ -1,0 +1,145 @@
+{
+  "id": "ho-20261130-067",
+  "role": "developer",
+  "kind": "initial",
+  "planItemId": "plan-20261103-011",
+  "threadId": null,
+  "sessionId": "",
+  "title": "plan-20261103-011 日线 trade_date 分区数据集 + 横截面 scan：复核验收与性能证据",
+  "summary": "复核结果：本计划项的实现已随 PR #57（commit 5848405，merge 35993af）进入 main，本次未改产品代码，只补齐四条验收的逐条复核、同机性能对比与交付台账（此前 plan 仍为 backlog、无 handoff）。复核结论：分区落盘 ✔、因子面板直接 scan 且热路径不逐股 load_daily ✔（有 AssertionError 契约测试）、稳态 1.1-5.1s 达 10s 级 ✔、读取 API 向后兼容 + 旧逐股缓存可迁移 ✔。本次运行 208 个数据集相关用例、全量 1219 passed / mypy 47 files clean。残留风险：数据集重建后的首次扫描在 Windows 上冷读约 13-14s（杀软扫描新文件），首次 PIT 对齐约 16-17s 而非 <10s；本机 cache 中 000001.SZ / 600036.SH 的 v3 缓存被截断（cache_start=20261120）导致 short_history 排除并触发补抓，疑似历史测试写真实 CACHE_DIR，需另行排查。",
+  "requirements": [
+    {
+      "id": "plan-20261103-011-R1",
+      "text": "日线缓存按 trade_date 分区落 Parquet dataset",
+      "source": "任务验收标准 1；ADR-011 后续项"
+    },
+    {
+      "id": "plan-20261103-011-R2",
+      "text": "横截面/因子面板可直接 scan，不再逐股 load 拼接",
+      "source": "任务验收标准 2"
+    },
+    {
+      "id": "plan-20261103-011-R3",
+      "text": "PIT 因子对齐耗时从 ~86s 降到 10s 级（同机对比）",
+      "source": "任务验收标准 3（评审 §4.5）"
+    },
+    {
+      "id": "plan-20261103-011-R4",
+      "text": "读取 API 保持向后兼容，旧缓存可迁移",
+      "source": "任务验收标准 4；ADR-011 缓存契约"
+    },
+    {
+      "id": "plan-20261103-011-R5",
+      "text": "需先保证 ADR-011 的 base_factor 契约不回退",
+      "source": "任务描述末句"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/data.py",
+      "summary": "DATASET_VERSION=3；_write_dataset_partitions 单次 pds.write_dataset(partitioning=['trade_date'], hive) 落 build=<id>/trade_date=YYYYMMDD/part-0.parquet；build_daily_dataset 只读逐股缓存并做 base_factor/end_confirmed/short_history 校验；_dataset_usable 按 meta+文件签名复用；_scan_dataset 用 pyarrow.dataset 下推 trade_date/ts_code 过滤；scan_daily 补抓缺口后重建；load_daily_panel 返回与 recommend.load_many 同构 dict；dataset_status 排障视图（此前 PR #57 已合并，本次未改动）",
+      "commit": "58484050d30d4432a265abd75a17646f9c2f705b"
+    },
+    {
+      "path": "astock/factors.py",
+      "summary": "run_factor_ic 数据源从逐股 load_many 换成 load_daily_panel（:617）；build_panel 用 numpy searchsorted 替代逐 (日期,股票) 布尔索引（同提交，本计划项范围外但同批交付）",
+      "commit": "58484050d30d4432a265abd75a17646f9c2f705b"
+    },
+    {
+      "path": "tests/test_data_pit_events.py",
+      "summary": "DailyDatasetTests：分区落盘、scan 与逐股读取逐值一致、columns 下推、热扫描不碰网络（load_daily patch AssertionError）、缓存变化重建、旧逐股缓存迁移、缺码补抓、end_eff 截止、stale/unfetchable/short_history 生命周期、串行默认与 ASTOCK_SCAN_USE_THREADS、面板与 enrich 后 load_daily 一致（共 71 处数据集 API 断言）",
+      "commit": "58484050d30d4432a265abd75a17646f9c2f705b"
+    },
+    {
+      "path": "tests/test_factors_panel.py",
+      "summary": "契约测试：run_factor_ic 必须走 load_daily_panel（monkeypatch 断言），覆盖度丢弃原因与短历史穿透",
+      "commit": "58484050d30d4432a265abd75a17646f9c2f705b"
+    },
+    {
+      "path": "tests/test_data_time_semantics.py",
+      "summary": "盘前/周末/节假日复用、settle 后重建、不降级到 stale 缓存等时间语义用例",
+      "commit": "58484050d30d4432a265abd75a17646f9c2f705b"
+    },
+    {
+      "path": "README.md",
+      "summary": "记录数据集扫描默认串行（727 分区实测 34s→1.7s）、ASTOCK_SCAN_USE_THREADS 开关与 dataset_status 排障入口",
+      "commit": "58484050d30d4432a265abd75a17646f9c2f705b"
+    }
+  ],
+  "tests": [
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest tests/test_data_pit_events.py tests/test_data_time_semantics.py tests/test_factors_panel.py tests/test_data_adj_caliber.py -q",
+      "result": "208 passed, 1 warning, 22 subtests passed in 92.63s",
+      "passed": true,
+      "evidence": "2026-11-30 本机 .venv Python 3.13.5；覆盖分区/scan/失效重建/迁移/回填/截止/复权口径/面板兼容/run_factor_ic 数据源契约"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest tests -q -m \"not png\"",
+      "result": "1219 passed, 3 skipped, 6 deselected, 52 subtests passed in 295.05s",
+      "passed": true,
+      "evidence": "全量回归（CI 同门禁口径），无失败"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m mypy astock app.py",
+      "result": "Success: no issues found in 47 source files",
+      "passed": true,
+      "evidence": "类型检查通过"
+    },
+    {
+      "command": "运行态核查：Get-ChildItem cache/daily/_dataset/adj=qfq -Recurse -Directory -Filter 'trade_date=*'；读 _meta.json",
+      "result": "每个 build 下 727 个 trade_date=YYYYMMDD/part-0.parquet；meta version=3、codes=47、rows=34102、partition_files=727、end_confirmed=true；保留最近两代 build",
+      "passed": true,
+      "evidence": "验收 1（trade_date 分区）在真实缓存上可直接观察；_cleanup_dataset_builds 保留两代"
+    },
+    {
+      "command": "同机基准（%TEMP%\\bench_plan011.py，47 只 / 20231128-20261127，逐条路径独立进程）：scan_daily 与 load_daily_panel 对比 recommend.load_many",
+      "result": "scan_daily 稳态 1.09/1.22/1.50s（rows=33375-34102，codes=47）；load_daily_panel 稳态 2.15/2.19/2.40/2.45s；build_daily_dataset 重建 2.17-3.27s（727 分区，本地缓存，不联网）；对照 load_many 冷进程 9.06s、热 2.50s，首轮冷启动（含 3 只补抓）58.11s",
+      "passed": true,
+      "evidence": "验收 2/3 数据阶段证据；稳态扫描/面板均 <10s，且热路径不再逐股 load"
+    },
+    {
+      "command": "同机基准（%TEMP%\\bench_factor_ic.py）：run_factor_ic 端到端，new=load_daily_panel / old=monkeypatch 回 recommend.load_many",
+      "result": "new 稳态 3.86-5.12s（其中 load_daily_panel 2.27-2.40s）；old 3.78s（缓存全新鲜时）；new 首次冷读（重建后未预热）14.16-17.49s，个别冷启动 39.45s",
+      "passed": true,
+      "evidence": "验收 3：稳态 10s 级达成（端到端 3.9-5.1s，面板 2.3s）；首次调用 14-17s，属残留风险，已在 handoff 记录"
+    },
+    {
+      "command": "回归契约抽查：tests/test_data_pit_events.py::DailyDatasetTests::test_warm_scan_reuses_dataset_without_touching_network / test_legacy_per_code_cache_is_migrated_by_scan / test_load_daily_panel_matches_enriched_load_daily / tests/test_factors_panel.py::test_run_factor_ic_loads_panel_through_dataset_scan",
+      "result": "全部通过（随 208 passed）",
+      "passed": true,
+      "evidence": "验收 2/4：热路径不逐股 load、旧缓存可迁移、面板 API 与 enrich 后逐股读取逐值一致、run_factor_ic 不再 load_many"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "本地缓存读取与离线基准",
+      "reason": "性能取证只需本机 cache/daily 与已构建数据集，不依赖 tushare 网络",
+      "status": "granted"
+    },
+    {
+      "name": "运行全量 pytest 与 mypy",
+      "reason": "验收证据要求目标测试+相关全量+类型检查",
+      "status": "granted"
+    }
+  ],
+  "delivery": {
+    "branch": "feat/plan-20261103-011-daily-dataset（已合并，本次无新分支）",
+    "commit": "58484050d30d4432a265abd75a17646f9c2f705b",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/57",
+    "ci": "CI run 46171181525：test success、png-export success（2026-11-28），提交时结论",
+    "merge": "squash 合并入 main，merge commit 35993af675f9c3aaf9f3aa0e051d33f718be84b6，mergedAt 2026-11-28T17:49:08Z（HEAD 为其后代）",
+    "status": "merged"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": null,
+  "next": "请 reviewer 复核：(1) 稳态 1.1-5.1s 的抽样是否足以认定验收 3；(2) 首次冷读 13-17s 属可接受残留还是需追加「数据刷新后后台预热数据集」；(3) 本机 cache 中 000001.SZ / 600036.SH 的 *_qfq_v3 文件被截断为 60 行内（cache_start=20261120），数据集按 short_history 排除并每次面板补抓，疑为历史测试写真实 CACHE_DIR，建议另立计划项排查测试隔离；bench 脚本目前只在 %TEMP%，如需长期回归可入库 tools/ 并加 10s 级阈值用例。",
+  "createdAt": "2026-11-30T13:26:21.580Z",
+  "markdownPath": ".devloop/handoffs/ho-20261130-067.md"
+}

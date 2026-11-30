@@ -1,0 +1,21 @@
+{
+  "id": "rev-20261130-007",
+  "title": "评审：产品×论文协同：数据版本、因子口径与结果交接",
+  "planItemId": "plan-20261128-006",
+  "sourceDevSessionId": "session-c6119bd6-8400-4295-8ffa-b42c56163c98",
+  "branch": "feat/thesis-product-handoff",
+  "base": "main",
+  "files": [
+    "astock/thesis_sync.py",
+    "docs/AStockAgent_thesis_product_handoff_v1.md",
+    "docs/thesis_product_fact_source_v1.json",
+    "tests/test_ci_quality_gates.py",
+    "tests/test_thesis_sync.py",
+    "tools/apply_thesis_plan_links.py",
+    "tools/check_thesis_sync.py"
+  ],
+  "status": "approved",
+  "createdAt": "2026-11-30T13:14:10.586Z",
+  "updatedAt": "2026-11-30T16:44:10.432Z",
+  "reviewSessionId": "session-940520b6-1113-4721-a4ee-dac7263a0136"
+}

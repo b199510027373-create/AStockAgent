@@ -1,0 +1,33 @@
+{
+  "id": "iss-mx3hm0he-29aef6",
+  "threadId": "rev-20261201-001",
+  "roundNo": 1,
+  "severity": "P1",
+  "category": "correctness",
+  "file": "astock/agent_chat_ui.py",
+  "lines": "263-271, 312-314, 334",
+  "title": "多轮对话引用锚点串台：旧回答的 #cite-N 指向本轮（最新一轮）详情卡",
+  "evidence": "整个页面只有一个 citations_html 组件（第 218 行），每轮 respond() 都从 citations=[] 开始（第 257、260-261 行），并在每帧 yield 最新一轮的 citations_block()（第 334 行）。第 312-314 行只把「本轮」回答里的标签写成 `[label](#cite-N)`；而 render_citations_html 每轮都从 `cite-1` 重新编号（astock/agent/chat.py:1099、1114），历史消息里的旧链接仍留在 chat 列表里。结果：第二轮完成后，第一轮回答里的 `#cite-2` 会跳到第二轮的 cite-2 卡片——指向另一份文件；若第二轮引用更少或没有引用，旧链接直接失去目标（第二轮开头还会先把引用面板清空，第 278 行）。验收标准 1「回答带可点击来源」在历史消息上失效或指错来源。",
+  "suggestion": "给锚点加轮次命名空间：link_answer_citations 增加 anchor_prefix（如 `cite-{turn}`），render_citations_html 同步生成 `id=\"cite-{turn}-{n}\"` 与 `href`；或者把每轮的引用卡嵌进该条 assistant 消息内容里，避免共享面板。补一条双轮回归测试：第一轮带引用、第二轮带不同引用，断言第一轮链接仍指向第一轮卡片 id；再覆盖第二轮无引用的死链场景。完成后由开发在 tests/test_agent_chat_ui.py 加用例并本地跑通，才判定该问题关闭。",
+  "confidence": 0.9,
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T16:58:16.876Z"
+  },
+  "createdAt": "2026-11-30T16:33:26.258Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T16:58:16.876Z"
+    }
+  ]
+}

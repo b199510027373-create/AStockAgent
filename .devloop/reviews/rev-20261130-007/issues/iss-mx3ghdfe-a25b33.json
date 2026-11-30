@@ -1,0 +1,33 @@
+{
+  "id": "iss-mx3ghdfe-a25b33",
+  "threadId": "rev-20261130-007",
+  "roundNo": 2,
+  "severity": "P2",
+  "category": "testing",
+  "file": "tests/test_thesis_sync.py",
+  "lines": "335-350",
+  "title": "方向表 CSV 解析异常未转为 invalid，且缺少空/坏 CSV 测试",
+  "evidence": "`astock/thesis_sync.py:406-423` 的 `_read_direction_csv` 直接调用 `pd.read_csv`；空文件会抛 `pandas.errors.EmptyDataError`，坏引号/坏行会抛 `ParserError`，编码错误会抛 `UnicodeDecodeError`，这些都不是 `ThesisSyncError`。`check_source` 只在 :544-548 与 :563-567 捕获 `ThesisSyncError`，因此坏 CSV 会让 `check` 抛异常而不是返回 invalid。`tests/test_thesis_sync.py` 已覆盖缺 `factor_def_v2.csv`（:335-350）和缺导出副本，但没有空 CSV、坏引号 CSV 的用例；这正是“同源读取失败应可诊断”的失败路径缺口。",
+  "suggestion": "在 `_read_direction_csv` 内或 `check_source` 的两个调用点捕获 `(OSError, ValueError, UnicodeError)`，统一转成 `ThesisSyncError`/`errors.append`，让状态变为 invalid 并带上文件路径；补两个用例：`factor_def_v2.csv` 写空文件、写 `factor,direction\\n\"unclosed`，断言 `status == \"invalid\"` 且错误信息包含文件名，不抛未捕获异常。修完后跑 `pytest tests/test_thesis_sync.py -q` 并确认新增用例通过。",
+  "confidence": 0.85,
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T16:26:31.898Z"
+  },
+  "createdAt": "2026-11-30T16:01:50.138Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T16:26:31.898Z"
+    }
+  ]
+}

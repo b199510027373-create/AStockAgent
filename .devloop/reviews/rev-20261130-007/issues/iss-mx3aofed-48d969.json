@@ -1,0 +1,33 @@
+{
+  "id": "iss-mx3aofed-48d969",
+  "threadId": "rev-20261130-007",
+  "roundNo": 1,
+  "severity": "P2",
+  "category": "testing",
+  "file": "tests/test_ci_quality_gates.py",
+  "lines": "49",
+  "title": "mypy 模块数注释仍写 44/45，与 EXPECTED_CHECKED_MODULES=46 不一致",
+  "evidence": "`tests/test_ci_quality_gates.py:49` 仍写“astock 下共 53 个 .py，排除上述 9 个 → 44 个受检 + app.py = CI 日志里的 45 files”；同文件 `:56` 已改为 `EXPECTED_CHECKED_MODULES = 46`，且本次新增 `astock/thesis_sync.py` 后 astock 下实际 55 个 .py（55-9=46），CI/docs 口径是 47 files（含 app.py）。测试能过，但注释与实际 gate 差 2 个模块，后续按注释维护会再次把常量改错。",
+  "suggestion": "把注释改为“astock 下共 55 个 .py，排除上述 9 个 → 46 个受检 + app.py = 47 files”，并在注释里指向 `docs/` 的 source-file 统计口径；若不想手工维护，改为从 `astock/**/*.py` 减去 UI 白名单动态计算，再与 `EXPECTED_CHECKED_MODULES` 比较。",
+  "confidence": 0.98,
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T15:58:02.239Z"
+  },
+  "createdAt": "2026-11-30T13:19:21.589Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T15:58:02.239Z"
+    }
+  ]
+}

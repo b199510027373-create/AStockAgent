@@ -1,0 +1,33 @@
+{
+  "id": "iss-mx365nsm-c9e9b8",
+  "threadId": "rev-20261130-005",
+  "roundNo": 3,
+  "severity": "P1",
+  "category": "process",
+  "file": ".devloop/handoffs/ho-20261130-035.md",
+  "lines": "24-26, 43-49",
+  "title": "交付未回填上一轮 4 个 issue 的 fixed 反馈，线程仍 openP1=3/openP2=1，无法 approve",
+  "evidence": "ho-20261130-035.md 第 24-26 行只列出 d0b38b8/02a6a30 的代码与测试改动，第 43-49 行只请 reviewer 确认 iss-mx2lom0b-76a7a8，全文没有 threadId，也没有对其余 3 个 issue（iss-mx2k1usq-c0169f、iss-mx2k1xsx-9ef611、iss-mx2k20g0-ff9d56）逐条写 feedback=fixed。devloop_review get 当前仍返回 counts.openP1=3、openP2=1、feedback=0，previousIssues 四条全部 status=open；代码虽已在 aa0a7b5/d0b38b8 与测试 02a6a30 中修复，但评审线程不认为它们已闭环，finish 也无法满足 openP1=0 的 approve 条件。这是交付可追溯性缺口，不是代码缺陷；若只继续提交代码而不回填反馈，下一轮仍会被同一状态阻塞。",
+  "suggestion": "请 plan-20261130-001 的开发者为四条 issue 逐条回填 feedback.option=\"fixed\" 并附证据：iss-mx2k1usq-c0169f → aa0a7b5（tests/test_data_pit_events.py 的 late-bar 用例）；iss-mx2k1xsx-9ef611 → aa0a7b5（load_daily 跨日与 base_factor 用例）；iss-mx2k20g0-ff9d56 → aa0a7b5（weekend/holiday 用例）；iss-mx2lom0b-76a7a8 → d0b38b8 + 02a6a30（recheck_day 与停牌股周末/节假日/节后用例）。同时在 ho-20261130-035 或新 handoff 里写 threadId=rev-20261130-005、最终提交（含 b17e24e 的测试日历 pin）和 cachefresh19/20、mypy/ruff 结果。回填后下一轮复审即可只核对 diff 与四条的 fixed 状态；四条关闭且 openP1=0 时才能 approve。",
+  "confidence": 0.95,
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T12:02:31.796Z"
+  },
+  "createdAt": "2026-11-30T11:12:47.542Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T12:02:31.796Z"
+    }
+  ]
+}

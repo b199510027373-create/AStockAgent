@@ -1,0 +1,34 @@
+{
+  "id": "ho-20261130-059",
+  "role": "reviewer",
+  "kind": "review",
+  "planItemId": null,
+  "threadId": "rev-20261130-005",
+  "sessionId": "",
+  "title": "评审：跨日缓存新鲜度：end_eff 夹取与 dataset/load_daily 复用门禁",
+  "summary": "第 6 轮最终确认：approve。上一轮唯一阻塞 iss-mx381nxi-c9f705 已由开发在 2026-11-30T12:26:03Z 回填 fixed（feedback.option=\"fixed\"，effective=true）；PR #67 已 squash merge 到 main，merge commit afde087540e2b560bab5ff9541b9dcb2fc742427（mergedAt 2026-11-30T12:27:58Z）。当前线程 6 条 issue 全部 fixed，openP0=0、openP1=0。\n\n合并 diff 仅涉及 astock/data.py（7 行）和 tests/test_data_pit_events.py（79 行）：astock/data.py:661-665 的 `end_checked_on` 快速路径已限制为 `checked >= _today()`，跨日继续走 `recheck_day=last_open_date(_today())`；测试新增 D 17:00 复核无 bar、D+1 08:00 迟到 D K 线必须重拉一次、同日第二次扫描零请求，以及停牌股 D+2 历史区间不重复。该实现与第 4 轮建议 (b) 一致，未发现新的正确性、安全或架构问题。\n\n验证证据由开发提供：r5-target2 160 passed/6 subtests、r5-related 208 passed/22 subtests、mypy Success、ruff All checks passed、PR #67 CI test/png-export SUCCESS、merge afde0875。测试执行归开发，reviewer 未独立重跑；就本轮 P1 场景的测试充分性已核对通过。\n\n计划 plan-20261130-001 已 done/100，PR #65 与 #67 均已合并，main 已含本次修复。结论：完全解决。关闭条件已满足；后续仅需在 merge/main 状态回写完成后保持 links 与 handoff 一致，无需再改代码。",
+  "requirements": [],
+  "changes": [],
+  "tests": [],
+  "permissions": [],
+  "delivery": {
+    "branch": "",
+    "commit": "",
+    "pr": "",
+    "ci": "",
+    "merge": "",
+    "status": "pending"
+  },
+  "review": {
+    "roundNo": 6,
+    "verdict": "approve",
+    "resolved": true,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261130-057",
+  "next": "",
+  "createdAt": "2026-11-30T13:00:10.960Z",
+  "markdownPath": ".devloop/handoffs/ho-20261130-059.md"
+}

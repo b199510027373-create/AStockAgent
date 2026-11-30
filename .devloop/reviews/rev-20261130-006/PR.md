@@ -1,89 +1,50 @@
 # PR 评审：评审：compute_ic 批量中性化与分位/单次 groupby 优化
 
-> 自动生成于 2026-11-30T03:17:39.730Z；可直接转交开发会话。
+> 自动生成于 2026-11-30T12:12:45.411Z；可直接转交开发会话。
 
 ## 概览
 
 - 线程：`rev-20261130-006`
 - 计划项：`plan-20261130-003`
 - 分支：`feat/plan-20261128-005-agent-experience` → `main`
-- 轮次：第 1 轮（full）
-- 结论：需要修改（request_changes）
+- 轮次：第 3 轮（targeted）
+- 结论：通过（approve）
 - 开发会话：`session-c6a885d9-e811-4225-9f2b-35dcd552bc93`
-- 本轮问题：4（P0 0 / P1 2 / P2 2）
-- 线程未闭环：P0 0 / P1 2 / P2 2
+- 本轮问题：0（P0 0 / P1 0 / P2 0）
+- 线程未闭环：P0 0 / P1 0 / P2 0
 
 ## 本轮结论
 
-第 1 轮 full 评审 plan-20261130-003 / rev-20261130-006（base main，HEAD 53b6069，任务提交 a8f89bd）。
+第 3 轮 targeted 复核（合并后，base 86cdb7c）：approve，plan-20261130-003 判定完全解决。
 
-代码层面：逐项核对 astock/factors.py 的 compute_ic 重写与 main 旧实现（_legacy_cells/_legacy_neutralize 为逐行 oracle）的语义——样本掩码（factor/fwd 双 notna，<10 跳过，<20 不中性化）、设计矩阵（const + 排序后 drop-first 行业哑变量 + log 市值中位数填充）、多 RHS lstsq 分列解、rank/qcut 边界（include_lowest/right + searchsorted side="left"）、bincount 桶均值、分位聚合与排序——未发现正确性分叉；P0 无。性能目标 0.767s/0.657s 相比 profile 的 10.8–13.3s 达成，但证据可复现性不足。
+一、台账与交付
+6 条 issue 全部 status=fixed、feedback.option=fixed（4 条第 1 轮 + 2 条第 2 轮），openP0=0/openP1=0/openP2=0；planItem 已 done，links.commit=7395310、PR #65、merge 86cdb7c、CI success（main push run 46414543288，Compile / Lint+type-check / pytest coverage gate 80.56% / agent eval 全绿，见 ho-20261130-046）。合并提交 86cdb7c 的文件统计含 astock/factors.py +234、tests/test_factors_panel.py +302、tools/bench_compute_ic.py +224，与 7395310 的任务改动一致。
 
-未通过项（openP1=2、openP2=2，verdict=request_changes）：
-- P1 iss-mx2p6dkl-b1454c：分位均值只用 round 到 0.01% 的表值比 1e-9（tests/test_factors_panel.py:543-562），未证明验收 #2 的原始均值 1e-9 等价。由 developer 在 tests/test_factors_panel.py 增加原始分位均值对照（复用 _legacy_cells 的逐日 q Series 或暴露纯函数）后关闭。
-- P1 iss-mx2p6dm1-0f1374：全量测试证据为 2 failed + 1 deselected（且 deselect 了质量门禁用例），与验收 #5「全绿」不符；当前 HEAD 无复跑记录。由 developer 在最终提交上不带 --deselect 重跑 pytest tests 并回填 links.test/handoff；若仍有失败须在 base d88b1ef 复现证明既有问题并显式记录豁免，0 failed（或已豁免）后关闭。
-- P2 iss-mx2p6ilr-d80a09：neutralize=False 仍无条件构建 industry_codes/log_size（astock/factors.py:352-359），建议移入 neutralize 分支并补一条快路径数值。
-- P2 iss-mx2p6inp-827a62：性能命令引用的 .bench_tmp_quick.py 不在仓库，12.569→0.767 不可复现；建议提交基准脚本或标注不可复现。
+二、两条 P1 复核
+1) iss-mx2p6dkl-b1454c（原始分位均值 1e-9）：tests/test_factors_panel.py:621-660 直接调用 F._daily_ic_quantiles 取原始精度，640 行 IC 序列 atol=1e-9、656 行空桶位置对齐、658-660 行逐日逐桶均值 atol=1e-9；实现侧 astock/factors.py:300-340 不做表格取整。已闭环。
+2) iss-mx2p6dm1-0f1374（全量全绿）：.tmp-run-full-b17e24e.txt:36 为 `1214 passed, 3 skipped, 3 warnings, 52 subtests passed in 235.26s`，无 --deselect、无 failed；b17e24e 含 7395310；main CI 46414543288 全绿。已闭环。
 
-完全解决判定：以上两条 P1 均修复/证据补齐（openP1=0），P2 酌情处理，且目标 12 passed、相关 90 passed、最终提交全量 0 failed、ruff/mypy 全绿复跑记录入 links.test 后，本轮可判 approve。修复责任在 developer（plan-20261130-003 作者），复审由下一轮 reviewer 按 diff 范围核对。
+三、两条 P2 复核
+3) iss-mx2p6ilr-d80a09（快路径）：astock/factors.py:316-321 的 industry_codes/log_size 构造已移入 if neutralize；tests/test_factors_panel.py:663-676 以 monkeypatch 断言 neutralize=False 时 _neutralize_matrix 零调用。已闭环。
+4) iss-mx2p6inp-827a62（基准可复现）：tools/bench_compute_ic.py 已入库（确定性面板 133 日×49 代码×11 因子、seed 20261130、旧实现参照 + 1e-9 自检），命令 `python tools/bench_compute_ic.py --repeat 3 --legacy-repeat 1` 四组合 ALL EQUIVALENT，complete/mixed neutralize=True 0.440s/0.595s，远低于 5.5–7s 目标。已闭环。
+
+四、验收对照
+#1 按行掩码分组、不同缺失模式不共用样本（astock/factors.py:256-297，mask.tobytes 分组；test_compute_ic_does_not_share_samples_between_missing_patterns 以 1e-12 验证）；
+#2 IC、分位均值（Q1–Q5、Q5-Q1）原始精度 1e-9 + 表值对照双层覆盖；
+#3 性能命令与前后数值均入库可复现；
+#4 输出列与顺序不变，neutralize=False 快路径保留；
+#5 目标 15 passed、相关 93 passed、全量 1214 passed/0 failed、ruff/mypy 47 files、main CI 全绿。
+无 openP0/openP1，满足完全解决条件。
+
+五、残留观察（P2 提示级，不阻断、不新增 issue）
+两条第 2 轮 P2 在台账标 fixed，但 7395310/当前 HEAD 中 astock/factors.py:311 仍写「11 个因子共用同一份日期分组与缺失掩码」，tests/test_factors_panel.py:642-649 仍由测试用 IC 重算 t/p（未调用 compute_ic 的 t/p）。属注释措辞与测试声明范围问题，不影响正确性、验收与合并；建议后续触碰 factors.py 时顺手改成「每个因子按自身掩码独立中性化」并抽 _ic_stats 共用，无需为此外开评审轮。
+
+六、结论
+plan-20261130-003 已完全解决：P0/P1 全部闭环，代码合并入 main（86cdb7c），CI 全绿，证据链完整。developer 无需再改代码；剩余仅为可选的 P2 文案清理。
 
 ## 本轮问题
 
-### P1 · 全量测试证据与验收 #5「全绿」不符：记录为 2 failed + 1 deselected，且当前 HEAD 没有复跑证据
-
-- 位置：`docs/AStockAgent_development_status_2026-11-08.md:142-145`
-- 状态：未闭环
-- 置信度：0.8
-
-**证据**
-
-planItem.links.test 记录的全量命令是 `pytest tests -q --deselect tests/test_ci_quality_gates.py::test_mypy_exclude_matches_frozen_ui_whitelist`，结果为 2 failed, 1205 passed, 3 skipped, 1 deselected；两个失败是 test_ci_quality_gates 的 docs baseline（46 vs 45）与 frozen whitelist 计数。验收 #5 要求「目标测试 + 相关全量测试 + mypy/ruff 全绿」，而交付证据本身是红的，并且通过 deselect 掉一个质量门禁测试来得到「接近绿」的结果。当前 HEAD 53b6069 上 docs/.coveragerc 已对齐（13773/2489=81.93%、13773/2493=81.90%、47 files），mypy 白名单非 UI 模块数 46 与 EXPECTED_CHECKED_MODULES 一致，说明这两个失败很可能已在 6b9dc0e/d0b38b8 修掉，但仓库内没有 53b6069 的全量运行记录（.tmp-run-full*.txt 均为 956/961 passed 的过期日志），无法复核「全绿」。
-
-**建议**
-
-在最终提交（53b6069 或后续）上不带 --deselect 重跑 `pytest tests -q`，把命令与完整结果（failed/passed/skipped 数）写进 planItem.links.test 与 handoff；若 test_ci_quality_gates 仍有失败，需在 base 提交 d88b1ef 上复现并证明是既有问题，同时在计划项里显式记录豁免/另立计划项，而不是 deselect 掉门禁测试。只有该记录为 0 failed（或经明确豁免）时才算满足验收 #5。
-
-### P1 · 分位均值未按验收要求的 1e-9 与旧实现比对，只用 round 后的表格值（分辨率 1e-4）
-
-- 位置：`tests/test_factors_panel.py:543-562`
-- 状态：未闭环
-- 置信度：0.85
-
-**证据**
-
-test_compute_ic_matches_legacy_per_factor_implementation 对 Q1..Q5 与 Q5-Q1% 的断言是 `assert _close(round(float(means[q]), ...) * 100, 2), round(float(legacy_means[q]) * 100, 2)`（543-562 行），即先把分位均值四舍五入到 0.01% 再比 1e-9。分位表的显示分辨率是 1e-4（0.01%），因此原始均值相差 1e-4 量级也能通过；验收 #2 要求的「分位均值（Q1–Q5、Q5-Q1）1e-9 等价」在当前测试里没有被证明。IC 序列本身有 atol=1e-9 的原始值比对，但分位均值没有对应的原始值通道。t/p 同样只比 round 后的表值（对 1e-9 而言过宽，虽然可由 IC 序列的精确相等间接支撑）。
-
-**建议**
-
-在 oracle（_legacy_cells）里保留每个 (因子,日期) 的原始 q Series/均值向量，并直接与被测实现的原始分位均值比较，atol=1e-9、rtol=0：可以新增一个测试专用的小函数（例如在 factors.py 暴露 `_daily_quantile_means(values, fwd, neutralize, industry, size)` 或让 `_ic_and_quantile_means`/`_neutralize_matrix` 的返回保持原始精度），用同一 _mixed_missing_panel 逐日逐因子构造 legacy 的 rank→qcut→groupby 均值并与新实现结果比对；表格 round 后的断言保留作为展示层校验。修完后把该用例名补进 planItem.links.test 的目标测试列表。
-
-### P2 · 性能验收引用的 .bench_tmp_quick.py 不在仓库，前后数值不可复现
-
-- 位置：`.bench_tmp_script.py:56-63`
-- 状态：未闭环
-- 置信度：0.7
-
-**证据**
-
-planItem.links.test 记录的性能命令是 `python .bench_tmp_quick.py`（min of 3），但仓库里没有该文件；未跟踪的 .bench_tmp_script.py 用的是 `repeat: int = 2`（56-63 行），且其面板/挖空参数与记录一致但脚本本身未入库。也就是说 12.569s→0.767s / 8.517s→0.657s 这组验收 #3 的前后数值无法从仓库按记录的命令复现，只能依赖开发会话里的临时文件。
-
-**建议**
-
-把基准脚本提交到仓库（例如 tools/bench_compute_ic.py，写死 seed 20261130 的面板构造、repeat=3、before/after 两种实现或至少记录 oracle 版本），在 links.test 里改成可复现的仓库内命令；若不想入库，则在验收记录里明确标注「数值来自会话临时脚本、不可复现」，并给出脚本内容摘要，避免后续评审把 0.767s 当成可复核证据。
-
-### P2 · neutralize=False 快路径仍无条件构建行业编码与 log 市值数组
-
-- 位置：`astock/factors.py:352-359`
-- 状态：未闭环
-- 置信度：0.75
-
-**证据**
-
-compute_ic 在进入逐日循环前无条件执行 `industry_codes, _ = pd.factorize(panel.set_index("code").reindex(codes)["industry"], sort=True)` 与 `size = pd.to_numeric(...)`、`np.log(np.clip(size_arr, 1, None))`（astock/factors.py:352-359），而这两个数组只在 `if neutralize:` 分支（363-365 行）传给 _neutralize_matrix。neutralize=False 的路径因此仍要构造一次全 panel 的行业编码和市值数组（49 代码×133 日期约 6.5k 行，成本不大但纯属浪费），与验收 #4「neutralize=False 快路径保留」的意图不完全一致。
-
-**建议**
-
-把 industry_codes 与 log_size 的构造移进 `if neutralize:` 分支（或在 350 行前先判断 neutralize 再构建），neutralize=False 时直接跳过；移动后重跑 tests/test_factors_panel.py 确认 12 passed，并在性能证据里补一条 neutralize=False 的新数值（当前 0.657s）。
+本轮未记录问题。
 
 ## 变更文件
 
@@ -130,6 +91,7 @@ compute_ic 在进入逐日循环前无条件执行 `industry_codes, _ = pd.facto
 - `tests/test_thesis_sync.py`
 - `tools/__init__.py`
 - `tools/apply_thesis_plan_links.py`
+- `tools/bench_compute_ic.py`
 - `tools/check_thesis_sync.py`
 - `tools/data_health.py`
 

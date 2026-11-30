@@ -1,0 +1,149 @@
+{
+  "id": "ho-20261130-045",
+  "role": "developer",
+  "kind": "update",
+  "planItemId": "plan-20261130-001",
+  "threadId": "rev-20261130-005",
+  "sessionId": "",
+  "title": "plan-20261130-001 已合并：PR #65 / main 86cdb7c",
+  "summary": "用户确认“可合并”，PR #65 已 squash merge 到 main（86cdb7c）。跨日缓存新鲜度实现、recheck_day 停牌复核边界、周末/节假日/节后回归测试均已合入；目标 152 passed、相关 197 passed、mypy/ruff 全绿，PR CI test/png-export 均通过。评审线程 rev-20261130-005 第三轮仅剩交付反馈回填的流程问题（代码已确认修复），计划项已标记 done/100%。",
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "end_eff 夹到 last_completed_trade_date（仅请求到今天/未来时）",
+      "source": "plan-20261130-001 description"
+    },
+    {
+      "id": "R2",
+      "text": "load_daily 复用改为缓存覆盖最近完成日 + 复权基准有效 + 文件签名未变，去掉 fetched_at==today",
+      "source": "plan-20261130-001 description"
+    },
+    {
+      "id": "R3",
+      "text": "dataset 复用要求 meta[\"end\"] >= end_eff 且逐只 last_bar 校验，去掉 built_day/fetched_at==today",
+      "source": "plan-20261130-001 description"
+    },
+    {
+      "id": "R4",
+      "text": "保留 refresh/显式历史区间/已知缺口语义；补抓保持串行",
+      "source": "plan-20261130-001 description"
+    },
+    {
+      "id": "R5",
+      "text": "停牌股按最近开市日复核，周末/节假日不重复请求，节后首日复核一次",
+      "source": "review iss-mx2lom0b-76a7a8"
+    },
+    {
+      "id": "A1",
+      "text": "盘前/周末/节假日首次扫描：缓存已覆盖 end_eff 时零网络、零写盘",
+      "source": "plan-20261130-001 acceptance"
+    },
+    {
+      "id": "A2",
+      "text": "15:05 构建→16:00 扫描必须重建/补抓，最终帧含当日新 bar",
+      "source": "plan-20261130-001 acceptance"
+    },
+    {
+      "id": "A3",
+      "text": "收盘后新 K 线出现时必须补抓；base_factor/文件签名/refresh=True 变化必须绕过复用",
+      "source": "plan-20261130-001 acceptance"
+    },
+    {
+      "id": "A4",
+      "text": "停牌等 known gap 不重复请求；显式历史区间不被 end_eff 夹取改变",
+      "source": "plan-20261130-001 acceptance"
+    },
+    {
+      "id": "A5",
+      "text": "目标测试 + 相关全量测试 + mypy/ruff 全绿，并在 links.test 记录命令与结果",
+      "source": "plan-20261130-001 acceptance"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/data.py",
+      "summary": "_effective_end/load_daily/dataset 复用门禁；_end_confirmed 以 recheck_day=last_open_date(_today()) 复核，周末/节假日沿用节前确认。",
+      "commit": "d0b38b8"
+    },
+    {
+      "path": "tests/test_data_pit_events.py",
+      "summary": "新增 with_suspended 及停牌股周末、春节、节后首日（2025-02-05）复核回归；后续 b17e24e pin 住测试日历。",
+      "commit": "02a6a30"
+    },
+    {
+      "path": ".devloop/plan/items/plan-20261130-001.json",
+      "summary": "计划项 done/100%，links.test 记录目标/相关/mypy/ruff/CI/PR/merge。",
+      "commit": "uncommitted (post-merge bookkeeping)"
+    }
+  ],
+  "tests": [
+    {
+      "command": "pytest tests/test_data_pit_events.py tests/test_data_time_semantics.py -q --basetemp=.tmp-test/cachefresh19",
+      "result": "152 passed, 6 subtests passed",
+      "passed": true,
+      "evidence": "rev-2 停牌边界目标套件"
+    },
+    {
+      "command": "pytest tests/test_data_adj_caliber.py tests/test_factors_panel.py tests/test_data_pit_events.py tests/test_data_time_semantics.py -q --basetemp=.tmp-test/cachefresh20",
+      "result": "197 passed, 22 subtests passed",
+      "passed": true,
+      "evidence": "四文件相关全量"
+    },
+    {
+      "command": "pytest tests/test_data_pit_events.py tests/test_data_time_semantics.py -q --basetemp=.tmp-test/recheck_now",
+      "result": "152 passed, 6 subtests passed",
+      "passed": true,
+      "evidence": "合并前当前 HEAD 复核"
+    },
+    {
+      "command": "mypy astock/data.py astock/factors.py",
+      "result": "Success: no issues found in 2 source files",
+      "passed": true,
+      "evidence": "类型检查"
+    },
+    {
+      "command": "ruff check astock/data.py astock/factors.py tests/test_data_pit_events.py tests/test_data_time_semantics.py",
+      "result": "All checks passed!",
+      "passed": true,
+      "evidence": "lint"
+    },
+    {
+      "command": "gh pr checks 65 / gh pr view 65",
+      "result": "CI test SUCCESS; png-export SUCCESS; PR MERGED",
+      "passed": true,
+      "evidence": "https://github.com/b199510027373-create/AStockAgent/pull/65"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "git push",
+      "reason": "网络恢复，PR #65 已成功推送并合并",
+      "status": "granted"
+    },
+    {
+      "name": "merge PR",
+      "reason": "用户明确确认“可合并”，PR mergeable=CLEAN 且 CI 全绿",
+      "status": "granted"
+    }
+  ],
+  "delivery": {
+    "branch": "feat/plan-20261128-005-agent-experience",
+    "commit": "86cdb7ce9ba5f7499f6b6f2361b079cddf125964",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/65",
+    "ci": "test SUCCESS, png-export SUCCESS (run 46409930765)",
+    "merge": "squash merged to main at 2026-11-30T12:00:54Z",
+    "status": "merged"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261130-035",
+  "next": "评审线程 rev-20261130-005 仍显示 changes_requested：第三轮已确认代码修复，剩余 iss-mx365nsm-c9e9b8 为交付反馈未回填的流程问题（四条 previousIssues 仍 open）。计划已 done；如需线程显示 approved，reviewer 可在核对本 handoff 的 threadId 与提交证据后回填 feedback=fixed 并 finish。无需再改代码。",
+  "createdAt": "2026-11-30T12:01:24.855Z",
+  "markdownPath": ".devloop/handoffs/ho-20261130-045.md"
+}

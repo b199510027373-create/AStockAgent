@@ -1,0 +1,16 @@
+{
+  "id": "iss-mx3irc0b-1c4dd7",
+  "threadId": "rev-20261201-002",
+  "roundNo": 1,
+  "severity": "P2",
+  "category": "report-accuracy",
+  "file": "astock/recommend.py",
+  "lines": "1964-1976",
+  "title": "约束状态不报“波动率目标缩放”，报告会在留 33% 现金时写“未触发（等权组合本身满足全部上限）”",
+  "evidence": "报告“约束状态”只遍历四个键：`for key, label in ((\"single_name\", \"单票上限\"), (\"industry\", \"行业上限\"), (\"market_cap\", \"小市值档上限\"), (\"beta\", \"组合 beta 区间\")): state = status.get(key, \"ok\")`（astock/recommend.py:1964-1973），四键都 ok 时输出 `\"未触发（等权组合本身满足全部上限）\"`（L1974-1975）；`_apply_constraints` 返回的 `binding` 也只有这四键（L1216）。但波动率目标同样会改变权重：`_apply_vol_target` 在 `scale = min(1.0, vol_target / sigma, max_gross / gross)` 后写 `volatility.scale/...`（L1667-1672），而同一份 `constraints.status[\"cash\"]` 在留现金时写 `\"constraints_bind\"`（L1633 `\"cash\": \"constraints_bind\" if exposures_after[\"cash\"] > 1e-6 else \"fully_invested\"`）。用现有用例的真实数字即可复现自相矛盾：tests/test_research_semantics.py:1545-1552 中 5 票等权、年化波动 0.2236 > 0.15 → scale=0.670820、gross=0.670820、cash=0.329180、`status[\"vol_target\"]=\"ok\"`，四键全 ok，于是报告在“约束状态：未触发（等权组合本身满足全部上限）”的同一屏里显示“现金 32.92%”“现金状态 constraints_bind”。验收①要求展示波动率目标这一约束，但归因信息缺失，审计时无法把这 33% 现金归到某条约束上。",
+  "suggestion": "把波动率目标并入 `constraints.binding/status`：在 `build_portfolio` 中场约束之后加 `binding[\"vol_target\"] = bool(vol_state[\"scale\"] < 1.0 - 1e-12)`、`status[\"vol_target\"] = \"binding\" if binding[\"vol_target\"] else vol_status`（unavailable/partial 优先）；`_portfolio_markdown` 的 active 元组补 `(\"vol_target\", \"波动率目标\")`，空态文案改成“未触发（等权组合本身满足全部上限与波动率目标）”。用例：在 tests/test_research_semantics.py:1545-1552 追加 `assert block[\"constraints\"][\"binding\"][\"vol_target\"] is True`、`assert block[\"constraints\"][\"status\"][\"vol_target\"] == \"binding\"`，再补一条 scale==1 时 binding 为 False 的负向断言；digest 不含 constraints（L1570-1579 已核实），不影响 replay。",
+  "confidence": 0.72,
+  "status": "open",
+  "feedback": null,
+  "createdAt": "2026-11-30T17:05:34.091Z"
+}

@@ -1,0 +1,76 @@
+{
+  "id": "ho-20261201-021",
+  "role": "developer",
+  "kind": "update",
+  "planItemId": "plan-20261130-002",
+  "threadId": "rev-20261130-004",
+  "sessionId": "",
+  "title": "main 变化补记：PR #72 已合并，plan-20261130-002 不受影响",
+  "summary": "main 状态变化补记：PR #72（feat/plan-20261128-005-agent-experience → main）已合并为 7196156（2026-11-30T17:13:05Z），CI test/png-export 均 SUCCESS（run 46469970280）；当前无 open PR。本计划项 plan-20261130-002 的实现早已随 PR #65/#68 在 main 中，本次合并只带入 agent_chat_ui 相关改动（f9cc34d = 本地 decf24c 的 rebase 同 patch），不影响 astock/data.py、astock/factors.py，也无需重跑 short_history 测试。",
+  "requirements": [],
+  "changes": [
+    {
+      "path": "astock/agent_chat_ui.py",
+      "summary": "无本轮改动；PR #72 合并内容（5605af0 同 patch 的 f9cc34d），不在本计划项文件范围内",
+      "commit": "f9cc34d"
+    },
+    {
+      "path": ".devloop/plans.json",
+      "summary": "plan-20261128-005 links.merge 已由合并流程记录（71961567f6597ae10198c3eecae7aa4dda14f305）；plan-20261130-002 无变更",
+      "commit": ""
+    }
+  ],
+  "tests": [
+    {
+      "command": "gh pr view 72 --json state,mergeCommit,statusCheckRollup",
+      "result": "PR 已合并且 CI 全绿",
+      "passed": true,
+      "evidence": "state=MERGED，mergeCommit=71961567f6597ae10198c3eecae7aa4dda14f305，test/png-export conclusion=SUCCESS"
+    },
+    {
+      "command": "git fetch origin && git log --oneline -5 origin/main",
+      "result": "main 已更新到 7196156，无待合并分支",
+      "passed": true,
+      "evidence": "origin/main tip=7196156 Merge pull request #72；d1a9937 为上一提交"
+    },
+    {
+      "command": "gh pr list --state open",
+      "result": "无 open PR",
+      "passed": true,
+      "evidence": "返回空数组"
+    },
+    {
+      "command": "git diff --stat decf24c origin/main",
+      "result": "本地分支与 main 在代码层面一致（rebase 后 patch 等价）",
+      "passed": true,
+      "evidence": "仅 .devloop/handoffs/ho-20261201-010.* 与 .devloop/plan/items/plan-20261128-003.json 三个台账文件差异，代码内容一致"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "GitHub CLI（b199510027373-create）",
+      "reason": "核对 PR #72 合并状态与 CI 结论",
+      "status": "granted"
+    }
+  ],
+  "delivery": {
+    "branch": "feat/plan-20261128-005-agent-experience",
+    "commit": "6d34dca（本计划实现）；main tip 7196156",
+    "pr": "PR #72 https://github.com/b199510027373-create/AStockAgent/pull/72（merged）；PR #65/#68（merged）",
+    "ci": "PR #72 run 46469970280 全绿（test 3m58s、png-export 54s）；main tip 7196156 合并提交",
+    "merge": "merged（PR #72 合并为 7196156；本计划相关 PR #65/#68 早已合并）",
+    "status": "merged"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261201-018",
+  "next": "1) 合并已完成，无 open PR；如需彻底收尾可删除远端已合并分支 feat/plan-20261128-005-agent-experience（本次未删除，属破坏性操作）。2) 本地工作区 HEAD 仍在 decf24c（内容与 main 一致，仅 devloop 台账不同），如需同步可 git fetch && git switch main && git pull。3) 计划项 plan-20261130-002 / plan-20261128-005 均为 done。",
+  "createdAt": "2026-11-30T17:14:30.214Z",
+  "markdownPath": ".devloop/handoffs/ho-20261201-021.md"
+}

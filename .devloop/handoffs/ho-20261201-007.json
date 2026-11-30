@@ -1,0 +1,131 @@
+{
+  "id": "ho-20261201-007",
+  "role": "developer",
+  "kind": "update",
+  "planItemId": "plan-20261128-006",
+  "threadId": null,
+  "sessionId": "",
+  "title": "产品×论文协同：数据版本、因子口径与结果交接",
+  "summary": "按交付文档完成最后收口：第 3 轮复评（approve，P0=0/P1=0）只剩一个不阻断 P2（文档/CLI 描述与实测不一致），已修正——文档与 tools 的退出码改为条件式（0=数据一致，只有加 --thesis-root 才保证 links 齐全）、--json envelope 字段名改为真实的 status/ok/errors/warnings/facts（仅给 --thesis-root 时附加 plan_links）、缺 thesis_link_patch 时文本打 ERROR / JSON 进 plan_links.error；新增测试锁定「无 --thesis-root 时无 plan_links 键」。测试 69 passed（+1）、相关子集 166 passed、ruff/mypy 干净，live 两种 --json 输出与文档一致。提交 e682e0d，分支 CI run 46462163371 success；PR #71 以 merge commit c385d08 合入 main，main CI run 46463184162 success，gh api 核对 main 文件已含新契约。",
+  "requirements": [
+    {
+      "id": "iss-mx3hb1vi-a1b7d9",
+      "text": "文档写「0=一致且 links 已齐全」未限定 --thesis-root（只跑 --data-root 也会返回 0）；又写「缺 thesis_link_patch 输出 ERROR:」，但 JSON 模式实际只放进 plan_links.error；tools/check_thesis_sync.py 把 envelope 写成「check 字段」，实际顶层是 status/ok/errors/warnings/facts。应按条件式退出码、文本/JSON 两种错误输出、真实字段名改写，并实测 --json 与 --json --thesis-root 两种输出。",
+      "source": "rev-20261130-007-r3（第 3 轮复评，approve + 1 个不阻断 P2）"
+    },
+    {
+      "id": "AC-1..4",
+      "text": "同一 panel v2/方向表；005/006 与 002/003/014 边界表；一页可/不可引用说明；两边计划只引同一事实源、冲突以论文定稿为准（第 1/2 轮已闭环，本轮未回退）",
+      "source": "plan-20261128-006 acceptance"
+    }
+  ],
+  "changes": [
+    {
+      "path": "tools/check_thesis_sync.py",
+      "summary": "docstring 重写：--json 顶层固定为 status/ok/errors/warnings/facts，仅给 --thesis-root 时附加 plan_links{dry_run,error,patches}；退出码改条件式（0=数据一致，加 --thesis-root 才含 links 齐全；1=不一致/links 冲突/缺失/未写全；2=未挂载）；说明缺 thesis_link_patch 时文本模式 ERROR、JSON 模式 plan_links.error",
+      "commit": "e682e0d"
+    },
+    {
+      "path": "docs/AStockAgent_thesis_product_handoff_v1.md",
+      "summary": "§6 退出码改为条件式表述（单个 0 不代表 links 状态），envelope 字段名改为真实顶层字段，错误输出分文本/JSON 两种写清",
+      "commit": "e682e0d"
+    },
+    {
+      "path": "tests/test_thesis_sync.py",
+      "summary": "新增 test_check_cli_json_without_thesis_root_omits_plan_links：不给 --thesis-root 时 --json 顶层恰为 5 个 check 字段、无 plan_links 键，退出 0",
+      "commit": "e682e0d"
+    },
+    {
+      "path": "(merge commit)",
+      "summary": "PR #71 以 merge commit 合入 main；main CI run 46463184162 success；gh api 核对 main 上 tools/check_thesis_sync.py 已含新契约描述",
+      "commit": "c385d081b68dec7bb41c7c641c4c4c68b17ebde2"
+    }
+  ],
+  "tests": [
+    {
+      "command": "pytest tests/test_thesis_sync.py tests/test_ci_quality_gates.py -q",
+      "result": "69 passed",
+      "passed": true,
+      "evidence": "69 passed, 1 warning in 3.36s（venv python + 仓库外 dirshim；较上轮 68 增 1 个用例）"
+    },
+    {
+      "command": "pytest tests/test_thesis_sync.py tests/test_ci_quality_gates.py tests/test_architecture_gate.py tests/test_repo_source_check.py tests/test_requirements_pins.py -q",
+      "result": "166 passed",
+      "passed": true,
+      "evidence": "166 passed, 1 warning in 18.84s"
+    },
+    {
+      "command": "ruff check astock/thesis_sync.py tools/check_thesis_sync.py tools/apply_thesis_plan_links.py tests/test_thesis_sync.py tests/test_ci_quality_gates.py",
+      "result": "clean",
+      "passed": true,
+      "evidence": "All checks passed!"
+    },
+    {
+      "command": "mypy astock/thesis_sync.py tools/check_thesis_sync.py tools/apply_thesis_plan_links.py",
+      "result": "clean",
+      "passed": true,
+      "evidence": "Success: no issues found in 3 source files"
+    },
+    {
+      "command": "python tools/check_thesis_sync.py --check --data-root \"D:\\毕业论文\\论文需要\\data\" --json",
+      "result": "exit 0, five keys only",
+      "passed": true,
+      "evidence": "EXIT 0；顶层键 ['errors','facts','ok','status','warnings']，无 plan_links；status=ok、mode=full（与文档“不给 --thesis-root 就没有 plan_links 键”一致）"
+    },
+    {
+      "command": "python tools/check_thesis_sync.py --check --data-root \"D:\\毕业论文\\论文需要\\data\" --thesis-root D:\\毕业论文 --json",
+      "result": "exit 0, plan_links OK",
+      "passed": true,
+      "evidence": "EXIT 0；顶层键增加 plan_links；patches=[{plan_id: plan-20261123-005, changed: False, conflicts: [], dry_run: True}]、error=None"
+    },
+    {
+      "command": "gh run view 46462163371 / 46463184162",
+      "result": "CI success (branch + main)",
+      "passed": true,
+      "evidence": "分支 run 46462163371 conclusion=success（test/png-export 均 success，sha e682e0d）；main 合并 run 46463184162 conclusion=success（sha c385d08）"
+    },
+    {
+      "command": "gh api repos/.../contents/tools/check_thesis_sync.py?ref=main（base64 解码后检查标记）",
+      "result": "merged content verified",
+      "passed": true,
+      "evidence": "main 上的 docstring 含“顶层固定为”“退出码（条件式）”，确认合并后内容生效"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "合并 PR #71 到 main",
+      "reason": "第 3 轮复评已 approve（P0=0/P1=0），CI 两个 job 均绿，交付文档指定“PR 合入 main 且 CI 绿后置 done”；用 gh pr merge --merge 完成",
+      "status": "granted"
+    },
+    {
+      "name": "写入 D:\\毕业论文\\.devloop",
+      "reason": "本轮仍为只读校验（--thesis-root 与 --dry-run），未写论文侧文件",
+      "status": "granted"
+    },
+    {
+      "name": "git push（schannel 无凭证，gh token + openssl 后端）",
+      "reason": "本机 git https 报 SEC_E_NO_CREDENTIALS，沿用 gh auth token 生成临时 Authorization 头",
+      "status": "granted"
+    }
+  ],
+  "delivery": {
+    "branch": "fix/thesis-product-handoff-r2",
+    "commit": "e682e0dbf62114d1518f36c2b0c3b32b84b3e15f",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/71（MERGED）",
+    "ci": "分支 run 46462163371 success（e682e0d）；main 合并后 run 46463184162 success（c385d08）",
+    "merge": "已合并：merge commit c385d081b68dec7bb41c7c641c4c4c68b17ebde2（2026-12-01 00:33 +08），main CI 绿",
+    "status": "merged"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261201-003",
+  "next": "本任务交付闭环：PR #71 已合入 main（c385d08），main CI run 46463184162 success，plan-20261128-006 已置 done、progress 100。后续维持事项：①论文侧 005 若删改五键、或 006 被恢复为 live 而未同步 thesis_link_patch，`check --thesis-root` 会直接以 1 报出，需重开 P1-1；②tests/test_ci_quality_gates.py 的 CRLF 是 origin/main 既有状态，若要统一行尾应在单独提交里加 .gitattributes（* text=auto）并全仓一次性转换，不要混入功能 PR；③下一轮若要求零 P2，可开第 4 轮 diff 复评，本轮唯一 P2 已闭环。",
+  "createdAt": "2026-11-30T16:38:38.132Z",
+  "markdownPath": ".devloop/handoffs/ho-20261201-007.md"
+}

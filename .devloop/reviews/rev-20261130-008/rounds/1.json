@@ -1,0 +1,19 @@
+{
+  "id": "rev-20261130-008-r1",
+  "threadId": "rev-20261130-008",
+  "roundNo": 1,
+  "scope": "full",
+  "scopeReason": "第 1 轮：全量代码",
+  "status": "completed",
+  "verdict": "request_changes",
+  "summary": "评审对象为 commit 4ad80aa（PR #55，已合入 main），不是线程 files 中的未跟踪产物（.thesis_compose_out*、.tmp-*、thesis_compose_src 等）；实际交付差异集中在 astock/scoring.py、astock/events.py、astock/recommend.py、校准报告/标签/排序对比和 tests/test_research_semantics.py。已核验：事件权重集中到 scoring.py 常量，events.py 仅 re-export；recommend 将 event_scoring_params() 写入 run.params；scoring 不 import LLM；153 item/51 case 标签与报告数量一致；real_batch/synthetic_10 排序对比存在；相关测试和 PR #55 CI 有通过记录（开发执行，reviewer 未独立跑 pytest）。\n\n结论 request_changes，openP0=0、openP1=1，未完全解决。阻断项 P1 iss-mx3anqcq-6ca2c7：calibrate_event_weights 以 event_scoring_config()（即当前已选常量）作为同分 prior，5 折留出每折仍调用该函数，导致留出指标被全样本常量污染；报告 §3.1 却称只在训练 case 上重选，测试又断言结果等于该常量，形成自我实现。开发需增加显式 prior 参数（全样本用 legacy/等权，留出折用同一固定 prior），重跑并更新 CALIBRATION_HOLDOUT、报告 §3.1 和测试，补“改变常量不改变校准选择”的回归测试，修正报告表述。\n\nP2 共 3 条：iss-mx3antns-521b09 未知类型默认权重 0.7→0.8 未纳入校准/报告；iss-mx3aoe23-634d56 docstring 称同分偏好等权但代码取离 prior 最近；iss-mx3aom2p-ec08fd 报告自认单标注者/潜在循环标签，却仍以 human_labels_grid_search 表述。三条均需开发在后续提交中修复或明确记录，并同步测试/报告。\n\n完全解决条件：P1 按上述方式修复并重跑，P2 全部关闭，相关测试通过，复评时 openP0=0 且 openP1=0；在此之前不得标记 resolved。评审过程只读，未修改代码、测试或计划。",
+  "startedAt": "2026-11-30T13:14:49.485Z",
+  "finishedAt": "2026-11-30T13:19:37.118Z",
+  "rulesVersion": "v1.1",
+  "counts": {
+    "P0": 0,
+    "P1": 1,
+    "P2": 3,
+    "total": 4
+  }
+}

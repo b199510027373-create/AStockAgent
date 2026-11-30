@@ -1,0 +1,19 @@
+{
+  "id": "rev-20261130-009-r2",
+  "threadId": "rev-20261130-009",
+  "roundNo": 2,
+  "scope": "full",
+  "scopeReason": "手动指定",
+  "status": "completed",
+  "verdict": "approve",
+  "summary": "第 2 轮全量复评（scope=full，对象 279b0b2，delta 531bc85→279b0b2；PR #69，CI run 46446380365 success，按 ho-20261130-069 与 planItem.links.test 记录核对，评审未复跑测试）。工作树无 279b0b2（当前分支未检出），本轮以 devloop_git diff 逐文件核对 recommend.py / test_research_semantics.py；ledger.py、recommend_ui.py 在 delta 中为空改动，与 handoff 一致。\n\n一、上轮 3 条 issue 逐条复核：全部 fixed。\n1) P1 iss-mx3dx3qp-4f2f16（回撤入场基准）：`_drawdown_from_prices` 2909-2914 改为 `if nav.empty: return None`，并用 `running_peak = nav.cummax().clip(lower=1.0)` 后 `drawdown = (nav / running_peak - 1.0).min()`，entry 日 open→close 跌幅计入；`_drawdown_from_horizons` 2966-2971 先 `path = pd.concat([pd.Series([1.0], index=[0]), nav]).sort_index()`，start 改 T+0。新增回归 660-700：entry 日 100→90 后持平断言 -10%，仅 T+1 均值 -10% 断言 -10% 且 observations=2；旧实现两例都会返回 0.0，回归有效。回撤口径已满足验收②。\n2) P2 iss-mx3dx3ro-2cf4ad（分位口径）：2374 新增 diagnostics.technical_rank_n=len(rows)，2527-2530/2604/2633 透传到 detail；`_scoring_bridge` 2674-2684 改为「加载标的分位 …（全池 N=…，rank(pct)×100；候选池内综合分分位另算）」，详情 2733-2739 改为「综合分分位 …（候选池 N=…）」，详情同批表 2785 与简报 3224 表头改「综合分位」；tests 574-583 断言新文案、断言不再出现「批内排名分」。全池技术排名与候选池综合分分位已区分，且新增 N 可复算。\n3) P2 iss-mx3dx3sk-a6ee5c（停牌缺口）：`_drawdown_from_prices` 2873-2900 对 missing_columns / missing_entry_bar / missing_entry_open / no_close_in_window / missing_entry_close 记入 skipped_codes，2928-2930 返回；batch_review 3069-3073 计算 gap_codes/partial；batch_review_markdown 3128-3160 显示「跳过」「缺口 N 只，TopN 不完整」；新增 704-731 断言 skipped/gap/partial 与 markdown 文案。缺口已可见。\n\n二、验收与契约：①详情仍可追溯 data_as_of/因子贡献/evidence_id/同批对比；②TopN 后续收益、超额、命中率、样本数逻辑未动，回撤已含入场基准；③run_id/evidence_id 追溯与单批简报未变；④排序/权重未变（diff 仅涉及 diagnostics、文案、回撤与跳过披露，0.45/0.55 未动），112/148/1223 测试、ruff、mypy、CI 均有记录。ARCH-01/02、DATA-01/02、LEDGER-01 未发现新的违反；无 P0/P1，无安全问题。\n\n三、本轮新登记 1 条非阻断 P2（iss-mx3fsgoy-e5ffc3）：`_drawdown_from_prices` 2873 `skipped = list(skipped_codes or [])` 复制列表，batch_review 3041/3054 传入的 `skipped_codes` 始终为空，3085 仍按顶层返回，导致 `review[\"skipped_codes\"]==[]` 而 `review[\"drawdown\"][\"skipped_codes\"]` 有内容；markdown 走 drawdown 子字典所以用户可见文案正确，但 batch_review 返回契约自相矛盾。建议合并前回填 `skipped_codes = list((drawdown or {}).get(\"skipped_codes\") or [])`，并在新增用例补 `assertEqual(review[\"skipped_codes\"], drawdown[\"skipped_codes\"])`。该条为 P2 提示，不阻断验收。\n\n四、补充观察（未登记为 issue，因同文件 P2 配额与严重度；建议后续顺手处理）：`_review_window` 仍用 bdate_range 近似交易日，与 caveat「20 个交易日」不完全一致；详情页仍未展示 items_detail 已落盘的 data_quality/cache_as_of/degraded_reason；旧批次缺 tradable_from 时仍用 data_as_of 冒充回撤起点；新增 5 类跳过原因中仅 missing_entry_bar 有回归，其余 4 类只有简单 append。\n\n结论与条件：评审通过（openP0=0、openP1=0，上轮 3 条 fixed）。PR #69 具备合并条件；合并前请开发（plan-20261128-002 owner）修复 P2 iss-mx3fsgoy-e5ffc3 并补断言，或在本 handoff 中显式记录延期到 plan 收尾前处理。若合并前修复：该提交 CI 绿后即完全解决；若选择延期：验收结论维持通过，但 plan-20261128-002 不得在 P2 未修复/未记录 follow-up 的情况下关闭，完全解决以 P2 修复且 CI 绿为准。合并由用户/评审执行，开发不自行合并。",
+  "startedAt": "2026-11-30T15:41:41.331Z",
+  "finishedAt": "2026-11-30T15:42:47.331Z",
+  "rulesVersion": "v1.1",
+  "counts": {
+    "P0": 0,
+    "P1": 0,
+    "P2": 1,
+    "total": 1
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "id": "ho-20261130-058",
+  "role": "reviewer",
+  "kind": "review",
+  "planItemId": null,
+  "threadId": "rev-20261130-004",
+  "sessionId": "",
+  "title": "评审：短缓存静默短历史：short_history 诊断与截断缓存回归",
+  "summary": "第 3 轮 targeted 复核（scope=targeted，针对上轮 4 条 issue）通过，verdict=approve。\n\n一、台账与反馈\n4 条 issue 均为 status=fixed，开发者回填 feedback 均 option=fixed、verdict=good、effective=true，并引用具体 commit/用例：P1 iss-mx2jsima-b76087（tests/test_data_pit_events.py:2030-2053）、P2 iss-mx2jsinq-2a7786（同文件 2056-2082）、P2 iss-mx2jsip4-d82183（同文件 2084-2124）、P2 iss-mx3825yj-1d3238（35ccd97 的 tests/test_factors_panel.py:332-386）。当前 counts：openP0=0、openP1=0、openP2=0。\n\n二、逐条复核（对照 6d34dca / 35ccd97 / ff4fb21）\n1) P1 已修：astock/data.py:1498-1513 的 verified_start 判定与 :1195-1205 的 short_history 入集；test_verified_short_history_is_degraded_not_refetched 断言 build record 含 short_history=True/cache_start=20250107/requested_start=20250102/gap_days=3、不入 skipped，load_daily_panel 返回 3 行、coverage status=degraded、dropped_codes=0 且无 daily 补抓。\n2) P2 已修：astock/data.py:1686-1699 重建失败改 try/except 并写 diagnostics，:1454-1458 过滤 resolved；test_resolved_short_history_survives_dataset_rebuild_failure 覆盖「第 2 次构建抛错仍返回完整 6 行、attrs 无 short_history、diagnostics 有重建失败」。\n3) P2 已修：astock/data.py:1099-1103 保留 cache_start/requested_start/gap_days，:1028-1041 把带上下文的 unfetchable 归为 dropped；test_short_history_failure_context_survives_second_scan 连续两次 load_daily_panel 均保留上下文与「连接超时」。\n4) P2 已修：tests/test_factors_panel.py:332-386 恢复 test_run_factor_ic_keeps_short_history_in_coverage，fake_panel 注入 coverage[\"short_history\"]，fake_compute_ic 捕获 coverage，断言 result.coverage[\"short_history\"]==[short]、捕获值一致、coverage_frames「短历史」行含 000001.SZ 与 20241101；该文件 16 passed，四文件全量 208 passed。\n\n三、验收与交付\nA1-A4 均有对应实现与测试：诊断字段（代码/缓存起点/请求起点）、补抓成功返回完整窗口、失败显式降级且 coverage 可见、build_daily_dataset + load_daily_panel + run_factor_ic 回归、完整缓存路径 207/208 passed + ruff All checks passed + mypy Success 47 files。PR #65 已合并入 main（86cdb7c）；PR #68（ff4fb21，从 main 切出的单文件 factors 回归）open，CI run 46418196788 test 3m4s/png-export 1m10s 全绿；工作区 astock/ 无未提交代码改动。\n\n四、结论与后续\n本轮未发现新的 P0/P1/P2，verdict=approve，openP0=0/openP1=0，按规则标记完全解决。剩余仅交付动作（不阻断本评审）：分支所有者合并 PR #68，并把 plan-20261130-002 置 done；合并后以 PR #68 最新 head 的 CI 全绿作为最终交付凭证。若后续再改 astock/data.py 或 astock/factors.py 的 short_history 逻辑，需重新开评审轮并补对应回归。",
+  "requirements": [],
+  "changes": [],
+  "tests": [],
+  "permissions": [],
+  "delivery": {
+    "branch": "",
+    "commit": "",
+    "pr": "",
+    "ci": "",
+    "merge": "",
+    "status": "pending"
+  },
+  "review": {
+    "roundNo": 3,
+    "verdict": "approve",
+    "resolved": true,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261130-048",
+  "next": "",
+  "createdAt": "2026-11-30T12:52:02.339Z",
+  "markdownPath": ".devloop/handoffs/ho-20261130-058.md"
+}

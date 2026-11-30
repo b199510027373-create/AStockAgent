@@ -2,14 +2,14 @@
   "id": "plan-20261128-005",
   "title": "Agent 体验：引用、表格图、导出与可重放",
   "description": "P2 Agent 体验：引用来源、自然语言表格→图、PNG/HTML 导出、可重放、失败明说；table_chart 已完成契约/工具/UI 基础，本项收口体验与证据。与论文 006 协调：演示材料只引用论文已定稿结果。",
-  "status": "todo",
+  "status": "done",
   "priority": "P2",
   "milestone": "ms-agent",
   "owner": "human",
   "start": "2026-12-08",
   "due": "2026-12-10",
   "estimateH": 12,
-  "progress": 0,
+  "progress": 100,
   "acceptance": [
     "Agent 回答带可点击来源，文件回答带文件名/页码或工作表/单元格",
     "自然语言请求表格图时能返回真实 figure，不降级为文字",
@@ -23,16 +23,33 @@
     "plan-20261128-002"
   ],
   "links": {
+    "branch": "feat/plan-20261128-005-agent-experience",
+    "commit": "f9cc34d",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/72",
+    "ci": "test pass 3m58s; png-export pass 54s (run 46469970280)",
+    "merge": "71961567f6597ae10198c3eecae7aa4dda14f305",
     "files": [
-      "astock/agent/agent_chat_ui.py",
+      "astock/agent_chat_ui.py",
       "astock/agent/files.py",
       "astock/agent/evals.py",
       "tests/test_agent_runtime.py",
-      "tests/test_agent_chat_ui.py"
+      "tests/test_agent_chat_ui.py",
+      "tests/test_agent_chat.py"
     ],
     "fact_source": "docs/thesis_product_fact_source_v1.json",
-    "handoff": "docs/AStockAgent_thesis_product_handoff_v1.md"
+    "handoff": "docs/AStockAgent_thesis_product_handoff_v1.md",
+    "test": [
+      ".venv\\Scripts\\python.exe -m pytest tests\\test_agent_chat_ui.py -q -> 6 passed（含多轮引用锚点隔离、PNG 缺失降级状态栏说明）",
+      ".venv\\Scripts\\python.exe -m pytest tests\\test_agent_chat.py tests\\test_agent_chat_ui.py -q -> 71 passed",
+      ".venv\\Scripts\\python.exe -m pytest tests\\test_agent_runtime.py tests\\test_thesis_sync.py tests\\test_ci_quality_gates.py -q -> 122 passed",
+      ".venv\\Scripts\\python.exe -m pytest tests\\test_agent_chat_ui.py tests\\test_agent_chat.py tests\\test_agent_runtime.py tests\\test_thesis_sync.py tests\\test_ci_quality_gates.py -q -> 193 passed, 3 warnings in 36.24s",
+      ".venv\\Scripts\\python.exe -m ruff check astock tests -> All checks passed!",
+      ".venv\\Scripts\\python.exe -m mypy astock app.py -> Success: no issues found in 47 source files",
+      ".venv\\Scripts\\python.exe -m compileall -q astock app.py -> 无输出（exit 0）"
+    ],
+    "review": "rev-20261201-001"
   },
   "createdAt": "2026-11-27T20:47:29.657Z",
-  "updatedAt": "2026-11-27T21:21:42.597Z"
+  "updatedAt": "2026-11-30T17:13:28.450Z",
+  "devSessionId": "session-8b4d500b-7e4e-4670-aab9-9e2ddbcf995e"
 }

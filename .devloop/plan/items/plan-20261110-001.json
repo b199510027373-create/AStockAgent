@@ -2,14 +2,14 @@
   "id": "plan-20261110-001",
   "title": "修复 P2：compute_tracking 写库失败不应让「推荐跟踪」页整体失败",
   "description": "来源：评审 rev-20261110-002 第 2 轮 P2 iss-mwaf2gq4（astock/track.py:1172-1174）。4d41512 把 compute_tracking 的 save_tracking 写入块抽成 _save_tracking_rows 后不再有外层 try/except，SQLite 写失败（如调度线程写 ledger 时 database is locked）会让跟踪页整体 failed、表格清空；改动前只丢持久化。建议：compute_tracking 包 try/except 并在 status 追加「⚠️ 跟踪结果未写入 ledger（TypeName），本次仅页面展示」；补测试 patch ledger.save_tracking 抛 sqlite3.OperationalError 时 detail 非空且 status 含提示。",
-  "status": "backlog",
+  "status": "done",
   "priority": "P2",
   "milestone": "",
   "owner": "human",
   "start": "2026-12-14",
   "due": "2026-12-15",
   "estimateH": 0,
-  "progress": 0,
+  "progress": 100,
   "acceptance": [],
   "tags": [
     "track",
@@ -19,8 +19,19 @@
   "deps": [],
   "links": {
     "review": "rev-20261110-002",
-    "issue": "iss-mwaf2gq4"
+    "issue": "iss-mwaf2gq4",
+    "commit": "82213e9",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/52",
+    "branch": "feat/plan-20261110-001-track-save-failure",
+    "test": [
+      "python -m pytest tests/test_core_paths.py -k tracker -q => 2 passed",
+      "mutation: 临时移除 try/except 后 test_tracker_write_failure_keeps_table_and_warns FAILED，已恢复",
+      "python -m pytest tests/test_core_paths.py tests/test_use_cases.py tests/test_track_nav.py tests/test_alpha_banner.py tests/test_hardening.py -q => 121 passed",
+      "python -m mypy astock app.py => Success: no issues found in 47 source files",
+      "python -m ruff check astock tests => All checks passed"
+    ]
   },
   "createdAt": "2026-11-10T08:20:45.818Z",
-  "updatedAt": "2026-11-21T07:38:09.190Z"
+  "updatedAt": "2026-11-30T13:05:08.708Z",
+  "devSessionId": "session-3db1f1f4-d507-43aa-835a-1190185468b7"
 }

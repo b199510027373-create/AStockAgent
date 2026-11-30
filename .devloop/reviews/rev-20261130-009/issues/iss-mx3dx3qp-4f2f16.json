@@ -1,0 +1,33 @@
+{
+  "id": "iss-mx3dx3qp-4f2f16",
+  "threadId": "rev-20261130-009",
+  "roundNo": 1,
+  "severity": "P1",
+  "category": "correctness",
+  "file": "astock/recommend.py",
+  "lines": "2862-2879, 2902-2918",
+  "title": "回撤净值缺 1.0 入场基准：entry 日与 T+1 的亏损被系统性地抹掉（验收②）",
+  "evidence": "`_drawdown_from_prices` 以 entry 日 open 为分母（2862 `base = _num(daily.loc[entry, \"open\"])`），但净值首点是 entry 日 close/open（2876 `nav = (prices / pd.Series(entry_price, dtype=float)).mean(axis=1).dropna()`），回撤从该首点起算（2879 `drawdown = float((nav / nav.cummax() - 1.0).min())`）。若 tradable_from 当日 open=100、close=90、其后持平，nav=[0.9,0.9]，返回 0.0 而不是 -10%。`_drawdown_from_horizons` 同样没有 1.0 基线：2903 直接构造 `1.0 + float(row[\"mean_ret\"])`，2918 从首个 T+N 点起 cummax；只有 T+1 均值 -10% 时 nav=[0.9]，返回 0.0（observations=1），markdown 3089-3092 照样打印「回撤：0.00%」。现有用例 tests/test_research_semantics.py:643-649 的 entry 日 close==open，609-612 三个 horizon 齐全，两个缺陷都不会暴露。",
+  "suggestion": "两条路径都先插入 1.0 入场基准再 cummax：prices 路径在 entry 之前加一个 1.0 净值点（或把 entry 日 open 作为首点），horizons 路径先 `pd.concat([pd.Series([1.0]), nav])`；horizons 有效观测点 <2 时返回 `value=None, caliber=\"insufficient_observations\"`，markdown 不打印 0.00%。补两个回归：entry 日 100→90 后持平断言 -10.0%；仅 T+1 均值 -10% 断言 -10.0%（或 None，与所选策略一致）。改完后「回撤」才符合验收②的窗口口径。",
+  "confidence": 0.85,
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T15:39:06.765Z"
+  },
+  "createdAt": "2026-11-30T14:50:05.233Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T15:39:06.765Z"
+    }
+  ]
+}

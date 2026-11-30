@@ -1,0 +1,17 @@
+{
+  "id": "rev-20261201-001",
+  "title": "评审：Agent 体验：引用、表格图、导出与可重放",
+  "planItemId": "plan-20261128-005",
+  "sourceDevSessionId": "session-8b4d500b-7e4e-4670-aab9-9e2ddbcf995e",
+  "branch": "feat/plan-20261128-005-agent-experience",
+  "base": "main",
+  "files": [
+    "astock/agent_chat_ui.py",
+    "tests/test_agent_chat.py",
+    "tests/test_agent_chat_ui.py"
+  ],
+  "status": "approved",
+  "createdAt": "2026-11-30T16:27:20.404Z",
+  "updatedAt": "2026-11-30T17:04:37.626Z",
+  "reviewSessionId": "session-f8957e51-d7c7-4971-ba19-747ba9d0dc15"
+}

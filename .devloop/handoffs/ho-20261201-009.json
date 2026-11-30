@@ -1,0 +1,144 @@
+{
+  "id": "ho-20261201-009",
+  "role": "developer",
+  "kind": "update",
+  "planItemId": "plan-20261128-005",
+  "threadId": null,
+  "sessionId": "",
+  "title": "plan-20261128-005 评审修复：引用锚点轮次隔离 + 分支收敛 + PNG 断言",
+  "summary": "按 rev-20261201-001 修复三项：① P1 引用锚点改为 cite-<turn>-N 并用 gr.State 保存最近 8 轮已渲染卡片，旧回答链接不再指向新轮卡片；② P2 分支 rebase 到 origin/main（c385d08），main..HEAD 只剩本项 3 个文件；③ P2 PNG 降级断言改查真实 .png 产物或状态栏「未生成 PNG」，并新增模拟 kaleido 不可用的端到端用例。分支已 force-with-lease 推送 decf24c。",
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "P2 Agent 体验：引用来源、自然语言表格→图、PNG/HTML 导出、可重放、失败明说；收口体验与证据",
+      "source": "plan-20261128-005 description"
+    },
+    {
+      "id": "R2",
+      "text": "Agent 回答带可点击来源，文件回答带文件名/页码或工作表/单元格",
+      "source": "plan-20261128-005 acceptance #1"
+    },
+    {
+      "id": "R3",
+      "text": "自然语言请求表格图时能返回真实 figure，不降级为文字",
+      "source": "plan-20261128-005 acceptance #2"
+    },
+    {
+      "id": "R4",
+      "text": "图表/结果支持 PNG/HTML 导出与一次可重放",
+      "source": "plan-20261128-005 acceptance #3"
+    },
+    {
+      "id": "R5",
+      "text": "失败时说明原因与缺失输入，不静默降级",
+      "source": "plan-20261128-005 acceptance #4"
+    },
+    {
+      "id": "R6",
+      "text": "P1 多轮引用锚点冲突：cite-N 每轮重编号导致旧回答链接指错/死链；需轮次命名空间并覆盖第二轮及无引用轮次",
+      "source": "rev-20261201-001 iss-mx3hm0he-29aef6"
+    },
+    {
+      "id": "R7",
+      "text": "P2 分支 diff 含其他 plan 文件且基线落后 main；需 rebase 到 main 并只交付本项文件",
+      "source": "rev-20261201-001 iss-mx3hmkpm-73b080"
+    },
+    {
+      "id": "R8",
+      "text": "P2 PNG 降级断言检查 final[7]（成功时为空）属恒真；应检查 final[6] 真实 PNG 或 final[5] 状态栏说明，并覆盖有无 kaleido 两种环境",
+      "source": "rev-20261201-001 iss-mx3hmnpf-ccd623"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/agent_chat_ui.py",
+      "summary": "link_answer_citations 增加 turn 参数生成 #cite-<turn>-N；新增 _namespaced_citations_html 重写详情卡锚点；新增 gr.State cite_turns_state 保存最近 8 轮已渲染引用块，respond 作为第 10 个输入/输出；clear 同步重置；单轮/异常/空输入分支返回 10 元组",
+      "commit": "decf24c"
+    },
+    {
+      "path": "tests/test_agent_chat_ui.py",
+      "summary": "新增多轮引用回归（第一轮链接在第二/三轮仍指向 id=cite-1-1，第三轮无引用不造链接、不清旧卡）；PNG 断言改为真实 .png 或状态栏「未生成 PNG」；新增 _try_png 返回 kaleido 缺失时状态栏降级说明测试；断言更新为 cite-1-1",
+      "commit": "decf24c"
+    },
+    {
+      "path": "tests/test_agent_chat.py",
+      "summary": "UiBuilderTests 的 respond 输出元组长度 9→10（新增 cite_turns_state），其余断言保持",
+      "commit": "decf24c"
+    },
+    {
+      "path": "git",
+      "summary": "rebase --onto origin/main 50a6880 丢弃旧共享分支历史：main..HEAD 仅 astock/agent_chat_ui.py、tests/test_agent_chat.py、tests/test_agent_chat_ui.py；备份分支 backup/plan-005-pre-rebase",
+      "commit": "6605af0, decf24c"
+    }
+  ],
+  "tests": [
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest tests\\test_agent_chat_ui.py -q",
+      "result": "6 passed, 1 warning in 31.63s",
+      "passed": true,
+      "evidence": "含 test_multi_turn_citations_keep_previous_links_alive 与 test_table_chart_without_png_reports_degradation_in_status"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest tests\\test_agent_chat.py tests\\test_agent_chat_ui.py -q",
+      "result": "71 passed, 3 warnings in 48.52s",
+      "passed": true,
+      "evidence": "现有 UI/控制器/引用/重放测试与新增验收测试同时通过"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest tests\\test_agent_runtime.py tests\\test_thesis_sync.py tests\\test_ci_quality_gates.py -q",
+      "result": "122 passed, 1 warning in 9.56s",
+      "passed": true,
+      "evidence": "评审要求的运行时/论文同步/质量门禁回归"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m ruff check astock tests",
+      "result": "All checks passed!",
+      "passed": true,
+      "evidence": "CI 同款 ruff 0.17.3 检查"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m mypy astock app.py",
+      "result": "Success: no issues found in 47 source files",
+      "passed": true,
+      "evidence": "CI 同款 mypy 2.4.1 检查"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m compileall -q astock app.py",
+      "result": "无输出（通过）",
+      "passed": true,
+      "evidence": "字节码编译检查"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "force-push shared branch",
+      "reason": "评审 P2 要求 rebase 到 main 并只保留本项文件；已用 --force-with-lease 推送 decf24c，远端与本地 HEAD 一致",
+      "status": "granted"
+    },
+    {
+      "name": "merge to main",
+      "reason": "需 reviewer 第二轮 approve 后由用户合并；本轮不自行合并",
+      "status": "needed"
+    }
+  ],
+  "delivery": {
+    "branch": "feat/plan-20261128-005-agent-experience",
+    "commit": "decf24c",
+    "pr": "",
+    "ci": "PR 未创建，无 CI 运行；本地已跑 CI 同款 ruff/mypy/compileall 与相关 pytest",
+    "merge": "未合并",
+    "status": "branch-ready"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261201-005",
+  "next": "请 reviewer 按 rev-20261201-001 scope=diff 做第二轮（base main c385d08，head decf24c），重点复核三条 issue 是否关闭：iss-mx3hm0he 多轮锚点、iss-mx3hmkpm 分支收敛、iss-mx3hmnpf PNG 断言；通过后再合并与发布。",
+  "createdAt": "2026-11-30T16:50:16.831Z",
+  "markdownPath": ".devloop/handoffs/ho-20261201-009.md"
+}

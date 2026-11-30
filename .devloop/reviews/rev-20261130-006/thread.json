@@ -49,11 +49,12 @@
     "tests/test_thesis_sync.py",
     "tools/__init__.py",
     "tools/apply_thesis_plan_links.py",
+    "tools/bench_compute_ic.py",
     "tools/check_thesis_sync.py",
     "tools/data_health.py"
   ],
-  "status": "changes_requested",
+  "status": "approved",
   "createdAt": "2026-11-30T02:15:51.521Z",
-  "updatedAt": "2026-11-30T03:17:39.730Z",
+  "updatedAt": "2026-11-30T12:12:45.411Z",
   "reviewSessionId": "session-09973b5b-cd32-44d1-a1f7-f30145048794"
 }

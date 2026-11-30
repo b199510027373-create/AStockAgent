@@ -1,0 +1,33 @@
+{
+  "id": "iss-mx3hb1vi-a1b7d9",
+  "threadId": "rev-20261130-007",
+  "roundNo": 3,
+  "severity": "P2",
+  "category": "docs",
+  "file": "docs/AStockAgent_thesis_product_handoff_v1.md",
+  "lines": "131-133",
+  "title": "交接文档/CLI docstring 的退出码与 JSON envelope 描述与实现不一致",
+  "evidence": "交接文档 v1.2 的退出码描述与实现不一致：`docs/AStockAgent_thesis_product_handoff_v1.md:131` 写“0=一致且论文侧 links 已齐全”，但 `astock/thesis_sync.py:main` 只在 `args.thesis_root is not None` 时才调用 `apply_plan_links`；只跑 `check --data-root`（不给 `--thesis-root`）仍可能返回 0 而未核对 links。另 `docs/AStockAgent_thesis_product_handoff_v1.md:133` 写“manifest 缺 thesis_link_patch 时输出 `ERROR:`”，但 JSON 模式（`--json --thesis-root`）实际只把错误放进 `plan_links.error`，stdout 是单一 envelope，不打印 `ERROR:` 到 stderr；`tests/test_thesis_sync.py` 的 `test_check_cli_reports_missing_patch_without_traceback` 也只在文本模式断言 stderr。`tools/check_thesis_sync.py:11` 还把 envelope 写成“``check`` 字段 + ``plan_links`` 字段”，实际顶层是 `status`/`ok`/`errors`/`warnings`/`facts` + `plan_links`，没有名为 `check` 的键；:14 的“0=一致且论文侧 links 已齐全”同样未限定 `--thesis-root`。",
+  "suggestion": "把退出码说明改为条件式：“未给 --thesis-root 时 0=数据一致；给了 --thesis-root 时 0 还要求论文侧 links 已齐全（待写入=1）”。把缺 patch 的说明拆成文本/JSON 两种：文本模式 stderr 一行 `ERROR:`；`--json --thesis-root` 时 stdout 仍是单一 envelope，错误在 `plan_links.error`，不额外打印 `ERROR:`。同步把 `tools/check_thesis_sync.py:11` 的“``check`` 字段”改成“`status`/`ok`/`errors`/`warnings`/`facts` 等 check 字段”，:14 的 0 说明加同样的 `--thesis-root` 限定；改完跑一次 `python tools/check_thesis_sync.py --check --json` 与 `--check --json --thesis-root ...`，确认文本/JSON 两种输出与文档一致。",
+  "confidence": 0.9,
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T16:26:36.668Z"
+  },
+  "createdAt": "2026-11-30T16:24:54.846Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T16:26:36.668Z"
+    }
+  ]
+}

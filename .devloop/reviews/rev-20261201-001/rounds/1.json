@@ -1,0 +1,19 @@
+{
+  "id": "rev-20261201-001-r1",
+  "threadId": "rev-20261201-001",
+  "roundNo": 1,
+  "scope": "full",
+  "scopeReason": "第 1 轮：全量代码",
+  "status": "completed",
+  "verdict": "request_changes",
+  "summary": "第 1 轮全量评审 plan-20261128-005（branch feat/plan-20261128-005-agent-experience，HEAD 13d451b，base main）。结论 request_changes：openP0=0，openP1=1，openP2=2。\n\n【已验证成立】单轮引用可点击：link_answer_citations 与 render_citations_html 的 cite-N 编号对同一 citations 列表一致（astock/agent_chat_ui.py:144-158、astock/agent/chat.py:1092-1116），tests/test_agent_chat_ui.py:114-135 覆盖；回答不含标签时不造假链接（:138-155）；真实 table_chart→figure→HTML 导出→replay_last 有真实工具链证据（:158-230）；失败降级说明原因与缺失输入（:233-257）。验收 2/3/4 证据基本成立（PNG 断言另有缺陷，见问题 3）。测试执行归开发，本轮未代跑。\n\n【问题】\n1) P1 多轮引用锚点串台（iss-mx3hm0he-29aef6）：页面只有一个 citations_html 组件（agent_chat_ui.py:218），每轮从空引用重建（:257、260-261、278），历史回答保留 `#cite-N`（:312-314），而卡片 id 每轮从 cite-1 重新编号（chat.py:1099、1114）；第二轮后旧链接指向第二轮卡片（或成死链），验收 1 在历史消息上失效/指错来源。需按轮次命名空间（如 cite-{turn}-{n}）或把卡片放回各条消息，并补双轮回归测试。\n2) P2 交付范围与 diff 不一致（iss-mx3hmkpm-73b080）：13d451b 只改 2 个文件，但 diff base=main..HEAD 有 17 个文件（含其他计划项的 scoring/data/factors/thesis_sync 提交）；且分支基点早于 main 当前内容（工作区 fact_source 仍 1.0.0，main 为 1.0.1；thesis_sync 缺 verify_plan_links/--check/原子写，tests 少约 20 个）。需将非本计划项提交拆走或确认已先合入 main，rebase 到 fe60110，更新 handoff 变更范围与证据；第 2 轮只复核 rebase 后 2 文件 diff。\n3) P2 PNG 降级断言检查错字段（iss-mx3hmnpf-ccd623）：tests/test_agent_chat_ui.py:223 查 final[7]（图表问题面板，成功时为空，恒真），而「PNG 未导出」写在 final[5] 状态栏（agent_chat_ui.py:319-326、329-339）；也未断言 final[6] 里有 .png。应改为 `any(.png in final[6]) or \"PNG 未导出\" in final[5]`，并在有无 kaleido 两种环境下验证。\n\n【修复归属与关闭条件】由开发修复上述 3 项：加轮次锚点命名空间 + 双轮测试；rebase main 并按计划项拆分提交；修正 PNG 断言。修完重跑 tests/test_agent_chat_ui.py、tests/test_agent_chat.py、tests/test_agent_runtime.py、tests/test_thesis_sync.py、tests/test_ci_quality_gates.py 及 ruff/mypy，附命令与结果到 handoff。第 2 轮按 diff 复核（仅 2 文件 + 测试），P1/P2 全部 fixed 且 openP0=0、openP1=0 时才 approve 并判定完全解决；在此之前不得按 branch-ready 合入。其余 15 个文件属其他计划项/主线内容，不在本次 approve 范围。",
+  "startedAt": "2026-11-30T16:27:20.615Z",
+  "finishedAt": "2026-11-30T16:34:05.830Z",
+  "rulesVersion": "v1.1",
+  "counts": {
+    "P0": 0,
+    "P1": 1,
+    "P2": 2,
+    "total": 3
+  }
+}

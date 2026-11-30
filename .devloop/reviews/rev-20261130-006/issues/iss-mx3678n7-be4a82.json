@@ -1,0 +1,33 @@
+{
+  "id": "iss-mx3678n7-be4a82",
+  "threadId": "rev-20261130-006",
+  "roundNo": 2,
+  "severity": "P2",
+  "category": "test-gap",
+  "file": "tests/test_factors_panel.py",
+  "lines": "586-593",
+  "title": "原始 t/p 用例在测试内用 IC 重算 t/p，未验证 compute_ic 的 t/p 公式",
+  "evidence": "tests/test_factors_panel.py:586-593 用 new_ic/old_ic 的 mean/std(ddof=1) 在测试内重算 new_t/old_t，并直接调 F.student_t_p 得到 p；compute_ic 的 t/p 实现（astock/factors.py:396-401：t = mean / (std / sqrt(n))、student_t_p(t, max(1, eff-1))）从未被调用。若实现把 std 的 ddof 改成 0、或 effective_n 的 overlap 用法变化，该用例仍会通过；而 docstring:571 写「同时复核 t/p 的原始值（非表内 round 值）」，与断言实际覆盖范围不符。IC 原始序列已在 584 行按 1e-9 验证，故这是测试声明与实现的缺口，不是当前代码错误。",
+  "suggestion": "抽一个 `_ic_stats(ics, horizon, rebalance)`（返回 mean/std/t/p）供 compute_ic 与测试共用，测试直接对该函数结果做 atol=1e-9 断言；或删掉 docstring 的 t/p 原始值声明，改为「t/p 由 1e-9 等价的 IC 序列按未变公式传递」并在代码注释中说明，避免用例名/文档夸大覆盖范围。",
+  "confidence": 0.85,
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T12:01:36.363Z"
+  },
+  "createdAt": "2026-11-30T11:14:01.219Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T12:01:36.363Z"
+    }
+  ]
+}

@@ -2,14 +2,14 @@
   "id": "plan-20261130-002",
   "title": "短缓存静默短历史：short_history 诊断与截断缓存回归",
   "description": "profile 发现当前 run_factor_ic 路径已有风险：当某只缓存 trade_date.min() > start_eff 时，build_daily_dataset 只按窗口切行、不校验窗口起点，_dataset_usable 又接受 requested_start <= start_eff 的短数据集，load_daily_panel 会静默返回短历史。实现：在 dataset 构建/面板覆盖层增加 short_history 诊断（代码、缓存 min、请求 start、缺口天数），按策略补抓或显式降级；run_factor_ic 覆盖度中暴露；补截断缓存回归测试，断言不静默返回短面板。",
-  "status": "in_review",
+  "status": "done",
   "priority": "P1",
   "milestone": "ms-quality",
   "owner": "human",
   "start": null,
   "due": null,
   "estimateH": 4,
-  "progress": 95,
+  "progress": 100,
   "acceptance": [
     "某只缓存 min > start_eff 时产生 short_history 诊断（含代码/缓存起点/请求起点）",
     "按策略补抓成功则返回完整窗口；补抓失败则显式降级并在 coverage 中可见，不静默当完整横截面",
@@ -28,8 +28,8 @@
   ],
   "links": {
     "branch": "feat/plan-20261128-005-agent-experience",
-    "ci": "PR #65 head c84211f run 46409264632：test pass 3m52s、png-export pass 1m10s；代码提交 6d34dca 起三次 run 全绿（46407863446 / 46408562863 / 46409264632）",
-    "commit": "6d34dca（代码+测试）；f185be1/d62dfc0/c84211f 为 devloop 记录",
+    "ci": "PR #65 合并 run 46414543288 ✅；PR #68 合并 8e82175 main run 46423697904 ✅（test 2m51s、png-export 1m17s）；main tip c385d08 run 46463184162 ✅；复核时 origin/main=d1a9937",
+    "commit": "6d34dca（代码+测试）；merge 86cdb7c（PR #65）、8e82175（PR #68）；复核 HEAD decf24c（目标文件与 origin/main 无 diff）",
     "files": [
       "astock/data.py",
       "astock/factors.py"
@@ -38,20 +38,23 @@
       "data",
       "factors"
     ],
-    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/65",
+    "pr": "PR #65 https://github.com/b199510027373-create/AStockAgent/pull/65（merged 86cdb7c）；PR #68 https://github.com/b199510027373-create/AStockAgent/pull/68（merged 8e82175）",
     "report": "docs/reports/daily_cache_compute_ic_profile_20261130.md",
+    "review": "rev-20261130-004 最新一轮 r3（targeted）approve，3 条 issue（P1 iss-mx2jsima-b76087 / P2 iss-mx2jsinq-2a7786 / P2 iss-mx2jsip4-d82183）均 fixed、feedback effective=true，openP0/P1/P2=0；thread.json status 字段仍为 changes_requested（评审侧元数据未回写，实际以 r3 为准）",
     "test": [
+      "[decf24c/venv] python -m pytest tests/test_data_pit_events.py -k \"short_history or truncated\" -q -> 7 passed, 111 deselected (9.24s)，连续 5 次通过",
+      "[decf24c/venv] python -m pytest tests/test_data_pit_events.py tests/test_data_time_semantics.py tests/test_data_adj_caliber.py tests/test_factors_panel.py -q -> 209 passed, 22 subtests passed (126.13s)",
+      "[decf24c/venv] python -m ruff check astock tests -> All checks passed",
+      "[decf24c/venv] python -m mypy astock app.py -> Success: no issues found in 47 source files",
       "[6d34dca] python -m pytest tests/test_data_pit_events.py -k \"short_history or truncated or later_request\" -x -q -> 7 passed, 110 deselected, 1 warning (9.44s)",
-      "[6d34dca] python -m pytest tests/test_data_pit_events.py tests/test_data_time_semantics.py tests/test_data_adj_caliber.py tests/test_factors_panel.py -q -> 207 passed, 22 subtests passed (112.83s)",
-      "[6d34dca] python -m ruff check astock tests -> All checks passed",
-      "[6d34dca] python -m mypy astock app.py -> Success: no issues found in 47 source files",
+      "[6d34dca] 四文件全量 -> 207 passed, 22 subtests passed (112.83s)",
       "[fc244bb] 目标 short_history -> 4 passed, 58 deselected (1.52s)；四文件全量 136 passed",
       "[41e626a] 目标 short_history -> 8 passed, 67 deselected (3.79s)；四文件全量 153 passed",
-      "远端 CI：PR #65 三次 run 均全绿（46407863446 / 46408562863 / 46409264632）",
+      "远端 CI：PR #65 三次 run 全绿（46407863446 / 46408562863 / 46409264632）；PR #68 run 46418196788 全绿；合并后 main run 46423697904 全绿",
       "说明：fc244bb/41e626a 已被上游 rebase 移出主线，现行实现以 6d34dca 为准"
     ]
   },
   "createdAt": "2026-11-29T17:43:41.652Z",
-  "updatedAt": "2026-11-30T11:30:03.494Z",
-  "devSessionId": "session-9c804ea6-118c-44b0-b7ce-23923f587013"
+  "updatedAt": "2026-11-30T17:09:32.047Z",
+  "devSessionId": "session-854fffb0-0425-4f24-92fa-20332edd7c30"
 }

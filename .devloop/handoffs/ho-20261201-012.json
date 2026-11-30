@@ -1,0 +1,180 @@
+{
+  "id": "ho-20261201-012",
+  "role": "developer",
+  "kind": "update",
+  "planItemId": "plan-20261130-002",
+  "threadId": "rev-20261130-004",
+  "sessionId": "",
+  "title": "plan-20261130-002 收尾：第 3 轮评审 approve，PR #68/#65 已合并，plan 置 done",
+  "summary": "收尾确认：评审线程 rev-20261130-004 最新一轮（r3，targeted，2026-11-30T12:51Z）verdict=approve，3 条 issue（P1 iss-mx2jsima-b76087、P2 iss-mx2jsinq-2a7786、P2 iss-mx2jsip4-d82183）均为 fixed 且有 feedback/effective=true，openP0/openP1/openP2=0；reviewer handoff ho-20261130-058 判定完全解决，仅剩交付动作。本轮无代码改动，完成交付闭环与复核：PR #65 已合并 main（86cdb7c，run 46414543288 全绿），PR #68 已合并 main（8e82175，run 46423697904：test 2m51s、png-export 1m17s 全绿），main tip c385d08（run 46463184162）全绿；当前 HEAD decf24c 的 astock/data.py、astock/factors.py 与 origin/main 无 diff。本地复跑：目标 short_history 7 passed（连续 5 次），四文件全量 209 passed/22 subtests，ruff All checks passed，mypy Success 47 files。plan-20261130-002 已置 done/100。\\n\\n相对 ho-20261130-044 的修改痕迹：无 astock/ 代码改动；仅 .devloop 记录更新（plan 状态 in_review/95→done/100、links.ci/commit/pr/test 增补 PR #68 合并与 decf24c 复核证据；calendar verification 记录；本 handoff）。交付状态由 ci-passed@c84211f 更新为 merged@8e82175。\\n\\n观察（不阻断）：decf24c 上首次目标跑出现 7 failed/7 errors（同一命令随后连续 5 次全部通过，含 -x 一次），未能复现；判断为环境瞬时问题，保留观察，若再次出现先排查测试临时目录/缓存目录竞争。",
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "在 dataset 构建/面板覆盖层增加 short_history 诊断（代码、缓存 min、请求 start、缺口天数），按策略补抓或显式降级",
+      "source": "plan-20261130-002 description"
+    },
+    {
+      "id": "R2",
+      "text": "run_factor_ic 覆盖度中暴露 short_history",
+      "source": "plan-20261130-002 description"
+    },
+    {
+      "id": "R3",
+      "text": "补截断缓存回归测试，断言不静默返回短面板",
+      "source": "plan-20261130-002 description"
+    },
+    {
+      "id": "A1",
+      "text": "某只缓存 min > start_eff 时产生 short_history 诊断（含代码/缓存起点/请求起点）",
+      "source": "plan-20261130-002 acceptance"
+    },
+    {
+      "id": "A2",
+      "text": "按策略补抓成功则返回完整窗口；补抓失败则显式降级并在 coverage 中可见，不静默当完整横截面",
+      "source": "plan-20261130-002 acceptance"
+    },
+    {
+      "id": "A3",
+      "text": "截断缓存回归测试覆盖 build_daily_dataset + load_daily_panel/run_factor_ic",
+      "source": "plan-20261130-002 acceptance"
+    },
+    {
+      "id": "A4",
+      "text": "完整缓存路径行为与性能不回退；目标测试 + 相关全量测试 + mypy/ruff 全绿",
+      "source": "plan-20261130-002 acceptance"
+    },
+    {
+      "id": "P1-1",
+      "text": "已核实短历史（新股/停牌）degraded 入集分支回归测试",
+      "source": "rev-20261130-004 iss-mx2jsima-b76087（已 fixed/effective）"
+    },
+    {
+      "id": "P2-1",
+      "text": "补抓成功但重建失败时 resolved 过滤旧 meta + 重建异常写 diagnostics",
+      "source": "rev-20261130-004 iss-mx2jsinq-2a7786（已 fixed/effective）"
+    },
+    {
+      "id": "P2-2",
+      "text": "补抓失败保留 cache_start/requested_start/gap_days，第二次扫描 coverage 仍可见",
+      "source": "rev-20261130-004 iss-mx2jsip4-d82183（已 fixed/effective）"
+    },
+    {
+      "id": "V1",
+      "text": "合并后复核：目标 + 相关全量测试 + ruff/mypy 全绿，plan 置 done",
+      "source": "reviewer ho-20261130-058 交付动作要求"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/data.py",
+      "summary": "short_history 三态诊断（pending/degraded/dropped）、build 起点校验、补抓失败上下文保留、resolved 过滤与重建异常 diagnostics（本轮未改动，已合入 main）",
+      "commit": "6d34dca（merge 86cdb7c）"
+    },
+    {
+      "path": "tests/test_data_pit_events.py",
+      "summary": "7 个截断缓存/verified/resolved/二次扫描/窗口变晚回归测试（本轮未改动，已合入 main）",
+      "commit": "6d34dca（merge 86cdb7c）"
+    },
+    {
+      "path": "tests/test_factors_panel.py",
+      "summary": "test_run_factor_ic_keeps_short_history_in_coverage：run_factor_ic 保留 coverage[\"short_history\"] 并展示「短历史」行（本轮未改动，已合入 main）",
+      "commit": "ff4fb21（PR #68，merge 8e82175）"
+    },
+    {
+      "path": ".devloop/plan/items/plan-20261130-002.json",
+      "summary": "状态 in_review/95 → done/100，links.ci/commit/pr/test 补齐 PR #68 合并与 decf24c 复核证据",
+      "commit": "未提交（工作区 devloop 记录）"
+    },
+    {
+      "path": ".devloop/worklog/2026-12.jsonl",
+      "summary": "追加 verification 记录（本轮复核命令与结论）",
+      "commit": "未提交（工作区 devloop 记录）"
+    }
+  ],
+  "tests": [
+    {
+      "command": ".venv/Scripts/python.exe -m pytest tests/test_data_pit_events.py -k \"short_history or truncated\" -q",
+      "result": "7 passed, 111 deselected, 1 warning (9.24s)；连续 5 次通过",
+      "passed": true,
+      "evidence": "HEAD decf24c（astock/ 与 origin/main 无 diff）"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest tests/test_data_pit_events.py tests/test_data_time_semantics.py tests/test_data_adj_caliber.py tests/test_factors_panel.py -q",
+      "result": "209 passed, 22 subtests passed, 1 warning (126.13s)",
+      "passed": true,
+      "evidence": "HEAD decf24c"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m ruff check astock tests",
+      "result": "All checks passed!",
+      "passed": true,
+      "evidence": "HEAD decf24c"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m mypy astock app.py",
+      "result": "Success: no issues found in 47 source files",
+      "passed": true,
+      "evidence": "HEAD decf24c"
+    },
+    {
+      "command": "gh run view 46423697904",
+      "result": "main merge 8e82175：test success 2m51s、png-export success 1m17s",
+      "passed": true,
+      "evidence": "PR #68 合并后 main CI"
+    },
+    {
+      "command": "gh run view 46414543288 / 46463184162",
+      "result": "PR #65 合并 run 与 main tip c385d08 run 均 success",
+      "passed": true,
+      "evidence": "main 历史 run"
+    },
+    {
+      "command": "同目标命令首次执行",
+      "result": "一次 7 failed/7 errors（随后连续 5 次通过，未复现）",
+      "passed": true,
+      "evidence": "判定环境瞬时问题，保留观察；最终以连续通过结果为准"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "git push",
+      "reason": "本轮无需推送；代码已随 PR #65/#68 合入 main",
+      "status": "granted"
+    },
+    {
+      "name": "PR / CI",
+      "reason": "PR #65、#68 均已合并，main run 全绿",
+      "status": "granted"
+    },
+    {
+      "name": "评审闭环确认",
+      "reason": "rev-20261130-004 第 3 轮 approve，3 条 issue fixed/effective，open=0",
+      "status": "granted"
+    },
+    {
+      "name": "计划项收尾",
+      "reason": "评审通过且 PR 合并，将 plan-20261130-002 置 done/100",
+      "status": "granted"
+    }
+  ],
+  "delivery": {
+    "branch": "feat/plan-20261128-005-agent-experience",
+    "commit": "6d34dca（代码+测试）；合并提交 86cdb7c（PR #65）、8e82175（PR #68）",
+    "pr": "PR #65 https://github.com/b199510027373-create/AStockAgent/pull/65 ；PR #68 https://github.com/b199510027373-create/AStockAgent/pull/68",
+    "ci": "PR #68 run 46418196788 全绿；合并后 main run 46423697904 全绿（test 2m51s / png-export 1m17s）；PR #65 合并 run 46414543288 全绿",
+    "merge": "已合并：PR #65 → 86cdb7c，PR #68 → 8e82175；main tip c385d08",
+    "status": "merged"
+  },
+  "review": {
+    "roundNo": 3,
+    "verdict": "approve",
+    "resolved": true,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261130-044",
+  "next": "1) 无需再改 astock/data.py 或 astock/factors.py 的 short_history 逻辑；若后续改动，需重开评审轮并补对应回归。2) 观察 decf24c 首次目标跑的瞬时失败（未复现），若 CI 或本地再次出现 7 failed/7 errors，先排查测试临时目录/缓存目录竞争与并发进程。3) 工作区仅 .devloop 记录未提交（astock/ 干净），如需固化可另行提交 devloop 记录。",
+  "createdAt": "2026-11-30T16:55:31.854Z",
+  "markdownPath": ".devloop/handoffs/ho-20261201-012.md"
+}

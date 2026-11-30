@@ -1,0 +1,33 @@
+{
+  "id": "iss-mx3aomra-27dade",
+  "threadId": "rev-20261130-007",
+  "roundNo": 1,
+  "severity": "P2",
+  "category": "testing",
+  "file": "tests/test_thesis_sync.py",
+  "lines": "202-233",
+  "title": "面板 columns/codes/months 不一致及 parquet 读取失败分支未覆盖",
+  "evidence": "`test_check_source_ok_with_fixture` 只在 `:206-208` 断言 facts 的 columns/months，未触发不一致；现有负例只覆盖 rows（`:220-225`）和 start（`:228-233`），没有 columns、codes、months 三个分支。`astock/thesis_sync.py` 对应错误分支在 `:431-432`（列数）、`:450-451`（股票数）、`:452-453`（月份数），均未被测试。另有 `_inspect_panel` 的 `pq.read_table` 在 `:443`，位于 `:420-426` 的 `try/except (OSError, ValueError)` 之外：parquet 元数据可读但数据页损坏时会抛异常而不是返回 invalid，也没有读失败用例。",
+  "suggestion": "补三个独立负例，分别改 `panel[\"columns\"]`、`panel[\"codes\"]`、`panel[\"months\"]`，断言 status=invalid 且错误文本包含“列数/股票数/月份数”；再补一个“把 parquet 截断/写坏后 check_source 返回 invalid 而不是抛异常”的用例。为让该用例通过，把 `pq.read_table` 一并放进 `_inspect_panel` 的 try，或在 `check_source` 捕获 `OSError/ValueError` 后 append error。",
+  "confidence": 0.9,
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T15:58:12.101Z"
+  },
+  "createdAt": "2026-11-30T13:19:31.126Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T15:58:12.101Z"
+    }
+  ]
+}

@@ -2,14 +2,14 @@
   "id": "plan-20261103-011",
   "title": "日线缓存按 trade_date 分区 + 横截面扫描",
   "description": "评审 §4.5：当前日线缓存是逐 (code, adj) 文件，横截面研究要\"49 只股票逐个 load 再拼面板\"，PIT 因子对齐约 86 秒。改为按 trade_date 分区的 Parquet dataset 后，因子/回测可直接 scan，目标 10 秒级。属于性能与可扩展性改造，需先保证 ADR-011 的 base_factor 契约不回退。",
-  "status": "backlog",
+  "status": "done",
   "priority": "P2",
   "milestone": "ms-research",
   "owner": "human",
-  "start": "2026-12-31",
+  "start": "2026-11-30",
   "due": "2027-01-08",
   "estimateH": 16,
-  "progress": 0,
+  "progress": 100,
   "acceptance": [
     "日线缓存按 trade_date 分区落 Parquet dataset",
     "横截面/因子面板可直接 scan，不再逐股 load 拼接",
@@ -24,8 +24,35 @@
   "links": {
     "adr": [
       "ADR-011"
+    ],
+    "module": "data",
+    "contract": [
+      "CACHE-01"
+    ],
+    "files": [
+      "astock/data.py",
+      "astock/factors.py",
+      "tests/test_data_pit_events.py",
+      "tests/test_factors_panel.py",
+      "tests/test_data_time_semantics.py",
+      "tests/test_data_adj_caliber.py",
+      "README.md"
+    ],
+    "commit": "58484050d30d4432a265abd75a17646f9c2f705b",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/57（merged）",
+    "merge": "35993af675f9c3aaf9f3aa0e051d33f718be84b6（squash，mergedAt 2026-11-28T17:49:08Z）",
+    "handoff": "ho-20261130-067",
+    "test": [
+      "[5848405] pytest tests/test_data_pit_events.py tests/test_data_time_semantics.py tests/test_factors_panel.py tests/test_data_adj_caliber.py -q -> 208 passed, 1 warning, 22 subtests passed (92.63s)",
+      "[5848405] pytest tests -q -m \"not png\" -> 1219 passed, 3 skipped, 6 deselected, 52 subtests passed (295.05s)",
+      "[5848405] mypy astock app.py -> Success: no issues found in 47 source files",
+      "[5848405] 运行态：cache/daily/_dataset/adj=qfq 每代 build 727 个 trade_date=YYYYMMDD/part-0.parquet；meta version=3/codes=47/rows=34102/partition_files=727/end_confirmed=true",
+      "[5848405] 同机基准 47 只/20231128-20261127：scan_daily 稳态 1.09/1.22/1.50s；load_daily_panel 稳态 2.15/2.19/2.40/2.45s；build 2.17-3.27s（不联网）；对照 load_many 热 2.50s/冷进程 9.06s/首轮 58.11s（含补抓）",
+      "[5848405] 同机基准 run_factor_ic 端到端：new 稳态 3.86-5.12s（面板 2.27-2.40s）；old(load_many) 3.78s（缓存全新鲜）；new 首次冷读 14.16-17.49s（个别 39.45s）",
+      "[5848405] 契约用例：test_warm_scan_reuses_dataset_without_touching_network / test_legacy_per_code_cache_is_migrated_by_scan / test_load_daily_panel_matches_enriched_load_daily / test_run_factor_ic_loads_panel_through_dataset_scan 全通过"
     ]
   },
   "createdAt": "2026-11-03T12:10:54.575Z",
-  "updatedAt": "2026-11-21T07:38:20.707Z"
+  "updatedAt": "2026-11-30T14:45:08.945Z",
+  "devSessionId": "session-8b51e417-e462-41bf-b9f2-b3f2e7c99259"
 }

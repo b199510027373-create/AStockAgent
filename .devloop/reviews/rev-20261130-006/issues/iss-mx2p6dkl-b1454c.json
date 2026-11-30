@@ -10,7 +10,24 @@
   "evidence": "test_compute_ic_matches_legacy_per_factor_implementation 对 Q1..Q5 与 Q5-Q1% 的断言是 `assert _close(round(float(means[q]), ...) * 100, 2), round(float(legacy_means[q]) * 100, 2)`（543-562 行），即先把分位均值四舍五入到 0.01% 再比 1e-9。分位表的显示分辨率是 1e-4（0.01%），因此原始均值相差 1e-4 量级也能通过；验收 #2 要求的「分位均值（Q1–Q5、Q5-Q1）1e-9 等价」在当前测试里没有被证明。IC 序列本身有 atol=1e-9 的原始值比对，但分位均值没有对应的原始值通道。t/p 同样只比 round 后的表值（对 1e-9 而言过宽，虽然可由 IC 序列的精确相等间接支撑）。",
   "suggestion": "在 oracle（_legacy_cells）里保留每个 (因子,日期) 的原始 q Series/均值向量，并直接与被测实现的原始分位均值比较，atol=1e-9、rtol=0：可以新增一个测试专用的小函数（例如在 factors.py 暴露 `_daily_quantile_means(values, fwd, neutralize, industry, size)` 或让 `_ic_and_quantile_means`/`_neutralize_matrix` 的返回保持原始精度），用同一 _mixed_missing_panel 逐日逐因子构造 legacy 的 rank→qcut→groupby 均值并与新实现结果比对；表格 round 后的断言保留作为展示层校验。修完后把该用例名补进 planItem.links.test 的目标测试列表。",
   "confidence": 0.85,
-  "status": "open",
-  "feedback": null,
-  "createdAt": "2026-11-30T03:17:27.477Z"
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T12:01:11.208Z"
+  },
+  "createdAt": "2026-11-30T03:17:27.477Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T12:01:11.208Z"
+    }
+  ]
 }

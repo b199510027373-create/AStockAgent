@@ -2,14 +2,14 @@
   "id": "plan-20261128-002",
   "title": "产品证据链：推荐详情、批次复盘与可追溯导出",
   "description": "P0 推荐证据链。把“为什么推这只”做成可追溯页面/接口：数据时点、因子贡献、事件证据、同批对比；批次复盘看 TopN 后续、超额、命中率、回撤；所有数字能回到 run_id/evidence_id。与论文 005/006 协调：共用 panel v2 和现有结果，不另跑一套实证。",
-  "status": "doing",
+  "status": "done",
   "priority": "P0",
   "milestone": "ms-product",
   "owner": "human",
   "start": "2026-12-01",
   "due": "2026-12-05",
   "estimateH": 20,
-  "progress": 5,
+  "progress": 100,
   "acceptance": [
     "单条推荐详情可追溯到 data_as_of、因子贡献、事件证据与同批对比",
     "批次复盘输出 TopN 后续收益、超额、命中率、回撤与样本数",
@@ -24,20 +24,36 @@
     "plan-20261109-001"
   ],
   "links": {
+    "ci": "run 46455202569 success",
+    "commit": "8a14ef7",
+    "merge_commit": "2a4ce72",
+    "merged_at": "2026-11-30T16:11:41Z",
+    "docs": [
+      "D:\\毕业论文\\论文需要\\M1_合成诊断缩小版交付说明_v3.md"
+    ],
+    "fact_source": "docs/thesis_product_fact_source_v1.json",
     "files": [
       "astock/recommend.py",
       "astock/recommend_ui.py",
       "astock/ledger.py",
       "tests/test_research_semantics.py"
     ],
-    "docs": [
-      "D:\\毕业论文\\论文需要\\M1_合成诊断缩小版交付说明_v3.md"
-    ],
-    "fact_source": "docs/thesis_product_fact_source_v1.json",
     "handoff": "docs/AStockAgent_thesis_product_handoff_v1.md",
-    "sync_check": "tools/check_thesis_sync.py"
+    "handoff_id": "ho-20261201-002",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/69",
+    "sync_check": "tools/check_thesis_sync.py",
+    "test": [
+      "pytest tests/test_research_semantics.py::BatchReviewTests -q -> 6 passed, 1 warning in 2.95s",
+      "pytest tests/test_research_semantics.py -q -> 112 passed, 1 warning in 56.45s",
+      "pytest tests/test_research_semantics.py tests/test_recommend.py tests/test_scheduler_ledger.py tests/test_backfill_ledger_contract.py -q -> 148 passed, 1 warning in 55.30s",
+      "pytest tests -q -m \"not png\" -> 1223 passed, 3 skipped, 6 deselected, 3 warnings, 52 subtests passed in 283.56s",
+      "ruff check astock/recommend.py astock/recommend_ui.py astock/ledger.py tests/test_research_semantics.py -> All checks passed",
+      "mypy astock/recommend.py astock/recommend_ui.py astock/ledger.py -> Success: no issues found in 3 source files",
+      "gh run watch 46455202569 --repo b199510027373-create/AStockAgent --exit-status -> test 3m53s pass; png-export 1m13s pass",
+      "gh pr view 69 --repo b199510027373-create/AStockAgent --json state,mergedAt,mergeCommit -> state=MERGED, mergedAt=2026-11-30T16:11:41Z, mergeCommit=2a4ce72"
+    ]
   },
   "createdAt": "2026-11-27T20:47:16.159Z",
-  "updatedAt": "2026-11-27T21:21:41.883Z",
-  "devSessionId": "session-b4aff568-7a2a-4d58-9519-997792f257ee"
+  "updatedAt": "2026-11-30T16:12:10.858Z",
+  "devSessionId": "session-cf949d1a-3ad9-48f2-968e-d7674d144aae"
 }

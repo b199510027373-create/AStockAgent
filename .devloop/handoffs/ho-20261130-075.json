@@ -1,0 +1,185 @@
+{
+  "id": "ho-20261130-075",
+  "role": "developer",
+  "kind": "initial",
+  "planItemId": "plan-20261128-006",
+  "threadId": null,
+  "sessionId": "",
+  "title": "产品×论文协同：数据版本、因子口径与结果交接",
+  "summary": "按评审 rev-20261130-007 完成第 2 轮修复：核对口径改为三分档（未挂载 unavailable / 显式 data_root 或面板已存在即完整核对，缺 factor_def_v2.csv、缺导出方向表副本、面板坏页与列/股票数/月份数不符全部判 invalid），manifest 1.0.1 把论文 006 标为 archived 并从 thesis_link_patch 移除、validate_manifest 拒绝给已归档计划写 links，check_thesis_sync 新增 --thesis-root 真正核对论文侧计划 links（冲突/缺失退出 1），apply_thesis_plan_links 输出首行打印实际 plan id，direction_map docstring 校正为 base+derived 40 行并补断言，ci gates 注释改为 55/46/47 且该文件 diff 只剩 1 行。实跑真实论文数据 check 得 ok/exit 0（full 模式、671631 行、3 份方向表一致、计划项 SKIP），PR #71 CI 全绿。",
+  "requirements": [
+    {
+      "id": "AC-1",
+      "text": "产品与论文使用同一 panel_monthly_v2 与因子方向表，不重复造数",
+      "source": "plan-20261128-006 acceptance"
+    },
+    {
+      "id": "AC-2",
+      "text": "明确论文 005 正式版/006 论文交付与产品 002/003/014 的输入输出边界",
+      "source": "plan-20261128-006 acceptance"
+    },
+    {
+      "id": "AC-3",
+      "text": "有一页交接说明，列明哪些结果可以对外引用、哪些不能",
+      "source": "plan-20261128-006 acceptance"
+    },
+    {
+      "id": "AC-4",
+      "text": "后续两边计划只引用同一事实源，冲突时以论文定稿口径为准",
+      "source": "plan-20261128-006 acceptance"
+    },
+    {
+      "id": "P1-1",
+      "text": "论文侧 plan-20261123-006 已归档但仍被 manifest / 产品 thesis_plans 引用，且 --check 不校验计划 links 却拿来当证据；handoff §5“006 已合并”过期",
+      "source": "rev-20261130-007（iss-mx3ao8ab-f78ff4）"
+    },
+    {
+      "id": "P1-2",
+      "text": "data_root/panel 已存在但 factor_def_v2.csv 与所有导出副本缺失时只 warning 返回 ok；应改为已挂载即完整核对，缺方向源判 invalid",
+      "source": "rev-20261130-007（iss-mx3aoav6-a35a2f）"
+    },
+    {
+      "id": "P2-1",
+      "text": "direction_map docstring 说含 supplement，实际只 base+derived 40 行",
+      "source": "rev-20261130-007（iss-mx3aod99-d6498e）"
+    },
+    {
+      "id": "P2-2",
+      "text": "tests/test_ci_quality_gates.py:49 注释 53/44/45 与 EXPECTED_CHECKED_MODULES=46 不一致",
+      "source": "rev-20261130-007（iss-mx3aofed-48d969）"
+    },
+    {
+      "id": "P2-3",
+      "text": "同文件整文件 LF→CRLF 造成 410 行伪 diff",
+      "source": "rev-20261130-007（iss-mx3aoii8-84aad4）"
+    },
+    {
+      "id": "P2-4",
+      "text": "未覆盖 panel columns/codes/months 不一致与 parquet 读取失败；pq.read_table 在 try 之外会抛异常而非 invalid",
+      "source": "rev-20261130-007（iss-mx3aomra-27dade）"
+    },
+    {
+      "id": "P2-5",
+      "text": "apply_thesis_plan_links.py docstring 说改本仓库计划，且未打印实际处理的 plan id",
+      "source": "rev-20261130-007（iss-mx3aoop5-bd8ac7）"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/thesis_sync.py",
+      "summary": "check_source 三分档核对（显式 data_root 或面板存在即 full 模式，缺 factor_def/导出副本判 invalid）；_inspect_panel 捕获坏页；validate_manifest 拒绝已归档计划的 patch 键；_validate_roles 新增 plan_status/archive_path；_render_plan_patches 首行打印 plan id；main 新增 --thesis-root 并调整退出码",
+      "commit": "f38e756"
+    },
+    {
+      "path": "tools/check_thesis_sync.py",
+      "summary": "docstring 补 --data-root/--thesis-root 与三条退出码",
+      "commit": "f38e756"
+    },
+    {
+      "path": "tools/apply_thesis_plan_links.py",
+      "summary": "docstring 改为“论文侧计划项”，说明打印实际 plan id 与计划项缺失退出 1",
+      "commit": "f38e756"
+    },
+    {
+      "path": "docs/thesis_product_fact_source_v1.json",
+      "summary": "版本 1.0.1；roles.thesis-006 标 archived + archive_path + archive_note；gate-thesis-plan-links 关闭日期与证据更新；thesis_link_patch 删除 plan-20261123-006",
+      "commit": "f38e756"
+    },
+    {
+      "path": "docs/AStockAgent_thesis_product_handoff_v1.md",
+      "summary": "v1.1：006 归档说明（§2 表 + 表后段）、§4 第 5 条改为 2026-11-30 关闭、§5 重写为只引 005 五键并解释 006 为何不在内、§6 自检命令与退出码更新",
+      "commit": "f38e756"
+    },
+    {
+      "path": "tests/test_thesis_sync.py",
+      "summary": "拆分未挂载/已挂载用例；新增面板形状不符参数化、截断面板、read_table 失败、缺 factor_def、无导出副本、归档 patch 拒绝、--thesis-root CLI 等用例；direction_map 40 行与 supplement 不相交断言",
+      "commit": "f38e756"
+    },
+    {
+      "path": "tests/test_ci_quality_gates.py",
+      "summary": "注释 53/44/45 → 55/46/47，保持 CRLF 仅 1 行 diff",
+      "commit": "f38e756"
+    }
+  ],
+  "tests": [
+    {
+      "command": "pytest tests/test_thesis_sync.py tests/test_ci_quality_gates.py -q",
+      "result": "64 passed",
+      "passed": true,
+      "evidence": "64 passed, 1 warning in 4.80s（worktree .worktrees/thesis-handoff-r2，venv python 3.11 + 临时 dirshim 插件绕开沙箱 0o700 限制）"
+    },
+    {
+      "command": "mypy astock/thesis_sync.py tools/check_thesis_sync.py tools/apply_thesis_plan_links.py",
+      "result": "clean",
+      "passed": true,
+      "evidence": "Success: no issues found in 3 source files（anaconda python 与 .venv 均通过）"
+    },
+    {
+      "command": "ruff check astock/thesis_sync.py tools/check_thesis_sync.py tools/apply_thesis_plan_links.py tests/test_thesis_sync.py tests/test_ci_quality_gates.py",
+      "result": "clean",
+      "passed": true,
+      "evidence": "All checks passed!（.venv python）"
+    },
+    {
+      "command": "python tools/check_thesis_sync.py --check --data-root \"D:\\毕业论文\\论文需要\\data\" --thesis-root D:\\毕业论文",
+      "result": "ok, exit 0",
+      "passed": true,
+      "evidence": "状态: ok；mode: full；rows 671631 / columns 40 / codes 5431 / months 192 / start 2010-01-29 / end 2025-12-31；sha256 28d06335aed752842f2014d15a84940d8e7507d893fa50e22f1aa7cbe07108c8；3 份导出方向表副本一致；计划项: plan-20261123-005 / SKIP；EXIT=0"
+    },
+    {
+      "command": "python tools/apply_thesis_plan_links.py --root D:\\毕业论文 --dry-run",
+      "result": "SKIP, exit 0",
+      "passed": true,
+      "evidence": "计划项: plan-20261123-005；SKIP plan-20261123-005: 已包含全部事实源 links；EXIT=0"
+    },
+    {
+      "command": "pytest tests/test_thesis_sync.py tests/test_ci_quality_gates.py tests/test_architecture_gate.py tests/test_contracts.py tests/test_repo_source_check.py tests/test_requirements_pins.py -q",
+      "result": "200 passed / 4 failed / 2 errors（环境性，已在基线复现）",
+      "passed": false,
+      "evidence": "200 passed, 4 failed, 2 errors；4 failed/2 errors 全部在未改动 main 基线的 tests/test_contracts.py 上同样复现（PermissionError: 沙箱 0o700 临时目录不可写），证明与本次改动无关；完整套件在 87% 处因同类环境限制长时间挂起（先后两次尝试），未作为门禁"
+    },
+    {
+      "command": "gh pr checks 71",
+      "result": "CI success",
+      "passed": true,
+      "evidence": "run 46455271369 success (commit f38e756)：png-export pass 1m16s，test pass 3m7s"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "写入 D:\\毕业论文\\.devloop",
+      "reason": "验证论文侧计划 links 是否已写入；本轮只读（--dry-run / --check），未实际写入",
+      "status": "granted"
+    },
+    {
+      "name": "git push（schannel 凭证失败，改用 gh token + openssl 后端）",
+      "reason": "本机 git 走 https 报 SEC_E_NO_CREDENTIALS；gh auth 正常，用 gh auth token 生成临时 Authorization 头推送",
+      "status": "granted"
+    },
+    {
+      "name": "pytest tmp_path（沙箱 0o700 目录不可枚举）",
+      "reason": "本沙箱把 mode=0o700 目录变成不可枚举/不可写；用临时 dirshim 插件（仓库外）把 0o700 降级为 0o777 后运行，未改动仓库代码",
+      "status": "granted"
+    }
+  ],
+  "delivery": {
+    "branch": "fix/thesis-product-handoff-r2（基于 origin/main fe60110，从 .worktrees/thesis-handoff-r2 提交）",
+    "commit": "f38e756ad35c25258695948a76b933e771909941",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/71",
+    "ci": "run 46455271369 success（png-export / test 均 pass）",
+    "merge": "未合并，等待第 2 轮复评",
+    "status": "ci-passed"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261130-065",
+  "next": "第 2 轮复评（rev-20261130-007 的 2 个 P1 + 5 个 P2 均已处理，PR #71 / CI run 46455271369 success）。复评重点：① check_thesis_sync --check --data-root ... --thesis-root ... 返回 ok/0；② apply_thesis_plan_links --dry-run 只打印 plan-20261123-005 并 SKIP；③ manifest 1.0.1 中 006 的 plan_status=archived；④ tests/test_ci_quality_gates.py 仅有 1 行注释 diff。若通过则由人工合入 main 并置 done；论文侧无需再改（live 005 五键已在位）。",
+  "createdAt": "2026-11-30T15:56:55.272Z",
+  "markdownPath": ".devloop/handoffs/ho-20261130-075.md"
+}

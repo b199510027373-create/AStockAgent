@@ -1,0 +1,33 @@
+{
+  "id": "iss-mx3aom2p-ec08fd",
+  "threadId": "rev-20261130-008",
+  "roundNo": 1,
+  "severity": "P2",
+  "category": "evidence",
+  "file": "docs/reports/event_scoring_calibration_20261128.md",
+  "lines": "205-214",
+  "title": "报告承认单标注者与潜在循环标签，但未说明 human 标注方法是否成立",
+  "evidence": "`docs/reports/event_scoring_calibration_20261128.md:207-209` 自认“单标注者、未做双人一致性/Kappa、不能排除标签由同一套词典规则构造带来的循环性”；`docs/calibration/event_labels_v1.csv:1-2` 只写“人工 case 级强度/人工整体判断覆盖”，没有标注者数量、标注协议或标签与 `astock/scoring.py` 词典是否隔离的说明。与此同时 `astock/scoring.py:157` 将方法固定写成 `\"method\": \"human_labels_grid_search\"`，handoff 也称 153 条人工标注。单标注者可以接受，但“human”与“可能由同一词典构造”并列时，验收 #2 的“标注样本”强度会被高估，审计读者无法判断这是独立人工标签还是规则生成标签。",
+  "suggestion": "在报告 §6 和 `event_scoring_params()` 中补一段可复核的标注说明：标注者数量、是否双人/Kappa、标签产生流程（人工独立标注 / 规则生成 / 混合），以及标签与 `scoring.py` 词典是否隔离。若标签实际由规则/词典构造，把 `method` 改为 `synthetic_labels_grid_search`（或等价名称），并把验收 #2 表述降级为“构造样本校准”；若要保留 human，补双人独立标注与一致性统计，或提供标注记录。不要只保留“人工”二字而没有协议。",
+  "confidence": 0.7,
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T15:39:52.628Z"
+  },
+  "createdAt": "2026-11-30T13:19:30.241Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T15:39:52.628Z"
+    }
+  ]
+}

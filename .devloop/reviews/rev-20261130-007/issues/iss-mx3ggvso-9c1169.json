@@ -1,0 +1,33 @@
+{
+  "id": "iss-mx3ggvso-9c1169",
+  "threadId": "rev-20261130-007",
+  "roundNo": 2,
+  "severity": "P2",
+  "category": "cli",
+  "file": "astock/thesis_sync.py",
+  "lines": "780-786",
+  "title": "check --thesis-root --json 输出混合 JSON 与纯文本，破坏机器可读契约",
+  "evidence": "`main()` 的 `--thesis-root` 分支在 astock/thesis_sync.py:786 固定调用 `_render_plan_patches(..., as_json=False, ...)`；而 `--json` 时同一命令前面已经由 `_render(result, as_json=True)` 输出 check 的 JSON（:780-781）。因此 `check_thesis_sync.py ... --thesis-root ... --json` 的 stdout 是“一个 JSON 对象 + `计划项: ...` 纯文本”，`json.loads(stdout)` 会失败；`tests/test_thesis_sync.py` 的 `--json` 用例只覆盖不带 `--thesis-root` 的路径，未覆盖该组合。CLI 的 `--json` 是机器可读契约，混合输出会让调用方无法解析。",
+  "suggestion": "把 `as_json=args.json` 传入 `_render_plan_patches`，让 `--json --thesis-root` 只输出合法 JSON；若需要同时保留 check 与 plan-links 信息，输出单一 envelope（如 `{\"check\": ..., \"plan_links\": [...]}`）而不是两段文本。补一个 `main([... \"--thesis-root\", ..., \"--json\"])` 测试，断言 `json.loads(capsys.readouterr().out)` 成功且包含 plan id；再跑 live 命令确认 stdout 可被 `jq`/`json.loads` 解析。",
+  "confidence": 0.9,
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T16:26:24.380Z"
+  },
+  "createdAt": "2026-11-30T16:01:27.288Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T16:26:24.380Z"
+    }
+  ]
+}

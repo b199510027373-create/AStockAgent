@@ -1,0 +1,41 @@
+{
+  "id": "ho-20261130-047",
+  "role": "reviewer",
+  "kind": "review",
+  "planItemId": null,
+  "threadId": "rev-20261130-005",
+  "sessionId": "",
+  "title": "评审：跨日缓存新鲜度：end_eff 夹取与 dataset/load_daily 复用门禁",
+  "summary": "第 4 轮 diff 复审确认：上一轮 5 条 issue 均已由开发回填 fixed；PR #65 已 squash merge 到 main（86cdb7c），CI test/png-export 记录为 SUCCESS，目标 152 passed、相关 197 passed、mypy/ruff 全绿；开发 handoff ho-20261130-045 也补齐了 threadId、提交链和合并证据。之前阻塞的流程问题已关闭。\n\n但合并后的 astock/data.py 相对第 3 轮 d0b38b8 新增了 `_end_confirmed` 早退：`if checked is not None and checked.normalize() >= end_eff: return True`（:661-665）。当交易日 D 收盘后重拉仍无 D 的 bar 时，load_daily 会写 `fresh_meta[\"end\"]=D` 和 `end_checked_on=D`（:1322, :1337-1339）；次日 D+1 盘前 `_effective_end` 仍夹到 D，`checked == end_eff`，早退直接返回 True，load_daily 与 `_dataset_usable`（:1664）都不会复核。若 D 的 K 线在收盘后才补发，仍要等到 D+1 15:00 后 `end_eff` 前进才补抓，违反验收 #3，并重新打开上一轮 iss-mx2k1usq-c0169f 的迟到 K 线缺口。现有 `test_late_bar_after_settle_is_refetched_next_day_once`（tests/test_data_pit_events.py:1149-1198）没有 `end_checked_on`，`test_suspended_no_bar_recheck_once_per_day`（:1200-1237）只验证复核当天 09:00，未覆盖 D+1 08:00；因此全绿不能证明该路径正确。\n\n本轮新增 P1：iss-mx381nxi-c9f705。修复责任在 plan-20261130-001 开发者：删除 :661-665 的早退或改为只允许 `checked >= _today()`（同日）的快路径，次日仍走 `recheck_day`；补 D 16:40 后重拉无 bar、D+1 08:00 迟到 bar 必须补抓一次、同日第二次不重复的回归，并覆盖停牌股 D+1 复核后 D+2 不重复。修复后在最终提交重跑 cachefresh19/20、mypy/ruff，更新 links.test。当前计划项虽被标为 done，但在该 P1 关闭前不能判定完全解决；下一轮为 diff-only，openP0=0 且 openP1=0 才可 approve。",
+  "requirements": [],
+  "changes": [],
+  "tests": [],
+  "permissions": [],
+  "delivery": {
+    "branch": "",
+    "commit": "",
+    "pr": "",
+    "ci": "",
+    "merge": "",
+    "status": "pending"
+  },
+  "review": {
+    "roundNo": 4,
+    "verdict": "request_changes",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 1,
+    "issues": [
+      {
+        "severity": "P1",
+        "title": "合并后的 `_end_confirmed` 早退路径会跳过“次一开市日复核”，迟到 K 线仍可能漏一天",
+        "suggestion": "不要把 `end_checked_on` 与 `end_eff` 比较。两种改法任选其一：(a) 删除 :661-665 的早退，保留 :666-668 的 `recheck_day` 判定；`_last_open_or` 已对无 token/测试环境做 fallback，不会因日历不可用而失败。(b) 若要保留“同日不重复请求”的快速路径，只允许 `checked.normalize() >= _today().normalize()`（同一天），次日必须继续走 `recheck_day`；周末/节假日仍由 `_last_open_or(_today())` 保持节前确认。并补一条直接回归：D 16:40 后重拉但无 D 的 bar（写 `end_checked_on=D`），D+1 08:00 数据源补发 D 的 bar，断言 `load_daily`/`_fetch_daily` 被调用一次、最终 max trade_date=D、随后同日第二次扫描不再请求；同时覆盖停牌股 D+1 复核一次后 D+2 不再重复。修复后在最终提交重跑 cachefresh19/20、mypy/ruff，并更新 links.test。",
+        "status": "open"
+      }
+    ]
+  },
+  "previousHandoffId": "ho-20261130-045",
+  "next": "",
+  "createdAt": "2026-11-30T12:05:49.437Z",
+  "markdownPath": ".devloop/handoffs/ho-20261130-047.md"
+}

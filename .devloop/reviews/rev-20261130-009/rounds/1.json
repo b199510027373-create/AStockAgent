@@ -1,0 +1,19 @@
+{
+  "id": "rev-20261130-009-r1",
+  "threadId": "rev-20261130-009",
+  "roundNo": 1,
+  "scope": "full",
+  "scopeReason": "第 1 轮：全量代码",
+  "status": "completed",
+  "verdict": "request_changes",
+  "summary": "第 1 轮全量评审（scope=full，对象 531bc85，实现 226037c，PR #69，CI run 46426812727 success）。工作树 HEAD 79e7a4c 与 531bc85 在 astock/recommend.py、astock/ledger.py、astock/recommend_ui.py 上无差异，已按交付提交核对。\n\n通过的验收项：① 详情可追溯 data_as_of/因子贡献/事件证据（evidence_id）/同批对比，旧批次明确降级不伪造；③ run_id/evidence_id 追溯与单批简报导出可用，ledger 回填与 evidence_id 归一有测试；④ 推荐排序未改变（0.45/0.55 混合为既有逻辑，本计划只披露），新增测试与全量 1219 passed 有记录。ARCH-01/02（UI 只渲染、ledger 不反向依赖 recommend）、DATA-01/02（schema_version=2、allow_nan=False、证据时间过滤）合规；未发现 P0/安全问题。\n\n未通过项（3 条，openP1=1、openP2=2）：\n- P1 iss-mx3dx3qp-4f2f16：回撤净值缺 1.0 入场基准，entry 日 open→close 跌幅与 T+1 单点亏损被 cummax 抹掉，直接违反验收②「回撤」口径；现有用例 entry 日 close==open、三 horizon 齐全，覆盖不到。\n- P2 iss-mx3dx3ro-2cf4ad：详情页把全池技术分位标成「候选池/批内排名分」，把综合分分位标成「技术分位」，与 2254-2265/404-423 的实现不符，且测试把错误文案固化。\n- P2 iss-mx3dx3sk-a6ee5c：日线回撤静默跳过 entry 日缺 bar/无 open 的 TopN 成分，failed_codes 为空、缺口不可见。\n\n修复责任与完成条件：由开发者（plan-20261128-002 owner）在本计划分支修复上述 3 条，并补回归用例——entry 日 100→90 后持平断言 -10%；仅 T+1 均值 -10% 断言 -10% 或 None（与所选策略一致）；全池/候选池文案断言；停牌票 skipped 可见。修复后 ruff/mypy/全量 pytest 与 PR #69 CI 全绿，handoff 记录改动与测试证据，再交第 2 轮 diff 复评；届时 openP1=0 且 openP2 全部 fixed 或有明确处置，才可 approve 并判定完全解决。本轮 PR #69 不具备合并条件。\n\n补充观察（因工具同文件 P2 配额未登记，不作为本轮门槛，建议顺手处理）：_review_window 用 bdate_range 近似交易日与 caveat「20 个交易日」不一致；详情页未展示已落盘的 data_quality/cache_as_of/degraded_reason；旧批次缺 tradable_from 时用 data_as_of 冒充回撤起点。若开发者修复，请在 handoff 说明，第 2 轮一并复核。",
+  "startedAt": "2026-11-30T14:44:01.576Z",
+  "finishedAt": "2026-11-30T14:50:36.917Z",
+  "rulesVersion": "v1.1",
+  "counts": {
+    "P0": 0,
+    "P1": 1,
+    "P2": 2,
+    "total": 3
+  }
+}

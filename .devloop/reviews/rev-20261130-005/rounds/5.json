@@ -1,0 +1,19 @@
+{
+  "id": "rev-20261130-005-r5",
+  "threadId": "rev-20261130-005",
+  "roundNo": 5,
+  "scope": "diff",
+  "scopeReason": "手动指定",
+  "status": "completed",
+  "verdict": "request_changes",
+  "summary": "第 5 轮 diff 复审结论：request_changes。代码修复本身已核对通过，本轮未发现新的代码正确性缺陷；唯一阻塞是 iss-mx381nxi-c9f705 在工具层仍为 open、无 fixed 反馈，导致线程 openP1=1，无法 approve。\n\n代码：0de8ea5 把 astock/data.py:661-665 的早退条件从 `checked >= end_eff` 改为 `checked >= _today()`。这样 D 收盘后写入的 `end_checked_on=D` 只在 D 当天走快速路径；D+1 盘前 `_today` 已前进，checked < today，继续走 `recheck_day=last_open_date(_today())`，不会跳过复核。周末/节假日 checked=周五、recheck_day=周五 仍可复用；节后首个开市日 recheck_day 前进才会复核一次。修复与上一轮建议 (b) 一致。\n\n测试：新增 tests/test_data_pit_events.py:1200-1266 `test_late_bar_after_recheck_is_refetched_next_open_day`，覆盖 D 17:00 重拉无 D bar 写入 end_checked_on=D、D+1 08:00 数据源补发 D bar 时全部代码重拉一次、最终 max trade_date=D、同日 09:00 第二次扫描零 load/build/fetch；并扩展停牌测试，验证 D+2 请求历史 D 区间不重复。测试充分性满足本轮 P1 场景。开发记录 r5-target2 160 passed/6 subtests、r5-related 208 passed/22 subtests、mypy/ruff 全绿、PR #67 CI test/png-export SUCCESS；测试执行归开发，reviewer 未独立执行。\n\n未闭环项：`devloop_review get` 显示 iss-mx381nxi-c9f705 status=open、feedback=null；ho-20261130-052/053 的 review block 为空，没有逐条回填 fixed。按规则 openP1=1 不能 approve，也不能把计划标记为完全解决。请 plan-20261130-001 开发者对该 issue 回填 feedback.option=\"fixed\"，附最终提交 0de8ea5、r5 目标/相关测试、mypy/ruff 与 PR #67 CI 证据；确认 issue 关闭且 openP0=0/openP1=0 后，下一轮 diff-only 复审可 approve，随后合并 PR #67。当前 PR #67 未合并，main 仍为 86cdb7c；合并/CI 不作为本轮阻断项。",
+  "startedAt": "2026-11-30T12:24:33.573Z",
+  "finishedAt": "2026-11-30T12:24:50.176Z",
+  "rulesVersion": "v1.1",
+  "counts": {
+    "P0": 0,
+    "P1": 0,
+    "P2": 0,
+    "total": 0
+  }
+}

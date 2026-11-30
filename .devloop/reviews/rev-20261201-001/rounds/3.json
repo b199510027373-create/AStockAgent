@@ -1,0 +1,19 @@
+{
+  "id": "rev-20261201-001-r3",
+  "threadId": "rev-20261201-001",
+  "roundNo": 3,
+  "scope": "full",
+  "scopeReason": "手动指定",
+  "status": "completed",
+  "verdict": "approve",
+  "summary": "第 3 轮全量复核通过，approve。复核范围：astock/agent_chat_ui.py（全文 541 行）、tests/test_agent_chat_ui.py（6 条验收测试）、tests/test_agent_chat.py（输出元组 9→10 的联动断言），并核对上游 astock/agent/chat.py 的 render_citations_html/export_figures 契约未变。上轮 3 条 issue 均已 fixed 且 feedback effective：P1 多轮锚点改为 cite-<turn>-N + gr.State 最近 8 轮卡片（agent_chat_ui.py:136-208、374-388），双轮/三轮回归验证旧链接不串台；分支相对 origin/main c385d08 仅 3 个本项文件；PNG 断言改为 final[6] 真实 .png 或 final[5]「未生成 PNG」，并覆盖 kaleido 缺失场景。openP0=0、openP1=0、openP2=0，本轮无新增问题。开发 handoff ho-20261201-015 记录 193 passed、ruff/mypy/compileall 全过；测试执行归开发，评审仅核对断言覆盖与证据链。非阻断提示：引用详情卡只保留最近 8 轮，超过后更早回答的锚点会失效（代码注释已说明），如产品要求长会话全量可点击需另开项。交付条件：仅合并 decf24c 相对 c385d08 的 3 文件 diff，合并后本计划项即完全解决；不得把其他 plan 的 .devloop/代码改动带入。",
+  "startedAt": "2026-11-30T17:04:14.178Z",
+  "finishedAt": "2026-11-30T17:04:37.626Z",
+  "rulesVersion": "v1.1",
+  "counts": {
+    "P0": 0,
+    "P1": 0,
+    "P2": 0,
+    "total": 0
+  }
+}

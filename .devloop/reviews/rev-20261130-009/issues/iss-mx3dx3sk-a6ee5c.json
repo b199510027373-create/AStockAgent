@@ -1,0 +1,33 @@
+{
+  "id": "iss-mx3dx3sk-a6ee5c",
+  "threadId": "rev-20261130-009",
+  "roundNo": 1,
+  "severity": "P2",
+  "category": "traceability",
+  "file": "astock/recommend.py",
+  "lines": "2850-2868, 2880-2893",
+  "title": "日线回撤静默跳过 entry 日缺 bar/无 open 的 TopN 成分，未披露缺口",
+  "evidence": "`_drawdown_from_prices` 对 `entry not in daily.index`（2860-2861）、`base is None or base <= 0`（2862-2864）、`close.empty`（2867-2868）三类成分直接 `continue`，既不进 `failed_codes`（该列表只由 `_review_price_frames` 的加载异常/空帧填充，2831-2836），也不进返回结构（2880-2893 只给 `n_codes`/`codes`）。若 TopN 某票在 tradable_from 停牌，它被排除在等权净值之外，markdown 3082-3086 只显示「N 只成分」，没有缺口说明。",
+  "suggestion": "把三类 continue 记入 `skipped_codes=[{\"code\": code, \"reason\": ...}]`，与 `failed_codes` 一起返回并在 `batch_review_markdown` 的回撤行列出；若要求 TopN 完整，则 `n_codes < topn_size` 时把 caliber 标为 `partial` 并显示缺口数。补一个 entry 日缺 bar（停牌）用例，断言 skipped 可见。",
+  "confidence": 0.85,
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T15:39:16.877Z"
+  },
+  "createdAt": "2026-11-30T14:50:05.300Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T15:39:16.877Z"
+    }
+  ]
+}

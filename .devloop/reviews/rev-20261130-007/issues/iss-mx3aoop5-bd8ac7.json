@@ -1,0 +1,33 @@
+{
+  "id": "iss-mx3aoop5-bd8ac7",
+  "threadId": "rev-20261130-007",
+  "roundNo": 1,
+  "severity": "P2",
+  "category": "docs",
+  "file": "tools/apply_thesis_plan_links.py",
+  "lines": "1-8",
+  "title": "apply_thesis_plan_links CLI docstring 说改 plan-20261128-006，实际改论文侧 005/006",
+  "evidence": "`tools/apply_thesis_plan_links.py:1` 的 docstring 写“把事实源 links 合并进论文侧计划项（plan-20261128-006）”，但 `main_plan_links` 只读取 manifest 的 `thesis_link_patch`，实际键是 `plan-20261123-005` 和 `plan-20261123-006`（`docs/thesis_product_fact_source_v1.json:401/410`），不会修改 `plan-20261128-006`。运维按 docstring 执行会误以为产品计划已被更新，尤其在 006 归档问题（上一条 P1）存在时更容易误判。",
+  "suggestion": "把首行改为“把 manifest.thesis_link_patch 的 links 合并进论文侧计划项（当前为 plan-20261123-005/006）”，并在 `--dry-run`/`--json` 输出里显式打印实际处理的 plan id；若 006 归档后只保留 005，docstring 改为引用 manifest 而不是硬编码 id，避免再次过期。",
+  "confidence": 0.95,
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T15:58:16.108Z"
+  },
+  "createdAt": "2026-11-30T13:19:33.641Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T15:58:16.108Z"
+    }
+  ]
+}

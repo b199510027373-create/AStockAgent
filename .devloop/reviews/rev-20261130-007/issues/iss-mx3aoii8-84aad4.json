@@ -1,0 +1,33 @@
+{
+  "id": "iss-mx3aoii8-84aad4",
+  "threadId": "rev-20261130-007",
+  "roundNo": 1,
+  "severity": "P2",
+  "category": "maintainability",
+  "file": "tests/test_ci_quality_gates.py",
+  "lines": "1-410",
+  "title": "test_ci_quality_gates.py 整文件 LF→CRLF 重写，410 行伪 diff 掩盖真实改动",
+  "evidence": "`devloop_git diff base=main head=HEAD path=tests/test_ci_quality_gates.py` 显示整个 410 行文件每行都变红/变绿，行尾带 `\\r`；实际语义改动只有 `:56` 的 `EXPECTED_CHECKED_MODULES = 46` 和 `:55` 的一条注释。`.gitattributes` 只声明了 pdf/xls/xlsx/docx/parquet/png/jpg/jpeg 为 binary，没有 `* text=auto`，因此该提交把 CRLF 存进了仓库，而周围文件仍是 LF。后续任何编辑都会继续产生整文件 diff，也会让 blame/评审无法定位真实改动。",
+  "suggestion": "把该文件恢复为 LF 后只保留常量/注释改动（例如 `git checkout main -- tests/test_ci_quality_gates.py`，再重新应用 `:55-56` 的修改），确认 `git diff --stat` 只显示 1-2 行；若团队确实要统一 CRLF，则单独提交 `.gitattributes` 的 `* text=auto` 规则并在全仓一次性转换，不要混在本计划里。",
+  "confidence": 0.95,
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T15:58:08.983Z"
+  },
+  "createdAt": "2026-11-30T13:19:25.616Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T15:58:08.983Z"
+    }
+  ]
+}

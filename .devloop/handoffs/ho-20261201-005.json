@@ -1,0 +1,114 @@
+{
+  "id": "ho-20261201-005",
+  "role": "developer",
+  "kind": "initial",
+  "planItemId": "plan-20261128-005",
+  "threadId": null,
+  "sessionId": "",
+  "title": "plan-20261128-005 初始交付：回答引用可点击 + UI 验收证据",
+  "summary": "本项主体能力（table_chart 图表、HTML/PNG 导出、按审计版本重放、失败降级说明）已随 PR #58 合入 origin/main；本次补齐验收 ① 的最后一处体验缺口：回答正文里的「《文件》页码 / 工作表」自动变成指向 #cite-N 详情卡的 Markdown 链接，并新增 tests/test_agent_chat_ui.py 直接从自然语言提问走到组件输出，覆盖验收 ①–④。真实 table_chart 测试用 openpyxl xlsx + 真实工具注册表 + FakeModel 跑通出图、HTML 导出和一次重放。测试、ruff、mypy、compileall 全部通过，提交已推送到共享分支，任务转 in_review。",
+  "requirements": [
+    {
+      "id": "task",
+      "text": "P2 Agent 体验：引用来源、自然语言表格→图、PNG/HTML 导出、可重放、失败明说；收口体验与证据，演示材料只引用论文已定稿结果。",
+      "source": "plan-20261128-005 description"
+    },
+    {
+      "id": "AC1",
+      "text": "Agent 回答带可点击来源，文件回答带文件名/页码或工作表/单元格。",
+      "source": "plan-20261128-005 acceptance[0]"
+    },
+    {
+      "id": "AC2",
+      "text": "自然语言请求表格图时能返回真实 figure，不降级为文字。",
+      "source": "plan-20261128-005 acceptance[1]"
+    },
+    {
+      "id": "AC3",
+      "text": "图表/结果支持 PNG/HTML 导出与一次可重放。",
+      "source": "plan-20261128-005 acceptance[2]"
+    },
+    {
+      "id": "AC4",
+      "text": "失败时说明原因与缺失输入，不静默降级。",
+      "source": "plan-20261128-005 acceptance[3]"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/agent_chat_ui.py",
+      "summary": "新增 link_answer_citations：按 render_citations_html 的 #cite-1..N 顺序把回答正文中的引用标签包成 Markdown 链接；已链接文本不重复包裹；收尾时用该函数写入 chat[-1]['content']。",
+      "commit": "13d451b"
+    },
+    {
+      "path": "tests/test_agent_chat_ui.py",
+      "summary": "新增 4 条 UI 验收测试：回答引用锚点、正文无标签不造假链接、真实 table_chart 出图+HTML 导出+replay_last 重放、失败时展示原因与缺失参数。",
+      "commit": "13d451b"
+    }
+  ],
+  "tests": [
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest tests\\test_agent_chat_ui.py -q",
+      "result": "4 passed, 1 warning in 25.24s",
+      "passed": true,
+      "evidence": "覆盖验收 ①–④：cite-1 锚点与链接、真实 table_chart iframe/plotly、HTML 落盘、replay_last 返回 .replay.html、失败面板含 file_id/columns/group_by/metric。"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest tests\\test_agent_chat.py tests\\test_agent_chat_ui.py -q",
+      "result": "69 passed, 3 warnings in 44.49s",
+      "passed": true,
+      "evidence": "原有 65 条 chat/UI 测试无回归，含 Gradio 真实服务导出可访问测试。"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest tests\\test_agent_runtime.py -q",
+      "result": "53 passed, 1 warning in 4.04s",
+      "passed": true,
+      "evidence": "运行时相关全量通过。"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m ruff check astock tests",
+      "result": "All checks passed!",
+      "passed": true,
+      "evidence": "CI 同款 lint 命令。"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m mypy astock\\agent_chat_ui.py",
+      "result": "Success: no issues found in 1 source file",
+      "passed": true,
+      "evidence": "本次改动文件类型检查通过。"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m compileall -q astock app.py",
+      "result": "无输出（通过）",
+      "passed": true,
+      "evidence": "CI 同款编译检查。"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "GitHub push",
+      "reason": "把提交推到 origin/feat/plan-20261128-005-agent-experience 供评审",
+      "status": "granted"
+    }
+  ],
+  "delivery": {
+    "branch": "feat/plan-20261128-005-agent-experience",
+    "commit": "13d451b",
+    "pr": "无本任务独立 PR；主体能力此前随 PR #58 合入 origin/main",
+    "ci": "本任务无独立 PR 触发 CI；本地 ruff/mypy/pytest/compileall 全通过",
+    "merge": "未合并（等待评审）",
+    "status": "branch-ready"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": null,
+  "next": "请评审：重点看 link_answer_citations 的边界（已链接文本、长标签优先、仅前 20 条有锚点）与新增真实 table_chart 测试的 PNG 降级断言；确认后可安排合入/PR 收口。演示材料引用论文 006 已定稿结果，本项未新增对外数字。",
+  "createdAt": "2026-11-30T16:25:45.724Z",
+  "markdownPath": ".devloop/handoffs/ho-20261201-005.md"
+}

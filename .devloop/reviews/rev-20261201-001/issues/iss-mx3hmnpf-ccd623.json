@@ -1,0 +1,33 @@
+{
+  "id": "iss-mx3hmnpf-ccd623",
+  "threadId": "rev-20261201-001",
+  "roundNo": 1,
+  "severity": "P2",
+  "category": "test",
+  "file": "tests/test_agent_chat_ui.py",
+  "lines": "223",
+  "title": "PNG 降级断言检查了错误字段 final[7]（图表问题面板），实际恒真、未覆盖验收 3 的 PNG 证据",
+  "evidence": "respond() 的 yield 顺序为 (chat, \"\", steps, figures, citations, status, exports, issues, figures)，见 astock/agent_chat_ui.py:329-339；PNG 缺失说明写在 status_text（astock/agent_chat_ui.py:319-326），对应 final[5]，测试第 256 行也把 final[5] 当状态栏。`assert not final[7] or \"PNG 未导出\" in final[7]` 检查的 final[7] 是 render_chart_issues_html(issues)，本轮图表成功时为空，故恒真；既没有断言导出目录里有 .png，也没有断言状态栏说明了降级。验收 3「PNG/HTML 导出」在本 UI 文件里没有真实证据（PNG 另有 tests/test_agent_chat.py 的单元覆盖，但本文件自称的验收证据不成立）。",
+  "suggestion": "改为二分断言：`assert any(str(p).endswith(\".png\") for p in final[6]) or \"PNG 未导出\" in final[5]`；若环境无 kaleido 是预期场景，就在测试里显式控制/跳过 kaleido，并在状态栏文案中加入可判断的关键词，确保「有 PNG」与「明确说明降级」二者至少一个成立。开发修完在有无 kaleido 两种环境下各跑一次，才判定关闭。",
+  "confidence": 0.95,
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T16:58:23.354Z"
+  },
+  "createdAt": "2026-11-30T16:33:56.355Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T16:58:23.354Z"
+    }
+  ]
+}

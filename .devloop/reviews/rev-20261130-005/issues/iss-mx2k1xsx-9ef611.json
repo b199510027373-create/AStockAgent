@@ -10,7 +10,24 @@
   "evidence": "验收 #1 的场景测试 `test_premarket_scan_reuses_completed_dataset_without_network_or_write` 把 `data.load_daily` 直接 patch 成 AssertionError（tests/test_data_pit_events.py:937），只验证了 dataset 复用路径；一旦 dataset 不可用，`load_daily` 自身的跨日缓存复用（data.py:908-945 的 end_eff 夹取、covers、_end_confirmed、_cache_base_valid、切片）没有任何新增测试覆盖。唯一直接测 load_daily 磁盘缓存的是 `test_load_daily_disk_cache_avoids_second_fetch`（tests/test_data_pit_events.py:87-105），但它用显式历史 end=2025-01-06 且同一天调用，既不走 `_effective_end` 的盘前夹取，也不验证“meta.end=昨日、请求 end=今日”的跨日复用。计划 R2 是本次核心改动，现有测试无法防止该路径回退。",
   "suggestion": "补一条直接针对 `data.load_daily` 的跨日回归：先 seed 到 2025-01-10 17:00，再 patch `_today=2025-01-13`、`_now=2025-01-13 01:00`、`last_completed_trade_date=2025-01-10`，把 `_fetch_daily`/`get_client` patch 成 AssertionError，调用 `data.load_daily(code, start=\"2025-01-02\", end=\"2025-01-13\")`，断言无网络、最大 trade_date=2025-01-10、缓存文件签名未变；再补一条 base_factor 被改写时同一调用必须重新拉取的断言。这样 R2 与验收 #1 才有直接证据。",
   "confidence": 0.85,
-  "status": "open",
-  "feedback": null,
-  "createdAt": "2026-11-30T00:54:02.337Z"
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T12:02:24.244Z"
+  },
+  "createdAt": "2026-11-30T00:54:02.337Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T12:02:24.244Z"
+    }
+  ]
 }

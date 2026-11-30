@@ -1,0 +1,146 @@
+{
+  "id": "ho-20261130-069",
+  "role": "developer",
+  "kind": "update",
+  "planItemId": "plan-20261128-002",
+  "threadId": null,
+  "sessionId": "",
+  "title": "评审修复：回撤入场基准、分位口径与停牌缺口披露（plan-20261128-002）",
+  "summary": "相对上一份交付 ho-20261130-066，本轮按 rev-20261130-009 第 1 轮评审逐条修复 3 条问题并补回归，提交 279b0b2 已推送 PR #69，CI run 46446380365 全绿。\\n\\n修复内容：① P1 iss-mx3dx3qp-4f2f16：日线回撤以 1.0 为入场基准（running_peak 下限 1.0），entry 日 open→close 跌幅计入；已结算 T+N 路径先插入 T+0=1.0 基线，T+1 单点亏损不再被 cummax 抹掉。② P2 iss-mx3dx3ro-2cf4ad：详情页把 0.55×排名分明确标为「加载标的分位（全池 N=…，rank(pct)×100）」，把原「技术分位」改为「综合分分位（候选池 N=…）」；同批表和简报表头改为「综合分位」；生成时新增 diagnostics.technical_rank_n 供复算。③ P2 iss-mx3dx3sk-a6ee5c：日线回撤对缺列/缺 entry bar/缺 open/缺 entry close/窗口内无 close 的 TopN 成分记入 skipped_codes，返回 gap_codes/partial，并在复盘 markdown 列出「跳过」和「缺口」。\\n\\n未改推荐排序、评分权重或 alpha 声明；生产实现仍复用 226037c，本次只修披露/回撤口径与测试。",
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "text": "单条推荐详情可追溯到 data_as_of、因子贡献、事件证据与同批对比。",
+      "source": "plan-20261128-002 验收标准第 1 条"
+    },
+    {
+      "id": "REQ-2",
+      "text": "批次复盘输出 TopN 后续收益、超额、命中率、回撤与样本数。",
+      "source": "plan-20261128-002 验收标准第 2 条"
+    },
+    {
+      "id": "REQ-3",
+      "text": "支持 run_id/evidence_id 追溯，能导出单批简报。",
+      "source": "plan-20261128-002 验收标准第 3 条"
+    },
+    {
+      "id": "REQ-4",
+      "text": "新增逻辑有测试；不改变现有推荐排序与 alpha 声明。",
+      "source": "plan-20261128-002 验收标准第 4 条"
+    },
+    {
+      "id": "REQ-5",
+      "text": "与论文 005/006 协调：共用 panel v2 和现有结果，不另跑一套实证。",
+      "source": "plan-20261128-002 任务描述"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/recommend.py",
+      "summary": "修复回撤入场基准：_drawdown_from_prices 用 cummax().clip(lower=1.0) 计入 entry 日跌幅；_drawdown_from_horizons 先插入 T+0=1.0 基线。新增 diagnostics.technical_rank_n；详情页区分「加载标的分位（全池）」与「综合分分位（候选池）」；_drawdown_from_prices 记录 skipped_codes，batch_review 返回 gap_codes/partial，markdown 列出跳过与缺口。未改排序/权重/alpha 声明。",
+      "commit": "279b0b2"
+    },
+    {
+      "path": "tests/test_research_semantics.py",
+      "summary": "新增 3 个回归：entry 日 100→90 后持平回撤 -10%；仅 T+1 均值 -10% 时回撤 -10%（T+0 基线）；entry 日缺 bar 的停牌票 skipped_codes/gap_codes/markdown 可见。更新分位文案断言，fixture 增加 diagnostics.candidate_n/technical_rank_n。",
+      "commit": "279b0b2"
+    },
+    {
+      "path": "astock/recommend_ui.py",
+      "summary": "本轮无改动；load_detail/load_review/export_brief 仍直接复用 run_id 入口。",
+      "commit": "279b0b2"
+    },
+    {
+      "path": "astock/ledger.py",
+      "summary": "本轮无改动；save_run/get_run/make_evidence_id 继续支撑 run_id/evidence_id 追溯。",
+      "commit": "279b0b2"
+    }
+  ],
+  "tests": [
+    {
+      "command": "pytest tests/test_research_semantics.py::BatchReviewTests tests/test_research_semantics.py::RecommendationDetailTests -q",
+      "result": "9 passed, 1 warning in 4.37s",
+      "passed": true,
+      "evidence": "回撤基线、停牌缺口、分位文案目标回归。"
+    },
+    {
+      "command": "pytest tests/test_research_semantics.py::RunIdTraceabilityTests tests/test_research_semantics.py::BriefExportTests -q",
+      "result": "4 passed, 1 warning in 4.49s",
+      "passed": true,
+      "evidence": "run_id 详情/复盘/简报与简报分位表头回归。"
+    },
+    {
+      "command": "pytest tests/test_research_semantics.py -q",
+      "result": "112 passed, 1 warning in 94.33s",
+      "passed": true,
+      "evidence": "研究语义目标文件全量通过。"
+    },
+    {
+      "command": "pytest tests/test_research_semantics.py tests/test_recommend.py tests/test_scheduler_ledger.py tests/test_backfill_ledger_contract.py -q",
+      "result": "148 passed, 1 warning in 101.43s",
+      "passed": true,
+      "evidence": "推荐/台账/回填相关回归通过。"
+    },
+    {
+      "command": "pytest tests -q -m \"not png\"",
+      "result": "1223 passed, 3 skipped, 6 deselected, 52 subtests passed in 420.25s",
+      "passed": true,
+      "evidence": "全量非 PNG 测试通过；比上轮多 4 个用例。"
+    },
+    {
+      "command": "ruff check astock/recommend.py astock/recommend_ui.py astock/ledger.py tests/test_research_semantics.py",
+      "result": "All checks passed!",
+      "passed": true,
+      "evidence": "目标文件静态检查通过。"
+    },
+    {
+      "command": "mypy astock/recommend.py astock/recommend_ui.py astock/ledger.py",
+      "result": "Success: no issues found in 3 source files",
+      "passed": true,
+      "evidence": "目标模块类型检查通过。"
+    },
+    {
+      "command": "gh run watch 46446380365 --repo b199510027373-create/AStockAgent --exit-status",
+      "result": "test 3m33s pass; png-export 1m18s pass; conclusion success",
+      "passed": true,
+      "evidence": "PR #69 新提交 CI 全绿。"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "GitHub CLI 登录",
+      "reason": "推送修复提交、查询 PR #69 CI。",
+      "status": "granted"
+    },
+    {
+      "name": "danger-full-access 文件策略",
+      "reason": "workspace-write 下 .tmp-tests 低完整性 ACL 导致测试临时文件 PermissionError。",
+      "status": "granted"
+    },
+    {
+      "name": "合并 PR #69",
+      "reason": "需第 2 轮评审通过后由用户/评审决定合并，开发侧不自行合并。",
+      "status": "needed"
+    }
+  ],
+  "delivery": {
+    "branch": "test/plan-20261128-002-run-id-traceability",
+    "commit": "279b0b2",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/69",
+    "ci": "run 46446380365 success（test 3m33s, png-export 1m18s）",
+    "merge": "未合并；等待第 2 轮评审",
+    "status": "ci-passed"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261130-066",
+  "next": "请评审对 PR #69 / 279b0b2 做第 2 轮 diff 复评，重点核对 3 条：回撤是否含 entry 日与 T+1 入场基准、分位文案是否区分全池技术排名与候选池综合分分位、停牌跳过是否在复盘可见。评审通过后由用户/评审合并；合并后补 update handoff 记录 merge 状态。开发侧不自行合并。",
+  "createdAt": "2026-11-30T15:10:03.392Z",
+  "markdownPath": ".devloop/handoffs/ho-20261130-069.md"
+}

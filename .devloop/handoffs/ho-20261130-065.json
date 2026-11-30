@@ -1,0 +1,77 @@
+{
+  "id": "ho-20261130-065",
+  "role": "reviewer",
+  "kind": "review",
+  "planItemId": null,
+  "threadId": "rev-20261130-007",
+  "sessionId": "",
+  "title": "评审：产品×论文协同：数据版本、因子口径与结果交接",
+  "summary": "第 1 轮全量评审完成（7 个文件，round rev-20261130-007-r1）。结论：request_changes；openP0=0，openP1=2，openP2=5，不满足 approve 条件。\\n\\n【P1-1，必须修】论文侧 plan-20261123-006 已不在 `D:\\毕业论文\\.devloop\\plan\\items`（只剩 links 为空的 .bak，带五键的副本在 `plan/archive/text-tasks-20261129/`），但 `docs/thesis_product_fact_source_v1.json:410-417` 的 thesis_link_patch 和 `.devloop/plan/items/plan-20261128-006.json:42-46` 的 thesis_plans 仍指向 live items 路径；`apply_thesis_plan_links.py --root ... --dry-run` 会报“计划项文件不存在”并退出 1，而 plan item 的 thesis_links 声称“--check 返回 0”——`check_thesis_sync.py` 的 main() 只调用 check_source，根本不校验计划 links。handoff `docs/AStockAgent_thesis_product_handoff_v1.md:88` 的“006 已合并”也已过期。验收④（两边计划只引用同一事实源）当前不成立。修复责任：开发（鱼鱼）先与论文侧确认 006 归属——恢复 live 006，或从 thesis_link_patch 删除 006 并把产品 thesis_plans 改到仍活跃的论文计划；然后实际执行 `python tools/apply_thesis_plan_links.py --root D:\\毕业论文 --dry-run`，要求全部 SKIP 且退出 0，并同步修正 handoff §5 与 plan item 的 thesis_links。若坚持用 --check 作为证据，需让 check_thesis_sync.py 真正调用 main_plan_links(dry_run=True)。\\n\\n【P1-2，必须修】`astock/thesis_sync.py:498-529` 在 data_root/panel 已存在、但 factor_def_v2.csv 缺失且所有导出副本都不存在时只记 warning，最终返回 ok；`tests/test_thesis_sync.py:269-275` 还把这一行为锁死。这样“半挂载”数据目录会通过同源检查，方向表实际未被外部核对，验收①的核验承诺不成立。修复责任：开发把“显式提供 data_root 或 panel 存在”视为完整核对模式，缺 factor_def 或无任何可用导出副本时记 error（invalid/退出 1），仅未挂载时保留 unavailable；同步把该测试拆成“未挂载→unavailable”和“已挂载但缺方向源→invalid”，并补 panel 存在、factor_def 缺失的用例。\\n\\n【P2，建议本轮一并修】① `astock/thesis_sync.py:331-337` direction_map docstring 说含 supplement，实际只返回 base+derived 40 行（12+28+3=43 自相矛盾）；② `tests/test_ci_quality_gates.py:49` 注释仍写 44/45，与 `:56` 的 46 不一致（实际 55 个 .py，46 受检 + app=47 files）；③ 同文件整文件 LF→CRLF，410 行伪 diff 掩盖真实改动，应恢复 LF 只留常量/注释；④ `tests/test_thesis_sync.py:202-233` 未覆盖 columns/codes/months 不一致及 parquet 读取失败，`_inspect_panel` 的 `pq.read_table`（:443）还在 try 之外，坏 parquet 会抛异常而非 invalid；⑤ `tools/apply_thesis_plan_links.py:1-8` docstring 说改 plan-20261128-006，实际改论文侧 005/006。\\n\\n【已核验通过的部分】acceptance②的输入输出边界表（handoff §2）覆盖 005/006 与 002/003/014；acceptance③的白/黑/产品口径表齐全，citable/product_only/not_citable 无重叠；论文侧 005 的五个 links 已在 live 计划项中；manifest 的 panel 指纹、40 行方向表、五角色、gates 结构与 handoff 覆盖测试基本到位。\\n\\n【验证限制】本会话无 shell/gh，无法独立核实 PR #54、CI run 46161740862、commit b312fcc；当前 checkout 是 feat/plan-20261128-005-agent-experience，评审基于工作树 + `git diff main HEAD`，本地 packed-refs 的 feat/thesis-product-handoff 指向 5cb9418 而非 b312fcc。开发在合并前需确认 b312fcc 是评审分支 tip 且 CI 对应，并把可复核的 commit/PR 证据补进 plan links；这不单独计为问题，但未核实前不能把 CI 绿作为 approve 依据。另有 plan-20261128-006 无 developer handoff 文档，交付证据目前只在 plan.links.test；不作为分级问题，但建议补一份 handoff 便于下轮追溯。\\n\\n【完全解决判据】开发修复上述 2 个 P1 并推送新 commit 后，本轮 P2 至少完成 ①②③⑤、④补测；实际运行 `check_thesis_sync.py --check --data-root D:\\毕业论文\\论文需要\\data` 得到 ok/0 且方向源齐全，`apply_thesis_plan_links.py --root D:\\毕业论文 --dry-run` 得到全部 SKIP/0；第 2 轮全量复评确认 openP1=0（P2 可记录为已修/延期）后，才可 approve 并标记完全解决。当前不标记完全解决。",
+  "requirements": [],
+  "changes": [],
+  "tests": [],
+  "permissions": [],
+  "delivery": {
+    "branch": "",
+    "commit": "",
+    "pr": "",
+    "ci": "",
+    "merge": "",
+    "status": "pending"
+  },
+  "review": {
+    "roundNo": 1,
+    "verdict": "request_changes",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 2,
+    "issues": [
+      {
+        "severity": "P1",
+        "title": "论文侧 006 计划项已归档，manifest/产品计划仍指向 items 路径，计划 links 自检实际未覆盖",
+        "suggestion": "先与论文侧对齐 006 的归属：若 006 仍应活跃，将其恢复到 `D:\\毕业论文\\.devloop\\plan\\items\\plan-20261123-006.json`；若已并入归档/其他计划，则从 `thesis_link_patch` 删除 006，并把产品计划 `thesis_plans` 改为仍然活跃的论文计划（至少 005，必要时补新的交付计划）。随后执行 `python tools/apply_thesis_plan_links.py --root D:\\毕业论文 --dry-run`，确认 005/006（或替代计划）全部 SKIP 且退出 0；同步修正 handoff §5 与 plan item 的 `thesis_links`，让证据引用真正执行过的命令。若希望 `--check` 覆盖计划 links，需在 `check_thesis_sync.py` 中增加对 `main_plan_links(..., dry_run=True)` 的调用并定义退出码。",
+        "status": "open"
+      },
+      {
+        "severity": "P1",
+        "title": "data_root 已挂载但 factor_def/全部导出副本缺失时 check_source 仍返回 ok，方向表实际未被核对",
+        "suggestion": "把“显式提供 data_root 或 panel 已存在”视为完整核对模式：`factor_def_v2.csv` 缺失、或 `export_paths` 中一个可用副本都没有时记 error（返回 invalid / 退出 1），而不是 warning；只在未提供 data_root、panel 也未挂载时保留 unavailable。同步把 `test_check_source_warns_when_optional_tables_absent` 拆成“未挂载→unavailable”和“已挂载但缺方向源→invalid”两个用例，并补一个“panel 存在、factor_def 缺失”的用例，确保半挂载不会被当成 ok。",
+        "status": "open"
+      },
+      {
+        "severity": "P2",
+        "title": "direction_map docstring 声称包含 supplement，实际只返回 base+derived 40 行",
+        "suggestion": "把 docstring 改为“返回 base + derived 的 40 行模型方向表；supplement 字段不在此表”，与 `_direction_map` 统一；若确实需要 43 行全量视图，另加 `direction_map(..., include_supplement=True)` 并改测试。补一条断言：`len(direction_map(payload)) == 40` 且 `set(direction_map(payload)).isdisjoint(SUPPLEMENT_FIELDS)`。",
+        "status": "open"
+      },
+      {
+        "severity": "P2",
+        "title": "mypy 模块数注释仍写 44/45，与 EXPECTED_CHECKED_MODULES=46 不一致",
+        "suggestion": "把注释改为“astock 下共 55 个 .py，排除上述 9 个 → 46 个受检 + app.py = 47 files”，并在注释里指向 `docs/` 的 source-file 统计口径；若不想手工维护，改为从 `astock/**/*.py` 减去 UI 白名单动态计算，再与 `EXPECTED_CHECKED_MODULES` 比较。",
+        "status": "open"
+      },
+      {
+        "severity": "P2",
+        "title": "test_ci_quality_gates.py 整文件 LF→CRLF 重写，410 行伪 diff 掩盖真实改动",
+        "suggestion": "把该文件恢复为 LF 后只保留常量/注释改动（例如 `git checkout main -- tests/test_ci_quality_gates.py`，再重新应用 `:55-56` 的修改），确认 `git diff --stat` 只显示 1-2 行；若团队确实要统一 CRLF，则单独提交 `.gitattributes` 的 `* text=auto` 规则并在全仓一次性转换，不要混在本计划里。",
+        "status": "open"
+      },
+      {
+        "severity": "P2",
+        "title": "面板 columns/codes/months 不一致及 parquet 读取失败分支未覆盖",
+        "suggestion": "补三个独立负例，分别改 `panel[\"columns\"]`、`panel[\"codes\"]`、`panel[\"months\"]`，断言 status=invalid 且错误文本包含“列数/股票数/月份数”；再补一个“把 parquet 截断/写坏后 check_source 返回 invalid 而不是抛异常”的用例。为让该用例通过，把 `pq.read_table` 一并放进 `_inspect_panel` 的 try，或在 `check_source` 捕获 `OSError/ValueError` 后 append error。",
+        "status": "open"
+      },
+      {
+        "severity": "P2",
+        "title": "apply_thesis_plan_links CLI docstring 说改 plan-20261128-006，实际改论文侧 005/006",
+        "suggestion": "把首行改为“把 manifest.thesis_link_patch 的 links 合并进论文侧计划项（当前为 plan-20261123-005/006）”，并在 `--dry-run`/`--json` 输出里显式打印实际处理的 plan id；若 006 归档后只保留 005，docstring 改为引用 manifest 而不是硬编码 id，避免再次过期。",
+        "status": "open"
+      }
+    ]
+  },
+  "previousHandoffId": null,
+  "next": "",
+  "createdAt": "2026-11-30T13:19:48.132Z",
+  "markdownPath": ".devloop/handoffs/ho-20261130-065.md"
+}

@@ -10,7 +10,24 @@
   "evidence": "scan_daily 补抓成功后用 `with contextlib.suppress(Exception), _DATASET_LOCK: meta = build_daily_dataset(...)`（astock/data.py:1688-1689）重建数据集；若重建抛异常（盘满、并发删目录、写 meta 失败），suppress 吞掉异常、meta 仍是重建前的旧值。此时 1694-1706 的 `loaded_first[code] <= start_eff` 分支已把该 code 从 short_history pop 掉（表示本次帧里已是完整窗口），但 1714-1720 调用的 _finalize_scan 又会用旧 meta 的 excluded 调 _short_history_records（1028-1041），在 1454-1458 用 setdefault 把该 code 以 status=\"pending\" 补回 attrs[\"short_history\"]。结果是帧数据完整、诊断却报 pending，且没有任何异常/诊断暴露重建失败。",
   "suggestion": "在 pop 处把 code 记入 resolved 集合；_finalize_scan 增加 skip/resolved 参数（或在 scan_daily 末尾从 attrs[\"short_history\"] 中过滤 resolved），保证旧 meta 的 pending 记录不会覆盖本次已解决状态。同时把重建异常写进 diagnostics（例如 diagnostics[code] = \"数据集重建失败: ...\"），不要用 contextlib.suppress 完全静默。",
   "confidence": 0.85,
-  "status": "open",
-  "feedback": null,
-  "createdAt": "2026-11-30T00:46:42.806Z"
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T16:48:31.690Z"
+  },
+  "createdAt": "2026-11-30T00:46:42.806Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T16:48:31.690Z"
+    }
+  ]
 }

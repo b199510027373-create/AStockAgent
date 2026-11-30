@@ -1,0 +1,59 @@
+{
+  "id": "ho-20261201-001",
+  "role": "reviewer",
+  "kind": "review",
+  "planItemId": null,
+  "threadId": "rev-20261130-007",
+  "sessionId": "",
+  "title": "评审：产品×论文协同：数据版本、因子口径与结果交接",
+  "summary": "第 2 轮全量复评（scope=full，基于 worktree .worktrees/thesis-handoff-r2 的 f38e756，对比 origin/main fe60110）。\n\n结论：approve。P0=0、P1=0；第一轮 2 个 P1 均已闭环，验收标准①-④满足。另记录 4 个不阻断的 P2 增强项（A/B/C/D），由开发在合并前或后续小项修复；按 DevLoop 规则本轮判定为完全解决。\n\n已闭环的 P1：\n- P1-1（论文侧 006 归档与 links 自检）：manifest 升到 1.0.1，roles.thesis-006 标 plan_status=archived 并给 archive_path（docs/thesis_product_fact_source_v1.json:168-174）；thesis_link_patch 只保留 005（:402-413）；validate_manifest:161-183 拒绝给 archived 计划写 links。live D:\\毕业论文\\.devloop\\plan\\items\\plan-20261123-005.json:28-34 五键（fact_source/handoff/sync_check/data/counterpart_plan）在位，产品 plan-20261128-006 的 thesis_plans 只剩 005；handoff v1.1 §4/:80、§5/:89-111 已改为 006 归档、只引 005。check_thesis_sync 新增 --thesis-root 做只读 plan-links 校验。\n- P1-2（半挂载数据目录被当成同源通过）：astock/thesis_sync.py:523-535 显式 data_root 或 panel 存在即 full 模式；:543-555 缺 factor_def_v2.csv -> invalid；:557-572 无任何导出方向表副本 -> invalid；_inspect_panel:475-480 捕获 OSError/ValueError/ArithmeticError。tests/test_thesis_sync.py:253-282、:335-350 已覆盖 columns/codes/months、截断 panel、read_table 失败、缺 factor_def、无导出副本。\n\n第一轮 P2 复核：\n- P2-1 direction_map docstring 已改为 base+derived 40 行、supplement 不在此表（astock/thesis_sync.py:359-365；tests/test_thesis_sync.py:126-139）。\n- P2-2 ci 注释已改为 55 个 .py、46 受检、47 files（tests/test_ci_quality_gates.py:49、:56）。\n- P2-3 CRLF：以 origin/main fe60110 为基线 diff 仅 :49 一行，CRLF 是 origin/main 既有行尾，本 PR 不再引入 410 行伪 diff；不再阻断，建议后续统一 .gitattributes。\n- P2-4 columns/codes/months/parquet 读失败测试已补（tests/test_thesis_sync.py:253-282）。\n- P2-5 apply CLI docstring/首行 plan id 已修（tools/apply_thesis_plan_links.py:1-15；astock/thesis_sync.py:712；tests/test_thesis_sync.py:532-547）。\n\n新增 P2（均 open，不阻断）：\n- A iss-mx3gg90h-225a32：check --thesis-root 对“计划项存在但 links 为空”只打印“待写入”并返回 0（astock/thesis_sync.py:782-788；tests/test_thesis_sync.py:560-576 锁定该行为），不能作为 CI 失败门禁。建议 changed 也返回 1 或加 --require-links，并改测试首断言。\n- B iss-mx3ggvso-9c1169：--thesis-root 分支固定 as_json=False（astock/thesis_sync.py:786），--json 时 stdout 是 JSON+纯文本，json.loads 失败。建议传 as_json=args.json 或输出单一 envelope，并加 --json --thesis-root 测试。\n- C iss-mx3gh94l-8954b5：manifest 缺 thesis_link_patch 时 check_source 已 invalid，但 main 仍调用 apply_plan_links，:646-649 抛 ThesisSyncError 未捕获，CLI 出 traceback（tools/check_thesis_sync.py:8；astock/thesis_sync.py:768-785）。建议在 plan-links 段 try/except 或 invalid 时跳过，并加测试。\n- D iss-mx3ghdfe-a25b33：方向表 CSV 空文件/坏引号会抛 EmptyDataError/ParserError，check_source 只捕获 ThesisSyncError（astock/thesis_sync.py:406-423、:544-548/:563-567），且无对应失败路径测试。建议捕获 (OSError, ValueError, UnicodeError) 转 invalid，并补空/坏 CSV 用例。\n\n测试与验证证据：开发交付称 tests/test_thesis_sync.py + tests/test_ci_quality_gates.py 64 passed、mypy 3 files clean、ruff 5 files clean、check --data-root ... --thesis-root ... => ok/full/exit 0、apply --dry-run => SKIP/exit 0；CI run 46455271369 success，PR #71。本会话没有 shell/gh 工具，未能独立执行 pytest/gh 复核上述运行结果；上述结论基于源码、测试代码、live 005 计划项与 handoff 证据，PR/CI 状态请人工在 GitHub 再确认一次。\n\n完全解决与后续条件：\n1) 评审层面本轮已完全解决：P0=0、P1=0，验收①-④满足；PR #71 合入 main 且 CI 绿后计划项可置 done。\n2) A/B/C/D 由开发（plan-20261128-006 owner）在合并前或合并后下一小提交修复；修复完成的判据是：新增/修改的测试覆盖对应路径、pytest 目标文件全绿、live 命令输出符合预期（A 的缺失 links 返回 1；B 的 --json 可被 json.loads；C 无 Traceback；D 空/坏 CSV 返回 invalid）。\n3) 若团队要求零 P2，则修完 A/B/C/D 后开第 3 轮全量复评再 approve；若 006 被恢复为 live、或 005 的五键被删除而未更新 thesis_link_patch，则本轮 P1-1 重新打开。",
+  "requirements": [],
+  "changes": [],
+  "tests": [],
+  "permissions": [],
+  "delivery": {
+    "branch": "",
+    "commit": "",
+    "pr": "",
+    "ci": "",
+    "merge": "",
+    "status": "pending"
+  },
+  "review": {
+    "roundNo": 2,
+    "verdict": "approve",
+    "resolved": true,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": [
+      {
+        "severity": "P2",
+        "title": "check --thesis-root 对缺失 links 只打印“待写入”并返回 0，不能作为“两边同源”的失败门禁",
+        "suggestion": "把 `--thesis-root` 的语义定成“校验”而不是“预演”：`any(patch.changed or patch.conflicts)` 时返回 1（或新增 `--require-links`，默认 check 模式要求 links 已齐全；dry-run 才允许 changed 返回 0），并把 `tests/test_thesis_sync.py:560-576` 的第一个断言改为 1；若团队希望保留“待写入”提示，则在 handoff/CLI 文档中明确“0 不代表 links 已齐全”，并让 CI 使用 `--require-links`。修完后用 `check --thesis-root D:\\毕业论文` 实测：live 005 已是 SKIP/0，删掉一个 link 的临时副本应返回 1。",
+        "status": "open"
+      },
+      {
+        "severity": "P2",
+        "title": "check --thesis-root --json 输出混合 JSON 与纯文本，破坏机器可读契约",
+        "suggestion": "把 `as_json=args.json` 传入 `_render_plan_patches`，让 `--json --thesis-root` 只输出合法 JSON；若需要同时保留 check 与 plan-links 信息，输出单一 envelope（如 `{\"check\": ..., \"plan_links\": [...]}`）而不是两段文本。补一个 `main([... \"--thesis-root\", ..., \"--json\"])` 测试，断言 `json.loads(capsys.readouterr().out)` 成功且包含 plan id；再跑 live 命令确认 stdout 可被 `jq`/`json.loads` 解析。",
+        "status": "open"
+      },
+      {
+        "severity": "P2",
+        "title": "check CLI 在 manifest 缺 thesis_link_patch 时输出 traceback 而非单行错误",
+        "suggestion": "优先在 `astock/thesis_sync.py` 的 plan-links 段包 `try/except ThesisSyncError`，打印 `ERROR: ...` 到 stderr 并返回 1；若坚持在入口兜底，则在 `tools/check_thesis_sync.py:8` 外层捕获 `ThesisSyncError` 并转成同样的单行错误。补一个 `main([\"--manifest\", no_patch_manifest, \"--thesis-root\", root])` 测试，断言退出码 1、stderr 含 `thesis_link_patch`、无 Traceback；再用临时 manifest 实测。",
+        "status": "open"
+      },
+      {
+        "severity": "P2",
+        "title": "方向表 CSV 解析异常未转为 invalid，且缺少空/坏 CSV 测试",
+        "suggestion": "在 `_read_direction_csv` 内或 `check_source` 的两个调用点捕获 `(OSError, ValueError, UnicodeError)`，统一转成 `ThesisSyncError`/`errors.append`，让状态变为 invalid 并带上文件路径；补两个用例：`factor_def_v2.csv` 写空文件、写 `factor,direction\\n\"unclosed`，断言 `status == \"invalid\"` 且错误信息包含文件名，不抛未捕获异常。修完后跑 `pytest tests/test_thesis_sync.py -q` 并确认新增用例通过。",
+        "status": "open"
+      }
+    ]
+  },
+  "previousHandoffId": "ho-20261130-065",
+  "next": "",
+  "createdAt": "2026-11-30T16:02:15.263Z",
+  "markdownPath": ".devloop/handoffs/ho-20261201-001.md"
+}

@@ -1,0 +1,167 @@
+{
+  "id": "ho-20261201-020",
+  "role": "developer",
+  "kind": "update",
+  "planItemId": "plan-20261128-005",
+  "threadId": null,
+  "sessionId": "",
+  "title": "plan-20261128-005 合并完成：PR #72 → main 7196156",
+  "summary": "plan-20261128-005 已合并。分支先 rebase 到最新 origin/main d1a9937，保证合并 diff 仅 3 个本项文件；创建 PR #72，CI test（3m58s）与 png-export（54s）全部通过；按用户指示以 merge commit 7196156 合入 main。本地合并前复跑 5 套相关测试 193 passed，ruff/mypy/compileall 全过。任务置 done（100%），计划 links 记录 PR/CI/merge commit。",
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "P2 Agent 体验：引用来源、自然语言表格→图、PNG/HTML 导出、可重放、失败明说；收口体验与证据（已合并）",
+      "source": "plan-20261128-005 description"
+    },
+    {
+      "id": "R2",
+      "text": "Agent 回答带可点击来源，文件回答带文件名/页码或工作表/单元格（已实现并测试）",
+      "source": "plan-20261128-005 acceptance #1"
+    },
+    {
+      "id": "R3",
+      "text": "自然语言请求表格图时能返回真实 figure，不降级为文字（真实 xlsx+table_chart 测试）",
+      "source": "plan-20261128-005 acceptance #2"
+    },
+    {
+      "id": "R4",
+      "text": "图表/结果支持 PNG/HTML 导出与一次可重放（导出目录 .html/.png + replay_last）",
+      "source": "plan-20261128-005 acceptance #3"
+    },
+    {
+      "id": "R5",
+      "text": "失败时说明原因与缺失输入，不静默降级（失败/PNG 降级面板与状态栏）",
+      "source": "plan-20261128-005 acceptance #4"
+    },
+    {
+      "id": "R6",
+      "text": "P1 多轮引用锚点冲突：cite-<turn>-N + gr.State 最近 8 轮，多轮/无引用回归通过（fixed）",
+      "source": "rev-20261201-001 iss-mx3hm0he-29aef6"
+    },
+    {
+      "id": "R7",
+      "text": "P2 分支收敛：rebase 到 origin/main，main..HEAD 仅 3 个本项文件（fixed）",
+      "source": "rev-20261201-001 iss-mx3hmkpm-73b080"
+    },
+    {
+      "id": "R8",
+      "text": "P2 PNG 断言：final[6] 真实 .png 或 final[5]「未生成 PNG」，覆盖 kaleido 缺失（fixed）",
+      "source": "rev-20261201-001 iss-mx3hmnpf-ccd623"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/agent_chat_ui.py",
+      "summary": "回答引用标签转为 #cite-<turn>-N 可点击 Markdown 链接；gr.State 保存最近 8 轮已渲染引用卡；respond 输入/输出扩为 10 元组（rebase 后提交）",
+      "commit": "808164d"
+    },
+    {
+      "path": "astock/agent_chat_ui.py",
+      "summary": "轮次命名空间与引用卡状态持久化；PNG 降级说明保持状态栏可见（rebase 后提交）",
+      "commit": "f9cc34d"
+    },
+    {
+      "path": "tests/test_agent_chat_ui.py",
+      "summary": "新增 UI 验收测试：真实 xlsx→table_chart 出图、HTML/PNG 导出、一次重放、失败原因与缺失输入（rebase 后提交）",
+      "commit": "808164d"
+    },
+    {
+      "path": "tests/test_agent_chat_ui.py",
+      "summary": "多轮引用锚点隔离/无引用轮次不断链、PNG 缺失时状态栏降级说明、kaleido 缺失场景（rebase 后提交）",
+      "commit": "f9cc34d"
+    },
+    {
+      "path": "tests/test_agent_chat.py",
+      "summary": "UiBuilderTests 输出元组长度断言 9→10（rebase 后提交）",
+      "commit": "f9cc34d"
+    },
+    {
+      "path": "git",
+      "summary": "PR #72 已合并到 main：d1a9937..7196156，合并 diff 仅 3 文件（+485/−7）",
+      "commit": "7196156"
+    }
+  ],
+  "tests": [
+    {
+      "command": "gh pr checks 72 --watch",
+      "result": "两项 CI 检查全部通过（run 46469970280）",
+      "passed": true,
+      "evidence": "test pass 3m58s；png-export pass 54s"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest tests\\test_agent_chat_ui.py tests\\test_agent_chat.py tests\\test_agent_runtime.py tests\\test_thesis_sync.py tests\\test_ci_quality_gates.py -q",
+      "result": "193 passed, 3 warnings in 36.24s",
+      "passed": true,
+      "evidence": "合并前本地复跑 5 套相关测试"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m ruff check astock tests",
+      "result": "All checks passed!",
+      "passed": true,
+      "evidence": "CI 同款 lint"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m mypy astock app.py",
+      "result": "Success: no issues found in 47 source files",
+      "passed": true,
+      "evidence": "CI 同款类型检查"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m compileall -q astock app.py",
+      "result": "exit 0",
+      "passed": true,
+      "evidence": "字节码编译检查"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "force-push shared branch",
+      "reason": "rebase 到最新 main d1a9937 后以 --force-with-lease 更新远端分支（decf24c→f9cc34d）",
+      "status": "granted"
+    },
+    {
+      "name": "merge to main",
+      "reason": "用户明确指示“请合并”；PR #72 CI 全过后执行 merge commit 7196156",
+      "status": "granted"
+    }
+  ],
+  "delivery": {
+    "branch": "feat/plan-20261128-005-agent-experience",
+    "commit": "f9cc34d",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/72",
+    "ci": "PR #72 CI：test pass 3m58s；png-export pass 54s（run 46469970280）",
+    "merge": "71961567f6597ae10198c3eecae7aa4dda14f305",
+    "status": "merged"
+  },
+  "review": {
+    "roundNo": 2,
+    "verdict": "request_changes",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": [
+      {
+        "severity": "P1",
+        "title": "多轮引用锚点串台",
+        "suggestion": "cite-<turn>-N + gr.State，多轮回归已补",
+        "status": "fixed"
+      },
+      {
+        "severity": "P2",
+        "title": "分支范围与基线",
+        "suggestion": "rebase 后仅 3 文件",
+        "status": "fixed"
+      },
+      {
+        "severity": "P2",
+        "title": "PNG 断言字段",
+        "suggestion": "检查真实 PNG 或状态栏降级说明",
+        "status": "fixed"
+      }
+    ]
+  },
+  "previousHandoffId": "ho-20261201-015",
+  "next": "交付已合并 main（7196156）。后续如需闭环评审台账，可由 reviewer 对已合并 diff 做一次 scope=diff 复核（base d1a9937/head f9cc34d）并 approve；功能侧无需再改。演示材料继续只引用论文 006 已定稿结果，本项未新增对外数字。",
+  "createdAt": "2026-11-30T17:13:38.516Z",
+  "markdownPath": ".devloop/handoffs/ho-20261201-020.md"
+}

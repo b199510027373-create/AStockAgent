@@ -1,0 +1,33 @@
+{
+  "id": "iss-mx3dx3ro-2cf4ad",
+  "threadId": "rev-20261130-009",
+  "roundNo": 1,
+  "severity": "P2",
+  "category": "traceability",
+  "file": "astock/recommend.py",
+  "lines": "2254-2265, 2671, 2715",
+  "title": "详情页把全池技术排名标成「候选池/批内」，把综合分分位标成「技术分位」",
+  "evidence": "生成时 `rows` 是全部 daily_map 标的（2229-2248），2254 `raw_scores = pd.Series([r[\"technical_score\"] for r in rows], dtype=float)`、2255 `ranks = raw_scores.rank(pct=True) * 100.0` 在全部 rows 上算分位，候选池到 2265 `candidates = rows[:candidate_n]` 才切；但 2671 写「{blend['rank']}×批内排名分 {rank}（候选池百分位×100）」。同页 2715 又写「技术分位 {peer['percentile']}%」，而 percentile 来自 404-413 `assign_percentiles` / 416-423 `pool_percentile`，是综合分的候选池分位（416-417 docstring「候选池内综合分分位」）；2762 表头同一列写「分位」。tests/test_research_semantics.py:576 还把错误文案断言成「0.55×批内排名分 90.0」。",
+  "suggestion": "2671 改为「加载标的分位 {rank}（全池 N={len(rows)}×100；候选池按综合分另切）」，2715 改为「综合分分位 {pct}%（候选池 N={n}）」；若确实想展示候选池内技术排名，应在 `candidates` 上另算并新增字段，不能复用 2255 的值。同步 tests/test_research_semantics.py:576 与简报中的同名文案，保证页面上每个数字都能按标注口径复算。",
+  "confidence": 0.9,
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T15:39:12.880Z"
+  },
+  "createdAt": "2026-11-30T14:50:05.268Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T15:39:12.880Z"
+    }
+  ]
+}

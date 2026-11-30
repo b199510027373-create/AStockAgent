@@ -1,0 +1,33 @@
+{
+  "id": "iss-mx3fsgoy-e5ffc3",
+  "threadId": "rev-20261130-009",
+  "roundNo": 2,
+  "severity": "P2",
+  "category": "traceability",
+  "file": "astock/recommend.py",
+  "lines": "2873, 3041, 3054, 3085",
+  "title": "batch_review 顶层 skipped_codes 恒为空：缺口只存在于 drawdown 子字典",
+  "evidence": "279b0b2 在 `_drawdown_from_prices` 里用局部副本收集跳过项：2873 `skipped = list(skipped_codes or [])`，随后 2876/2888/2892/2897/2899 都 `skipped.append(...)`，返回时才写入 `\"skipped_codes\": sorted(skipped...)`（2928-2930）。`batch_review` 3041 初始化 `skipped_codes: list[dict] = []`，3054 把它传给 `_drawdown_from_prices`，但因为 helper 复制了列表，调用方的 `skipped_codes` 始终为空；3085 仍返回 `\"skipped_codes\": skipped_codes`。于是 `review[\"skipped_codes\"] == []` 而 `review[\"drawdown\"][\"skipped_codes\"]` 有内容（新增用例 tests/test_research_semantics.py 的 test_daily_drawdown_reports_skipped_entry_bar 只断言了后者，所以没暴露）。复盘 markdown 走的是 drawdown 子字典，用户可见文案正确，但 `batch_review` 的返回契约自相矛盾，后续任何按顶层字段消费缺口（导出 JSON、监控）的代码都会漏报。",
+  "suggestion": "在 `batch_review` 计算完 drawdown 后回填顶层字段：`skipped_codes = list((drawdown or {}).get(\"skipped_codes\") or [])`，再返回；或者让 `_drawdown_from_prices` 直接 extend 传入列表并返回同一对象。补一行断言 `self.assertEqual(review[\"skipped_codes\"], drawdown[\"skipped_codes\"])`（含 drawdown 为 None 的空列表场景）。这是非阻断 P2，建议在 PR #69 合并前与本次修复一起提交，避免新字段带着错误契约进入调用方。",
+  "confidence": 0.9,
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T15:57:17.936Z"
+  },
+  "createdAt": "2026-11-30T15:42:27.970Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T15:57:17.936Z"
+    }
+  ]
+}

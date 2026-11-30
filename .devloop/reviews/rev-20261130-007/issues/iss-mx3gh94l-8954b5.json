@@ -1,0 +1,33 @@
+{
+  "id": "iss-mx3gh94l-8954b5",
+  "threadId": "rev-20261130-007",
+  "roundNo": 2,
+  "severity": "P2",
+  "category": "cli",
+  "file": "tools/check_thesis_sync.py",
+  "lines": "8",
+  "title": "check CLI 在 manifest 缺 thesis_link_patch 时输出 traceback 而非单行错误",
+  "evidence": "`tools/check_thesis_sync.py:8` 直接 `raise SystemExit(main())`，自身不捕获 `ThesisSyncError`；`astock/thesis_sync.py:768-772` 的 `main` 也只捕获 `load_manifest` 的异常。manifest 语法合法但缺 `thesis_link_patch` 时，`check_source` 已返回 invalid，主流程仍在 :785 调用 `apply_plan_links`，后者在 :646-649 执行 `raise ThesisSyncError(\"manifest 缺少 thesis_link_patch\")`，最终 CLI 打印 traceback。`tests/test_thesis_sync.py` 只覆盖了 `main_plan_links` 对损坏 manifest 的处理，没有覆盖 `main --thesis-root` 的这条路径。",
+  "suggestion": "优先在 `astock/thesis_sync.py` 的 plan-links 段包 `try/except ThesisSyncError`，打印 `ERROR: ...` 到 stderr 并返回 1；若坚持在入口兜底，则在 `tools/check_thesis_sync.py:8` 外层捕获 `ThesisSyncError` 并转成同样的单行错误。补一个 `main([\"--manifest\", no_patch_manifest, \"--thesis-root\", root])` 测试，断言退出码 1、stderr 含 `thesis_link_patch`、无 Traceback；再用临时 manifest 实测。",
+  "confidence": 0.85,
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T16:26:27.968Z"
+  },
+  "createdAt": "2026-11-30T16:01:44.565Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T16:26:27.968Z"
+    }
+  ]
+}

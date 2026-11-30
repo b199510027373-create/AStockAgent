@@ -1,0 +1,33 @@
+{
+  "id": "iss-mx3aoav6-a35a2f",
+  "threadId": "rev-20261130-007",
+  "roundNo": 1,
+  "severity": "P1",
+  "category": "correctness",
+  "file": "astock/thesis_sync.py",
+  "lines": "498-529",
+  "title": "data_root 已挂载但 factor_def/全部导出副本缺失时 check_source 仍返回 ok，方向表实际未被核对",
+  "evidence": "`check_source` 只在 `factor_def_v2.csv` 缺失时 warning（:509-510），只在没有任何导出副本时 warning（:526-527），随后 `status = \"invalid\" if errors else \"ok\"`（:529）。`tests/test_thesis_sync.py:269-275` 明确锁定该行为：删除 factor_def、把 export_paths 全指向不存在文件后，仍断言 `status == \"ok\"` 且 `warnings == 2`。这样在 `--data-root` 已给出、panel 存在但方向源缺失的半挂载场景，方向表完全没有被外部核对，却返回 ok；handoff `docs/AStockAgent_thesis_product_handoff_v1.md:117/123` 又写“有论文数据：校验 … 方向表”，读者会误以为验收①已核验。",
+  "suggestion": "把“显式提供 data_root 或 panel 已存在”视为完整核对模式：`factor_def_v2.csv` 缺失、或 `export_paths` 中一个可用副本都没有时记 error（返回 invalid / 退出 1），而不是 warning；只在未提供 data_root、panel 也未挂载时保留 unavailable。同步把 `test_check_source_warns_when_optional_tables_absent` 拆成“未挂载→unavailable”和“已挂载但缺方向源→invalid”两个用例，并补一个“panel 存在、factor_def 缺失”的用例，确保半挂载不会被当成 ok。",
+  "confidence": 0.85,
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-11-30T15:57:54.836Z"
+  },
+  "createdAt": "2026-11-30T13:19:15.714Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-11-30T15:57:54.836Z"
+    }
+  ]
+}
