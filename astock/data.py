@@ -940,7 +940,12 @@ def load_daily(
     end_eff = last_open_date(end) or pd.Timestamp(end)
     start_eff = pd.Timestamp(start)
 
-    mem_key = (ts_code, adj or "raw", f"{_fmt(start_eff)}-{_fmt(end_eff)}")
+    # 当前最近完成日的「无 bar 确认」只对确认当天有效；内存缓存必须按天失效，
+    # 否则次日盘前会直接命中昨天 17:00 记住的结果，绕过磁盘复核。
+    completed = last_completed_trade_date(_now())
+    horizon = pd.Timestamp(completed).normalize() if completed is not None else _today().normalize()
+    mem_marker = _fmt(_today()) if end_eff >= horizon else ""
+    mem_key = (ts_code, adj or "raw", f"{_fmt(start_eff)}-{_fmt(end_eff)}:{mem_marker}")
     if mem_key in _DAILY_MEM and not refresh:
         hit = _DAILY_MEM[mem_key]
         if not hit.attrs.get("degraded"):
