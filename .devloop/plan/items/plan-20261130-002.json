@@ -9,7 +9,7 @@
   "start": null,
   "due": null,
   "estimateH": 4,
-  "progress": 90,
+  "progress": 95,
   "acceptance": [
     "某只缓存 min > start_eff 时产生 short_history 诊断（含代码/缓存起点/请求起点）",
     "按策略补抓成功则返回完整窗口；补抓失败则显式降级并在 coverage 中可见，不静默当完整横截面",
@@ -38,20 +38,22 @@
     ],
     "branch": "feat/plan-20261128-005-agent-experience",
     "commit": "6d34dca",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/65",
+    "ci": "PR #65 checks passed：test 2m30s、png-export 1m15s（run 46407863446）",
     "test": [
-      "[6d34dca 重放] python -m pytest tests/test_data_pit_events.py -k \"short_history or truncated or later_request\" -x -q -> 7 passed, 110 deselected, 1 warning (9.44s)",
-      "[6d34dca 重放] python -m pytest tests/test_data_pit_events.py tests/test_data_time_semantics.py tests/test_data_adj_caliber.py tests/test_factors_panel.py -q -> 207 passed, 22 subtests passed (112.83s)",
-      "[6d34dca 重放] python -m ruff check astock tests -> All checks passed",
-      "[6d34dca 重放] python -m mypy astock app.py -> Success: no issues found in 47 source files",
+      "[6d34dca] python -m pytest tests/test_data_pit_events.py -k \"short_history or truncated or later_request\" -x -q -> 7 passed, 110 deselected, 1 warning (9.44s)",
+      "[6d34dca] python -m pytest tests/test_data_pit_events.py tests/test_data_time_semantics.py tests/test_data_adj_caliber.py tests/test_factors_panel.py -q -> 207 passed, 22 subtests passed (112.83s)",
+      "[6d34dca] python -m ruff check astock tests -> All checks passed",
+      "[6d34dca] python -m mypy astock app.py -> Success: no issues found in 47 source files",
       "[fc244bb] python -m pytest tests/test_data_pit_events.py -k \"short_history or truncated\" -x -q -> 4 passed, 58 deselected (1.52s)",
       "[fc244bb] python -m pytest tests/test_data_pit_events.py tests/test_data_time_semantics.py tests/test_data_adj_caliber.py tests/test_factors_panel.py -q -> 136 passed, 18 subtests passed (71.89s)",
       "[41e626a] python -m pytest tests/test_data_pit_events.py -k \"short_history or truncated\" -q -> 8 passed, 67 deselected (3.79s)",
       "[41e626a] python -m pytest tests/test_data_pit_events.py tests/test_data_time_semantics.py tests/test_data_adj_caliber.py tests/test_factors_panel.py -q -> 153 passed, 22 subtests passed (55.65s)",
-      "远端 CI：未运行（rebase 后本地分支与 origin 仍有他人未推送提交，push/PR 待分支所有者协调）",
-      "说明：fc244bb/41e626a 已被上游 rebase 移出主线历史，现流程以 6d34dca 重放实现为准"
+      "远端 CI：PR #65 test/png-export 均 pass（2026-11-30）",
+      "说明：fc244bb/41e626a 已被上游 rebase 移出主线，现行实现以 6d34dca 为准"
     ]
   },
   "createdAt": "2026-11-29T17:43:41.652Z",
-  "updatedAt": "2026-11-30T11:15:58.225Z",
+  "updatedAt": "2026-11-30T11:21:02.288Z",
   "devSessionId": "session-9c804ea6-118c-44b0-b7ce-23923f587013"
 }
