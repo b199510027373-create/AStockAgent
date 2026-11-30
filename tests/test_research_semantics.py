@@ -945,6 +945,21 @@ class EventScoringCalibrationTests(unittest.TestCase):
         self.assertEqual(snapshot["calibration"]["holdout"]["folds"], 5)
         self.assertEqual(snapshot["calibration"]["holdout"]["n_items"], 153)
         self.assertEqual(snapshot["calibration"]["holdout"]["n_cases"], 51)
+        # 校准方法与先验必须可审计，且不能宣称独立人工标注（rev-20261130-008 P2）。
+        self.assertEqual(snapshot["calibration"]["method"], "synthetic_labels_grid_search")
+        self.assertEqual(snapshot["calibration"]["prior"], scoring.calibration_prior_params())
+        self.assertEqual(
+            snapshot["calibration"]["prior"]["type_weights"],
+            {"公告": 1.0, "研报": 1.0, "新闻": 1.0, "政策": 1.0},
+        )
+        protocol = snapshot["calibration"]["label_protocol"]
+        self.assertEqual(protocol["annotators"], 1)
+        self.assertFalse(protocol["double_annotation"])
+        self.assertFalse(protocol["isolated_from_scoring_dictionary"])
+        self.assertEqual(protocol["rule_consistent_items"], 151)
+        # 未知类型沿用 legacy 0.7，不能静默变成 0.8（rev-20261130-008 P2）。
+        self.assertEqual(snapshot["default_type_weight"], 0.7)
+        self.assertEqual(snapshot["default_type_weight"], scoring.EVENT_DEFAULT_TYPE_WEIGHT)
         # 快照必须能直接 JSON 落盘，且不携带动作/置信度字段（ADR-009）。
         payload = json.dumps(params, ensure_ascii=False)
         self.assertNotIn('"action"', payload)
@@ -1081,6 +1096,45 @@ class EventScoringCalibrationTests(unittest.TestCase):
         self.assertEqual(result["config"]["policy_bonus"], scoring.EVENT_POLICY_BONUS)
         self.assertEqual(result["metrics"]["item_accuracy"], 0.9869)
         self.assertEqual(result["metrics"]["case_accuracy"], 0.9804)
+        # 同分先验固定为等权，且必须是显式参数而非读取当前常量（P1）。
+        self.assertEqual(result["prior"], scoring.calibration_prior_params())
+
+    def test_calibration_choice_ignores_current_constants(self):
+        """monkeypatch event_scoring_config 返回不同常量时，选择结果不得改变。"""
+        samples = scoring.load_labeled_samples()[:18]
+        base = scoring.calibrate_event_weights(samples, now="2026-11-28", top_k=1)
+        bogus = {
+            "version": "bogus",
+            "type_weights": {"公告": 0.8, "研报": 0.8, "新闻": 1.0, "政策": 0.8},
+            "rating_weight": 0.0,
+            "policy_bonus": 0.05,
+            "time_decay_days": 45.0,
+            "neutral_score": 50.0,
+            "default_type_weight": 0.7,
+            "positive_threshold": 50.0,
+            "negative_threshold": 50.0,
+        }
+        with patch.object(scoring, "event_scoring_config", return_value=bogus):
+            alternative = scoring.calibrate_event_weights(samples, now="2026-11-28", top_k=1)
+        self.assertEqual(alternative["config"]["type_weights"], base["config"]["type_weights"])
+        self.assertEqual(alternative["config"]["rating_weight"], base["config"]["rating_weight"])
+        self.assertEqual(alternative["config"]["policy_bonus"], base["config"]["policy_bonus"])
+        self.assertEqual(alternative["prior"], base["prior"])
+
+    def test_labels_are_rule_generated_with_documented_overrides(self):
+        """标签来源可审计：item 标签 151/153 与词表规则一致，仅 c17/c36 人工覆盖。"""
+        samples = scoring.load_labeled_samples()
+        mismatches = []
+        for sample in samples:
+            pos, neg = scoring.sentiment(sample["title"])
+            rule_label = 1 if pos > neg else -1 if neg > pos else 0
+            if rule_label != sample["item_label"]:
+                mismatches.append((sample["case_id"], sample["kind"]))
+        self.assertEqual(sorted(mismatches), [("c17", "新闻"), ("c36", "政策")])
+        self.assertEqual(
+            len(samples) - len(mismatches),
+            scoring.CALIBRATION_LABEL_PROTOCOL["rule_consistent_items"],
+        )
 
     def test_ranking_fixture_reproduces_report_comparison(self):
         scenarios = scoring.load_ranking_scenarios(
@@ -1155,12 +1209,15 @@ class EventScoringCalibrationTests(unittest.TestCase):
         )
         self.assertEqual(result["legacy"]["case_ic"], scoring.CALIBRATION_HOLDOUT["legacy_case_ic"])
         self.assertEqual(sum(fold["test_items"] for fold in result["fold_metrics"]), 153)
+        self.assertEqual(result["prior"], scoring.calibration_prior_params())
         for fold in result["fold_metrics"]:
             self.assertGreaterEqual(fold["item_accuracy"], fold["legacy_item_accuracy"])
             self.assertGreaterEqual(fold["case_accuracy"], fold["legacy_case_accuracy"])
         fold4 = next(fold for fold in result["fold_metrics"] if fold["fold"] == 4)
         self.assertEqual(fold4["item_accuracy"], fold4["legacy_item_accuracy"])
         self.assertEqual(fold4["case_accuracy"], fold4["legacy_case_accuracy"])
+        # fold4 在训练 case 上选出的配置不同于全样本常量，证明留出折未被全样本常量污染。
+        self.assertNotEqual(fold4["selected"]["type_weights"], scoring.EVENT_TYPE_WEIGHTS)
 
     def test_ranking_scenario_loader_rejects_invalid_fixture(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1188,6 +1245,17 @@ class EventScoringCalibrationTests(unittest.TestCase):
         self.assertEqual(stats["n"], 3)
         self.assertGreaterEqual(score, 0.0)
         self.assertLessEqual(score, 100.0)
+
+    def test_unknown_event_kind_uses_legacy_default_weight(self):
+        """未知类型沿用 legacy 0.7；以双事件加权均值验证，单事件会抵消权重。"""
+        self.assertEqual(scoring.EVENT_DEFAULT_TYPE_WEIGHT, 0.7)
+        evidence = [
+            {"kind": "未知类型", "title": "公司业绩预增", "pub_time": "2026-11-28"},
+            {"kind": "公告", "title": "公司业绩预减", "pub_time": "2026-11-28"},
+        ]
+        score, _ = scoring.score_events(evidence, now="2026-11-28")
+        expected = (0.7 * 100.0 + 1.2 * 0.0) / (0.7 + 1.2)
+        self.assertEqual(score, round(expected, 1))
 
     def test_calibration_grid_selects_config_from_samples(self):
         samples = scoring.load_labeled_samples()[:12]
@@ -1225,6 +1293,9 @@ class EventScoringCalibrationTests(unittest.TestCase):
         payload = json.loads(buffer.getvalue())
         self.assertEqual(code, 0)
         self.assertEqual(payload["samples"], 3)
+        self.assertEqual(payload["method"], "synthetic_labels_grid_search")
+        self.assertEqual(payload["prior"], scoring.calibration_prior_params())
+        self.assertEqual(payload["label_protocol"]["annotators"], 1)
         selected = payload["selected"]["type_weights"]
         self.assertEqual(set(selected), set(scoring.EVENT_TYPE_WEIGHTS))
         self.assertTrue(all(0.0 < float(value) <= 1.2 for value in selected.values()))

@@ -2,14 +2,14 @@
   "id": "plan-20261103-010",
   "title": "事件分权重单点化与标注校准",
   "description": "事件分目前是「加权情绪均值」，权重（公告/研报/新闻/政策、正负词）是人工设定，没有标注校准。这会让事件面 35% 的贡献不可解释。目标：把权重收敛到 scoring.py 单点配置并写入 run.params；用人工标注样本（≥100 条）校准一次，给出准确率/IC 与前后排序对比；不引入 LLM 排序。",
-  "status": "backlog",
+  "status": "in_review",
   "priority": "P2",
   "milestone": "ms-research",
   "owner": "human",
   "start": "2026-12-24",
   "due": "2026-12-30",
   "estimateH": 12,
-  "progress": 0,
+  "progress": 95,
   "acceptance": [
     "权重集中到 scoring.py 常量，并写入 run.params 可审计",
     "构造至少 100 条标注样本（正面/中性/负面），给出权重与 IC/准确率",
@@ -24,8 +24,36 @@
   "links": {
     "adr": [
       "ADR-002"
+    ],
+    "module": "scoring",
+    "files": [
+      "astock/scoring.py",
+      "astock/events.py",
+      "astock/recommend.py",
+      "docs/calibration/event_labels_v1.csv",
+      "docs/calibration/ranking_comparison_v1.json",
+      "docs/reports/event_scoring_calibration_20261128.md",
+      "tests/test_research_semantics.py"
+    ],
+    "report": "docs/reports/event_scoring_calibration_20261128.md",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/55（merged）",
+    "commit": "4ad80aa9d8549a56ab83fa157ae85aac0e55047d",
+    "fix_commit": "ffa2fcac57d5f97f08128956c05b86f679654fdd",
+    "merge": "PR #55 squash 合并入 main，mergedAt 2026-11-28T18:22:14Z；origin/main 8e82175 已包含 4ad80aa；评审修复提交 ffa2fca 在 feat/plan-20261128-005-agent-experience（79e7a4c..ffa2fca）",
+    "test": [
+      "[4ad80aa] pytest tests/test_research_semantics.py -q --basetemp=.tmp-test/scoring-target -> 106 passed, 1 warning (69.38s)",
+      "[4ad80aa] pytest tests/test_research_semantics.py tests/test_contracts.py tests/test_recommend.py tests/test_data_pit_events.py tests/test_architecture_gate.py tests/test_ci_quality_gates.py -q -> 321 passed, 6 subtests passed (114.28s)",
+      "[4ad80aa] ruff check astock tests -> All checks passed",
+      "[4ad80aa] mypy astock app.py -> Success: no issues found in 47 source files",
+      "[4ad80aa] python -m astock.scoring --compare docs/calibration/ranking_comparison_v1.json -> real_batch rank_corr 0.8/Top5 重叠 5；synthetic_10 rank_corr 0.8909/Top5 重叠 4",
+      "[4ad80aa] python -c 标注统计 -> 153 item / 51 case；item 标签 正55/中50/负48；类型 公告59/新闻59/研报27/政策8",
+      "[ffa2fca] pytest tests/test_research_semantics.py -q --basetemp=.tmp-test/scoring-target-4 -> 109 passed, 1 warning (124.22s)",
+      "[ffa2fca] pytest 六文件相关回归 -q -> 324 passed, 6 subtests passed (159.22s)",
+      "[ffa2fca] pytest tests -q -m \"not png\" --basetemp=.tmp-test/full-2 -> 1219 passed, 3 skipped, 6 deselected, 52 subtests passed (416.45s)；ruff check astock tests -> All checks passed；mypy astock app.py -> Success 47 files",
+      "[ffa2fca] python -m astock.scoring --compare ... -> real 0.8/Top5 5、synthetic 0.8909/Top5 4；--now 2026-11-28 -> 选中常量不变、holdout 0.9869/0.9804/0.9750/0.9402/0.9647、fold4 选出 1.2/1.2/0.4/0.8"
     ]
   },
   "createdAt": "2026-11-03T12:10:51.628Z",
-  "updatedAt": "2026-11-21T07:38:18.987Z"
+  "updatedAt": "2026-11-30T15:09:53.733Z",
+  "devSessionId": "session-a15ffb8b-c568-44af-b5f4-9ebd4030e4ad"
 }

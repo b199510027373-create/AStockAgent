@@ -1,11 +1,14 @@
-"""事件分单点配置、人工标注校准与排序对比。
+"""事件分单点配置、标注校准与排序对比。
 
 事件分（evidence -> 0..100）的唯一实现位于本模块。``astock.events`` 仅做
 re-export，``astock.recommend`` 通过 :func:`event_scoring_params` 把权重快照写进
 ``run.params``，保证历史推荐可审计。
 
-校准只使用人工标注的 (kind, title, rating) -> label，不调用任何 LLM，也不修改
-推荐动作/置信度（ADR-009）。
+校准样本来自 ``docs/calibration/event_labels_v1.csv``：标注标签由本模块的
+``POSITIVE_WORDS`` / ``NEGATIVE_WORDS`` 规则构造（153 条中 151 条可逐条复现），
+另有 2 条人工覆盖（c17 新闻、c36 政策）。因此校准方法记为
+``synthetic_labels_grid_search``，不宣称独立人工标注。校准不调用任何 LLM，
+也不修改推荐动作/置信度（ADR-009）。
 """
 
 from __future__ import annotations
@@ -28,13 +31,34 @@ EVENT_RATING_WEIGHT = 0.35
 EVENT_POLICY_BONUS = 0.0
 EVENT_TIME_DECAY_DAYS = 45.0
 EVENT_NEUTRAL_SCORE = 50.0
-EVENT_DEFAULT_TYPE_WEIGHT = 0.8
+# 未知事件类型沿用旧 events.py 的 0.7；样本中无未知类型，故不进入校准网格。
+EVENT_DEFAULT_TYPE_WEIGHT = 0.7
 EVENT_POSITIVE_THRESHOLD = 50.0
 EVENT_NEGATIVE_THRESHOLD = 50.0
 
 LEGACY_EVENT_TYPE_WEIGHTS = {"公告": 1.0, "研报": 1.2, "新闻": 0.8, "政策": 0.7}
 LEGACY_EVENT_RATING_WEIGHT = 0.35
 LEGACY_EVENT_POLICY_BONUS = 0.05
+
+# 同分 tie-break 的固定先验：等权 + 评级 0.35 + 政策加分 0。
+# 校准（含 5 折留出）只读取这里的固定先验，不读取当前 EVENT_TYPE_WEIGHTS，
+# 避免把“被验证的常量”当成选择依据（rev-20261130-008 P1）。
+CALIBRATION_PRIOR_TYPE_WEIGHTS = {"公告": 1.0, "研报": 1.0, "新闻": 1.0, "政策": 1.0}
+CALIBRATION_PRIOR_RATING_WEIGHT = 0.35
+CALIBRATION_PRIOR_POLICY_BONUS = 0.0
+
+# 标注协议：标签由本模块词表规则生成（153 条中 151 条可逐条复现），仅 c17/c36 人工覆盖。
+# 单人标注、无 Kappa；与打分词典同源，因此不能当作独立人工标注的泛化证据。
+CALIBRATION_LABEL_PROTOCOL = {
+    "annotators": 1,
+    "double_annotation": False,
+    "kappa": None,
+    "derivation": "sentiment_dictionary_rule_with_manual_overrides",
+    "rule_consistent_items": 151,
+    "manual_overrides": ["c17: 新闻", "c36: 政策"],
+    "isolated_from_scoring_dictionary": False,
+}
+CALIBRATION_METHOD = "synthetic_labels_grid_search"
 
 CALIBRATION_LABELS_FILE = "docs/calibration/event_labels_v1.csv"
 CALIBRATION_DATE = "2026-11-28"
@@ -137,6 +161,30 @@ def legacy_event_config() -> dict[str, Any]:
     }
 
 
+def calibration_prior_params() -> dict[str, Any]:
+    """同分 tie-break 固定先验的审计快照（不读取当前生效权重）。"""
+    return {
+        "type_weights": dict(CALIBRATION_PRIOR_TYPE_WEIGHTS),
+        "rating_weight": CALIBRATION_PRIOR_RATING_WEIGHT,
+        "policy_bonus": CALIBRATION_PRIOR_POLICY_BONUS,
+    }
+
+
+def _normalize_prior(prior: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """把显式 prior 规范化为 {type_weights, rating_weight, policy_bonus}。"""
+    out = calibration_prior_params()
+    if prior is None:
+        return out
+    if "type_weights" in prior:
+        weights = dict(out["type_weights"])
+        weights.update({str(k): float(v) for k, v in dict(prior["type_weights"]).items()})
+        out["type_weights"] = weights
+    for key in ("rating_weight", "policy_bonus"):
+        if key in prior:
+            out[key] = float(prior[key])
+    return out
+
+
 def event_scoring_params() -> dict[str, Any]:
     """写入 run.params 的可审计快照（JSON 可序列化）。"""
     cfg = event_scoring_config()
@@ -154,8 +202,10 @@ def event_scoring_params() -> dict[str, Any]:
             "labels_file": CALIBRATION_LABELS_FILE,
             "samples": CALIBRATION_SAMPLE_COUNT,
             "cases": CALIBRATION_CASE_COUNT,
-            "method": "human_labels_grid_search",
+            "method": CALIBRATION_METHOD,
             "evaluation": CALIBRATION_EVALUATION,
+            "prior": calibration_prior_params(),
+            "label_protocol": dict(CALIBRATION_LABEL_PROTOCOL),
             "holdout": dict(CALIBRATION_HOLDOUT),
             "calibrated_at": CALIBRATION_DATE,
             "llm_used": False,
@@ -432,10 +482,13 @@ def grouped_holdout_event_config(
     *,
     folds: int = CALIBRATION_HOLDOUT_FOLDS,
     now: Any = None,
+    prior: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """按 case 分组做 5 折留出：配置只在训练 case 上选，指标只在留出 case 上算。
 
-    这是对 `evaluate_event_config` 样本内指标的泛化补充，不替代全量校准。
+    每折调用 :func:`calibrate_event_weights` 时传入同一个固定 ``prior``，不读取
+    当前生效的 ``EVENT_TYPE_WEIGHTS``。这是对 `evaluate_event_config` 样本内指标的
+    泛化补充，不替代全量校准。
     """
     case_ids = {str(sample["case_id"]) for sample in samples}
     folds = max(1, min(int(folds), len(case_ids)))
@@ -448,6 +501,7 @@ def grouped_holdout_event_config(
         }
 
     current = pd.Timestamp(now) if now is not None else pd.Timestamp(CALIBRATION_DATE)
+    prior_cfg = _normalize_prior(prior)
     fold_cases = _fold_case_ids(samples, folds)
     holdout_items: list[dict[str, Any]] = []
     holdout_cases: list[dict[str, Any]] = []
@@ -460,7 +514,7 @@ def grouped_holdout_event_config(
         test = [s for s in samples if str(s["case_id"]) in held_cases]
         if not train or not test:
             continue
-        calibrated = calibrate_event_weights(train, now=current, top_k=1)
+        calibrated = calibrate_event_weights(train, now=current, top_k=1, prior=prior_cfg)
         item_rows, case_rows = _score_labeled_samples(test, calibrated["config"], current)
         legacy_item_rows, legacy_case_rows = _score_labeled_samples(
             test, legacy_event_config(), current
@@ -495,7 +549,11 @@ def grouped_holdout_event_config(
     legacy_metrics = _metrics_from_rows(legacy_items, legacy_cases)
     return {
         "folds": len(fold_metrics),
-        "method": f"{len(fold_metrics)}-fold grouped by case_id; config selected on train folds only",
+        "method": (
+            f"{len(fold_metrics)}-fold grouped by case_id; config selected on train folds only "
+            "with fixed equal-weight prior"
+        ),
+        "prior": dict(prior_cfg),
         "n_items": len(holdout_items),
         "n_cases": len(holdout_cases),
         "item_accuracy": metrics["item_accuracy"],
@@ -524,10 +582,16 @@ def calibrate_event_weights(
     *,
     now: Any = None,
     top_k: int = 5,
+    prior: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """在人工标注上网格搜索权重；准确率优先，其次 IC，最后偏好等权。"""
-    current = pd.Timestamp(now) if now is not None else pd.Timestamp("2026-11-28")
-    prior = event_scoring_config()
+    """在标注样本上网格搜索权重；准确率优先，其次 IC，同分取离固定先验更近者。
+
+    ``prior`` 缺省为等权固定先验（:func:`calibration_prior_params`）。校准只读取传入
+    的 prior，不读取当前 ``EVENT_TYPE_WEIGHTS``，因此留出折与全样本使用同一先验，
+    选择结果不依赖被验证的常量。
+    """
+    current = pd.Timestamp(now) if now is not None else pd.Timestamp(CALIBRATION_DATE)
+    prior_cfg = _normalize_prior(prior)
     results: list[dict[str, Any]] = []
     for ann in _TYPE_WEIGHT_GRID["公告"]:
         for report in _TYPE_WEIGHT_GRID["研报"]:
@@ -535,19 +599,32 @@ def calibrate_event_weights(
                 for policy in _TYPE_WEIGHT_GRID["政策"]:
                     for rating in _RATING_WEIGHT_GRID:
                         for bonus in _POLICY_BONUS_GRID:
-                            cfg = event_scoring_config()
-                            cfg["type_weights"] = {"公告": ann, "研报": report, "新闻": news, "政策": policy}
-                            cfg["rating_weight"] = rating
-                            cfg["policy_bonus"] = bonus
+                            cfg: dict[str, Any] = {
+                                "version": EVENT_SCORING_VERSION,
+                                "type_weights": {
+                                    "公告": ann,
+                                    "研报": report,
+                                    "新闻": news,
+                                    "政策": policy,
+                                },
+                                "rating_weight": rating,
+                                "policy_bonus": bonus,
+                                "time_decay_days": EVENT_TIME_DECAY_DAYS,
+                                "neutral_score": EVENT_NEUTRAL_SCORE,
+                                "default_type_weight": EVENT_DEFAULT_TYPE_WEIGHT,
+                                "positive_threshold": EVENT_POSITIVE_THRESHOLD,
+                                "negative_threshold": EVENT_NEGATIVE_THRESHOLD,
+                            }
                             metrics = evaluate_event_config(samples, cfg, now=current)
                             deviation = _config_deviation(cfg)
-                            prior_deviation = abs(rating - float(prior["rating_weight"])) + abs(
-                                bonus - float(prior["policy_bonus"])
+                            prior_weight_map = dict(prior_cfg["type_weights"])
+                            prior_deviation = abs(rating - float(prior_cfg["rating_weight"])) + abs(
+                                bonus - float(prior_cfg["policy_bonus"])
                             )
-                            prior_deviation += sum(
-                                abs(float(cfg["type_weights"][kind]) - float(prior["type_weights"][kind]))
-                                for kind in prior["type_weights"]
-                            )
+                            for kind, prior_weight in prior_weight_map.items():
+                                prior_deviation += abs(
+                                    float(cfg["type_weights"][kind]) - float(prior_weight)
+                                )
                             objective = (
                                 100.0 * metrics["item_accuracy"]
                                 + 20.0 * metrics["case_accuracy"]
@@ -570,6 +647,7 @@ def calibrate_event_weights(
         "metrics": best["metrics"],
         "objective": best["objective"],
         "grid_points": len(results),
+        "prior": dict(prior_cfg),
         "top": [
             {
                 "type_weights": row["config"]["type_weights"],
@@ -673,6 +751,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     payload = {
         "labels_file": str(_resolve_labels_path(args.labels)),
         "samples": len(samples),
+        "method": CALIBRATION_METHOD,
+        "prior": calibration_prior_params(),
+        "label_protocol": dict(CALIBRATION_LABEL_PROTOCOL),
         "legacy": legacy,
         "calibrated": calibrated["metrics"],
         "holdout": holdout,
