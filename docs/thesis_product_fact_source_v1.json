@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "id": "thesis-product-fact-source",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "status": "v1-frozen",
-  "generated_at": "2026-11-28T06:05:00+08:00",
+  "generated_at": "2026-11-30T22:50:00+08:00",
   "owner_plan": "plan-20261128-006",
   "purpose": "产品与论文的唯一事实源：面板版本、因子方向表、可引用/不可引用结果、两边的输入输出边界。产品只引用本文已定稿条目，不另跑一套实证。",
   "conflict_rule": {
@@ -167,8 +167,11 @@
     },
     "thesis-006": {
       "plan": "plan-20261123-006",
+      "plan_status": "archived",
       "owner": "thesis",
       "title": "论文交付：方法、结果与限制（v5 口径）",
+      "archive_path": "D:\\毕业论文\\.devloop\\plan\\archive\\text-tasks-20261129\\plan-20261123-006.json",
+      "archive_note": "论文侧 2026-11-29 把文本交付类任务整体归档（同批含 20261125-001 与 20261127-001/002/004），改为 ms-frame 下 plan-20261129-001 数据附件 + 论文工作台 M2-1..M2-5 正文；006 已不在 .devloop/plan/items，故 thesis_link_patch 不再写它。若论文侧恢复 live 006，把 id 加回 patch 并复跑 apply 即可。",
       "inputs": [
         "thesis-005 正式版产物",
         "M1_论文总体框架 v1.0",
@@ -275,8 +278,8 @@
       "blocks": "论文侧计划项仍不带事实源 links 时的“两边同源”声明",
       "until": "论文会话执行 tools/apply_thesis_plan_links.py --root D:\\毕业论文 并复跑 tools/check_thesis_sync.py",
       "fallback": "只声明产品侧已挂 links；论文侧以本文件 thesis_link_patch 为准",
-      "closed_at": "2026-11-28",
-      "evidence": "plan-20261123-005/006 已写入 fact_source/handoff/sync_check/data/counterpart_plan 五键（备份 *.json.bak）；复跑 apply --dry-run 返回 SKIP（幂等）；tools/check_thesis_sync.py 仍为 OK"
+      "closed_at": "2026-11-30",
+      "evidence": "论文侧 live 计划只剩 plan-20261123-005：其 links 已含 fact_source/handoff/sync_check/data/counterpart_plan 五键（备份 plan-20261123-005.json.bak）；plan-20261123-006 于 2026-11-29 被论文侧归档到 .devloop/plan/archive/text-tasks-20261129/，已从 thesis_link_patch 移除，不再写 live 006；复跑 apply_thesis_plan_links.py --dry-run 返回 SKIP、check_thesis_sync.py --thesis-root D:\\毕业论文 返回 0"
     }
   ],
   "citable": [
@@ -397,17 +400,8 @@
     }
   ],
   "thesis_link_patch": {
-    "note": "论文侧 .devloop 在 D:\\毕业论文，不在本仓库；由论文会话执行 `python tools/apply_thesis_plan_links.py --root D:\\毕业论文` 合并（只增不改，自动备份）。2026-11-28 产品会话实测该目录对本会话只读（PermissionError），因此没有在本会话直接改论文计划项。",
+    "note": "论文侧 .devloop 在 D:\\毕业论文，不在本仓库；由论文会话（或 PowerShell/Anaconda python，本仓库 .venv 对该目录 PermissionError）执行 `python tools/apply_thesis_plan_links.py --root D:\\毕业论文` 合并（只增不改，自动备份）。本文件只收录论文侧 .devloop/plan/items 下**仍然存在**的计划项：plan-20261123-006 已于 2026-11-29 被论文侧归档（.devloop/plan/archive/text-tasks-20261129/），因此不在本段；其边界仍记录在 roles.thesis-006 与交接说明 §2。",
     "plan-20261123-005": {
-      "links": {
-        "fact_source": "C:\\Users\\b1995\\Documents\\AStockAgent\\docs\\thesis_product_fact_source_v1.json",
-        "handoff": "C:\\Users\\b1995\\Documents\\AStockAgent\\docs\\AStockAgent_thesis_product_handoff_v1.md",
-        "sync_check": "C:\\Users\\b1995\\Documents\\AStockAgent\\tools\\check_thesis_sync.py",
-        "data": "D:\\毕业论文\\论文需要\\data\\panel_monthly_v2.parquet",
-        "counterpart_plan": "plan-20261128-006"
-      }
-    },
-    "plan-20261123-006": {
       "links": {
         "fact_source": "C:\\Users\\b1995\\Documents\\AStockAgent\\docs\\thesis_product_fact_source_v1.json",
         "handoff": "C:\\Users\\b1995\\Documents\\AStockAgent\\docs\\AStockAgent_thesis_product_handoff_v1.md",

@@ -23,7 +23,9 @@ import pytest
 from astock import thesis_sync
 from astock.thesis_sync import (
     BASE_FACTORS,
+    DIRECTION_ROWS,
     REQUIRED_ROLES,
+    SUPPLEMENT_FIELDS,
     CitationBlocked,
     ThesisSyncError,
     apply_plan_links,
@@ -123,7 +125,10 @@ def test_manifest_covers_the_five_roles(manifest: dict[str, Any]) -> None:
 
 def test_direction_table_matches_factor_def(manifest: dict[str, Any]) -> None:
     table = manifest["direction_table"]
-    assert len(direction_map(manifest)) == 40
+    assert len(direction_map(manifest)) == DIRECTION_ROWS
+    # direction_map 只返回模型用的 40 行（base 12 + derived 28）；补充字段不进模型表。
+    assert set(direction_map(manifest)) == set(table["base"]) | set(table["derived"])
+    assert set(direction_map(manifest)).isdisjoint(SUPPLEMENT_FIELDS)
     assert table["base"] == BASE_DIRECTIONS
     assert {name: table["supplement"][name] for name in table["supplement"]} == {
         "amount_m": -1.0,
@@ -192,11 +197,23 @@ def test_load_manifest_rejects_broken_files(tmp_path: Path) -> None:
         load_manifest(tmp_path / "missing.json")
 
 
-def test_check_source_unavailable_without_panel(manifest: dict[str, Any], tmp_path: Path) -> None:
-    result = check_source(manifest, data_root=tmp_path)
+def test_check_source_unavailable_without_mounted_panel(manifest: dict[str, Any], tmp_path: Path) -> None:
+    payload = copy.deepcopy(manifest)
+    payload["panel"]["root"] = str(tmp_path / "not-mounted")
+    result = check_source(payload)
     assert result.status == "unavailable"
     assert not result.ok
+    assert result.errors == ()
     assert any(PANEL_NAME in warning for warning in result.warnings)
+    assert "mode" not in result.facts
+
+
+def test_check_source_invalid_when_explicit_root_has_no_panel(manifest: dict[str, Any], tmp_path: Path) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    result = check_source(manifest, data_root=empty)
+    assert result.status == "invalid"
+    assert any("面板不存在" in error and "data_root" in error for error in result.errors)
 
 
 def test_check_source_ok_with_fixture(manifest: dict[str, Any], tmp_path: Path) -> None:
@@ -233,6 +250,55 @@ def test_check_source_detects_month_range_mismatch(manifest: dict[str, Any], tmp
     assert any("区间" in error for error in result.errors)
 
 
+@pytest.mark.parametrize(
+    ("field", "value", "needle"),
+    [
+        ("columns", 25, "列数"),
+        ("codes", 3, "股票数"),
+        ("months", 3, "月份数"),
+    ],
+)
+def test_check_source_detects_panel_shape_mismatch(
+    manifest: dict[str, Any],
+    tmp_path: Path,
+    field: str,
+    value: int,
+    needle: str,
+) -> None:
+    payload = _fixture(tmp_path, manifest)
+    payload["panel"][field] = value
+    result = check_source(payload, data_root=tmp_path)
+    assert result.status == "invalid"
+    assert any(needle in error for error in result.errors)
+
+
+def test_check_source_invalid_on_truncated_panel(manifest: dict[str, Any], tmp_path: Path) -> None:
+    payload = _fixture(tmp_path, manifest)
+    panel_path = tmp_path / PANEL_NAME
+    data = panel_path.read_bytes()
+    panel_path.write_bytes(data[: len(data) // 3])
+    result = check_source(payload, data_root=tmp_path)
+    assert result.status == "invalid"
+    assert any("面板无法读取" in error for error in result.errors)
+
+
+def test_check_source_invalid_when_data_page_read_fails(
+    manifest: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = _fixture(tmp_path, manifest)
+
+    def boom(*args: Any, **kwargs: Any) -> Any:
+        raise OSError("data page corruption")
+
+    # 元数据可读、数据页损坏：ParquetFile 不报错，读取 date/code 时才失败。
+    monkeypatch.setattr("pyarrow.parquet.read_table", boom)
+    result = check_source(payload, data_root=tmp_path)
+    assert result.status == "invalid"
+    assert any("面板无法读取 date/code" in error for error in result.errors)
+
+
 def test_check_source_detects_exported_direction_change(manifest: dict[str, Any], tmp_path: Path) -> None:
     payload = _fixture(tmp_path, manifest)
     rows = direction_map(payload)
@@ -266,13 +332,22 @@ def test_check_source_detects_factor_def_change(manifest: dict[str, Any], tmp_pa
     assert any("factor_def_v2.csv" in error for error in result.errors)
 
 
-def test_check_source_warns_when_optional_tables_absent(manifest: dict[str, Any], tmp_path: Path) -> None:
+def test_check_source_invalid_when_factor_def_missing(manifest: dict[str, Any], tmp_path: Path) -> None:
     payload = _fixture(tmp_path, manifest)
     (tmp_path / "factor_def_v2.csv").unlink()
+    result = check_source(payload, data_root=tmp_path)
+    assert result.status == "invalid"
+    assert any("factor_def_v2.csv" in error for error in result.errors)
+    assert result.facts["mode"] == "full"
+
+
+def test_check_source_invalid_when_no_export_copy(manifest: dict[str, Any], tmp_path: Path) -> None:
+    payload = _fixture(tmp_path, manifest)
     payload["direction_table"]["export_paths"] = [str(tmp_path / "not-exported.csv")]
     result = check_source(payload, data_root=tmp_path)
-    assert result.status == "ok"
-    assert len(result.warnings) == 2
+    assert result.status == "invalid"
+    assert any("导出方向表" in error for error in result.errors)
+    assert result.facts["direction_exports"] == []
 
 
 def test_check_source_rejects_invalid_manifest(manifest: dict[str, Any], tmp_path: Path) -> None:
@@ -296,7 +371,13 @@ def test_cli_exit_codes(manifest: dict[str, Any], tmp_path: Path, capsys: pytest
 
     empty = tmp_path / "empty"
     empty.mkdir()
-    assert main(["--manifest", str(manifest_file), "--data-root", str(empty)]) == 2
+    # 显式给了 --data-root 却没有面板：完整核对模式失败，不能退化成 unavailable。
+    assert main(["--manifest", str(manifest_file), "--data-root", str(empty)]) == 1
+
+    payload["panel"]["root"] = str(empty)
+    manifest_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    # 未给 --data-root 且 manifest 指向的目录未挂载：unavailable（退出码 2）。
+    assert main(["--manifest", str(manifest_file)]) == 2
 
     payload["panel"]["rows"] = 9
     manifest_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -336,9 +417,32 @@ def test_plan_links_gate_closed_with_evidence(manifest: dict[str, Any]) -> None:
     gates = {gate["id"]: gate for gate in manifest["pending_gates"]}
     gate = gates["gate-thesis-plan-links"]
     assert gate["status"] == "closed"
-    assert gate["closed_at"] == "2026-11-28"
+    assert gate["closed_at"] == "2026-11-30"
     assert "plan-20261123-005" in gate["evidence"]
-    assert "已关闭（2026-11-28）" in HANDOFF.read_text(encoding="utf-8")
+    # 006 已被论文侧归档，证据里必须写明归档事实而不是继续声称已合并。
+    assert "text-tasks-20261129" in gate["evidence"]
+    assert "已关闭（2026-11-30）" in HANDOFF.read_text(encoding="utf-8")
+
+
+def test_patch_skips_archived_thesis_plan(manifest: dict[str, Any]) -> None:
+    patch = manifest["thesis_link_patch"]
+    assert "plan-20261123-006" not in patch
+    assert set(patch) == {"note", "plan-20261123-005"}
+    role = manifest["roles"]["thesis-006"]
+    assert role["plan_status"] == "archived"
+    assert "text-tasks-20261129" in role["archive_path"]
+
+
+def test_validate_rejects_patch_for_archived_plan(manifest: dict[str, Any]) -> None:
+    payload = copy.deepcopy(manifest)
+    payload["thesis_link_patch"]["plan-20261123-006"] = {"links": {"fact_source": "x.json"}}
+    assert any("已归档" in error for error in validate_manifest(payload))
+
+
+def test_validate_requires_archive_path_for_archived_role(manifest: dict[str, Any]) -> None:
+    payload = copy.deepcopy(manifest)
+    del payload["roles"]["thesis-006"]["archive_path"]
+    assert any("archive_path" in error for error in validate_manifest(payload))
 
 
 def test_thesis_result_gates_stay_open(manifest: dict[str, Any]) -> None:
@@ -354,7 +458,7 @@ def test_manifest_and_module_agree_on_paths() -> None:
     assert thesis_sync.manifest_path() == ROOT / thesis_sync.MANIFEST_RELATIVE
 
 
-def _plan_root(tmp_path: Path, ids: tuple[str, ...] = ("plan-20261123-005", "plan-20261123-006")) -> Path:
+def _plan_root(tmp_path: Path, ids: tuple[str, ...] = ("plan-20261123-005",)) -> Path:
     items = tmp_path / ".devloop" / "plan" / "items"
     items.mkdir(parents=True)
     for plan_id in ids:
@@ -382,7 +486,7 @@ def test_merge_plan_links_reports_conflict() -> None:
 def test_apply_plan_links_writes_links_and_backup(manifest: dict[str, Any], tmp_path: Path) -> None:
     root = _plan_root(tmp_path)
     patches = apply_plan_links(root, manifest=manifest)
-    assert [patch.plan_id for patch in patches] == ["plan-20261123-005", "plan-20261123-006"]
+    assert [patch.plan_id for patch in patches] == ["plan-20261123-005"]
     for patch in patches:
         assert patch.conflicts == ()
         assert patch.changed is True
@@ -412,10 +516,10 @@ def test_apply_plan_links_dry_run_does_not_write(manifest: dict[str, Any], tmp_p
 
 
 def test_apply_plan_links_reports_missing_plan_file(manifest: dict[str, Any], tmp_path: Path) -> None:
-    root = _plan_root(tmp_path, ids=("plan-20261123-005",))
+    root = _plan_root(tmp_path, ids=())
     patches = apply_plan_links(root, manifest=manifest)
-    missing = [patch for patch in patches if patch.plan_id == "plan-20261123-006"]
-    assert missing and "不存在" in missing[0].conflicts[0]
+    assert [patch.plan_id for patch in patches] == ["plan-20261123-005"]
+    assert "不存在" in patches[0].conflicts[0]
 
 
 def test_apply_plan_links_requires_patch_section(manifest: dict[str, Any], tmp_path: Path) -> None:
@@ -431,14 +535,77 @@ def test_plan_links_cli(manifest: dict[str, Any], tmp_path: Path, capsys: pytest
     manifest_file.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
 
     assert main_plan_links(["--root", str(root), "--manifest", str(manifest_file), "--dry-run"]) == 0
-    assert "待写入 plan-20261123-005" in capsys.readouterr().out
+    dry_out = capsys.readouterr().out
+    assert dry_out.splitlines()[0] == "计划项: plan-20261123-005"
+    assert "待写入 plan-20261123-005" in dry_out
 
     assert main_plan_links(["--root", str(root), "--manifest", str(manifest_file), "--json"]) == 0
     patched = json.loads(capsys.readouterr().out)
-    assert [item["plan_id"] for item in patched] == ["plan-20261123-005", "plan-20261123-006"]
+    assert [item["plan_id"] for item in patched] == ["plan-20261123-005"]
     assert all(item["changed"] for item in patched)
 
     assert main_plan_links(["--root", str(tmp_path / "nowhere"), "--manifest", str(manifest_file)]) == 1
+
+
+def test_check_cli_validates_thesis_plan_links(
+    manifest: dict[str, Any],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    payload = _fixture(tmp_path, manifest)
+    manifest_file = tmp_path / "manifest.json"
+    manifest_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    plan_root = _plan_root(tmp_path / "thesis")
+
+    # 计划项存在但还没写 links：dry-run 只报告“待写入”，不算失败。
+    assert (
+        main(
+            [
+                "--manifest",
+                str(manifest_file),
+                "--data-root",
+                str(tmp_path),
+                "--thesis-root",
+                str(plan_root),
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "计划项: plan-20261123-005" in out
+    assert "待写入 plan-20261123-005" in out
+
+    # 写入后复跑：幂等 SKIP。
+    apply_plan_links(plan_root, manifest=payload)
+    assert (
+        main(
+            [
+                "--manifest",
+                str(manifest_file),
+                "--data-root",
+                str(tmp_path),
+                "--thesis-root",
+                str(plan_root),
+            ]
+        )
+        == 0
+    )
+    assert "SKIP plan-20261123-005" in capsys.readouterr().out
+
+    # 计划项缺失（已归档或改名）：--check 必须失败，不能只看数据。
+    assert (
+        main(
+            [
+                "--manifest",
+                str(manifest_file),
+                "--data-root",
+                str(tmp_path),
+                "--thesis-root",
+                str(tmp_path / "nowhere"),
+            ]
+        )
+        == 1
+    )
 
 
 def test_plan_links_cli_reports_broken_manifest(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

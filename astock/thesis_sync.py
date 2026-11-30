@@ -161,6 +161,25 @@ def validate_manifest(manifest: dict[str, Any]) -> tuple[str, ...]:
     patch = manifest.get("thesis_link_patch")
     if not isinstance(patch, dict) or not isinstance(patch.get("note"), str):
         errors.append("thesis_link_patch 缺失或缺少 note")
+        return tuple(errors)
+
+    archived = {
+        role.get("plan")
+        for role in (manifest.get("roles") or {}).values()
+        if isinstance(role, dict) and role.get("plan_status") == "archived"
+    }
+    for plan_id, spec in patch.items():
+        if plan_id == "note":
+            continue
+        if not isinstance(plan_id, str) or not plan_id.startswith("plan-"):
+            errors.append(f"thesis_link_patch 的键必须是 plan-* id：{plan_id!r}")
+            continue
+        if plan_id in archived:
+            errors.append(
+                f"thesis_link_patch 不能写入已归档的计划项 {plan_id}（roles 里 plan_status=archived）"
+            )
+        if not isinstance(spec, dict) or not isinstance(spec.get("links"), dict) or not spec["links"]:
+            errors.append(f"thesis_link_patch.{plan_id}.links 必须是非空对象")
     return tuple(errors)
 
 
@@ -263,6 +282,15 @@ def _validate_roles(roles: Any) -> list[str]:
         plan = role.get("plan")
         if not isinstance(plan, str) or not plan.startswith("plan-"):
             errors.append(f"roles.{role_id}.plan 必须是 plan-* id")
+        plan_status = role.get("plan_status", "active")
+        if plan_status not in {"active", "archived"}:
+            errors.append(f"roles.{role_id}.plan_status 必须是 active / archived")
+        if plan_status == "archived":
+            archive_path = role.get("archive_path")
+            if not isinstance(archive_path, str) or not archive_path:
+                errors.append(f"roles.{role_id} 已归档但缺少 archive_path（归档任务必须能定位）")
+        elif "archive_path" in role:
+            errors.append(f"roles.{role_id} 仍是 active，不应带 archive_path")
         for key in ("inputs", "outputs", "forbidden"):
             value = role.get(key)
             if not isinstance(value, list) or not value or not all(isinstance(x, str) for x in value):
@@ -329,7 +357,11 @@ def _validate_citations(
 
 
 def direction_map(manifest: dict[str, Any]) -> dict[str, float]:
-    """返回合并后的 40 行方向表（base + derived + supplement）。"""
+    """返回 base + derived 的 40 行模型方向表；supplement 字段不在此表。
+
+    ``supplement``（``amount_m`` / ``ret_std_d`` / ``free_float_mv``）是面板补充字段，
+    只用于核对 ``factor_def_v2.csv``，不属于模型特征表，因此不在这里返回。
+    """
 
     table = manifest.get("direction_table")
     if not isinstance(table, dict):
@@ -440,7 +472,12 @@ def _inspect_panel(path: Path, panel: dict[str, Any], errors: list[str]) -> dict
         errors.append("面板缺少 date / code，无法核对月份与股票数")
         return facts
 
-    frame = pq.read_table(path, columns=["date", "code"]).to_pandas()
+    try:
+        frame = pq.read_table(path, columns=["date", "code"]).to_pandas()
+    except (OSError, ValueError, ArithmeticError) as exc:
+        # 元数据可读但数据页损坏时 ParquetFile 不报错、读取才失败；必须转成 invalid。
+        errors.append(f"面板无法读取 date/code 列：{exc}")
+        return facts
     frame["date"] = frame["date"].astype(str).str.slice(0, 10)
     codes = int(frame["code"].nunique())
     months = int(frame["date"].nunique())
@@ -464,8 +501,11 @@ def check_source(
     """校验 manifest 与论文侧数据产物。
 
     * manifest 结构非法 → ``invalid``；
-    * 面板文件不存在（论文目录未挂载）→ ``unavailable``，附路径与原因；
-    * 面板存在但 hash/行数/列/区间/方向表不一致 → ``invalid``；
+    * 未显式给 ``data_root`` 且 manifest 指向的面板也不存在 → ``unavailable``
+      （论文数据目录未挂载，只校验 manifest 自身）；
+    * 一旦进入完整核对模式（显式给 ``data_root``，或面板文件已存在），
+      面板 / ``factor_def_v2.csv`` / 至少一份导出方向表副本都必须存在且一致，
+      缺失即 ``invalid``——半挂载的数据目录不得被当成通过；
     * 全部一致 → ``ok``。
     """
 
@@ -481,13 +521,18 @@ def check_source(
     panel_path = root / str(panel["file"])
     facts.update({"manifest_version": payload.get("version"), "panel_root": str(root)})
     if not panel_path.exists():
-        return CheckResult(
-            "unavailable",
-            (),
-            (f"面板不存在：{panel_path}（论文数据目录未挂载，跳过数据核对）",),
-            facts,
-        )
+        missing = f"面板不存在：{panel_path}"
+        if data_root is None:
+            return CheckResult(
+                "unavailable",
+                (),
+                (f"{missing}（论文数据目录未挂载，跳过数据核对）",),
+                facts,
+            )
+        errors.append(f"{missing}（显式指定了 data_root，必须是已挂载的完整数据目录）")
+        return CheckResult("invalid", tuple(errors), tuple(warnings), facts)
 
+    facts["mode"] = "full"
     digest = sha256_file(panel_path)
     facts["sha256"] = digest
     if digest != panel.get("sha256"):
@@ -507,7 +552,7 @@ def check_source(
             supplement_expected = {name: float(v) for name, v in table["supplement"].items()}
             _compare_directions(base_actual, {**base_expected, **supplement_expected}, source="factor_def_v2.csv", errors=errors)
     else:
-        warnings.append(f"未找到 {factor_def}，跳过基础方向核对")
+        errors.append(f"未找到 {factor_def}：已挂载的数据目录必须提供基础方向表（缺方向源不算通过）")
 
     direction_table = payload["direction_table"]
     export_paths = [Path(str(item)) for item in direction_table.get("export_paths") or []]
@@ -524,7 +569,7 @@ def check_source(
         _compare_directions(exported, expected_directions, source=export_path.name, errors=errors)
     facts["direction_exports"] = checked_exports
     if not checked_exports:
-        warnings.append("未找到任何导出方向表副本，跳过 40 行核对（方向只由 manifest 与 factor_def_v2.csv 约束）")
+        errors.append("未找到任何导出方向表副本：已挂载的数据目录至少要有一份可核对的 40 行方向表")
 
     status = "invalid" if errors else "ok"
     return CheckResult(status, tuple(errors), tuple(warnings), facts)
@@ -664,7 +709,7 @@ def _render_plan_patches(patches: tuple[PlanPatch, ...], *, as_json: bool, dry_r
             for patch in patches
         ]
         return json.dumps(payload, ensure_ascii=False, indent=2)
-    lines: list[str] = []
+    lines: list[str] = [f"计划项: {', '.join(patch.plan_id for patch in patches) or '(manifest.thesis_link_patch 为空)'}"]
     for patch in patches:
         if patch.conflicts:
             lines.append(f"ERROR {patch.plan_id}: " + "；".join(patch.conflicts))
@@ -703,13 +748,20 @@ def main_plan_links(argv: list[str] | None = None) -> int:
 def main(argv: list[str] | None = None) -> int:
     """CLI 入口：``python -m astock.thesis_sync`` / ``tools/check_thesis_sync.py``。
 
-    退出码：0=ok，1=invalid，2=unavailable（环境未挂载，不作为失败）。
+    退出码：0=ok，1=invalid（含 ``--thesis-root`` 下的计划 links 冲突/计划项缺失），
+    2=unavailable（论文数据未挂载且未显式指定 ``--data-root``，不作为失败）。
     """
 
     parser = argparse.ArgumentParser(description="校验产品×论文事实源（panel v2 / 因子方向表）")
     parser.add_argument("--check", action="store_true", help="执行校验（默认行为，保留以便文档命令）")
     parser.add_argument("--manifest", type=Path, default=None, help="manifest 路径，默认仓库内 docs/")
     parser.add_argument("--data-root", type=Path, default=None, help="论文数据根目录（含 panel 与 factor_def_v2.csv）")
+    parser.add_argument(
+        "--thesis-root",
+        type=Path,
+        default=None,
+        help="论文仓库根目录（含 .devloop/plan/items）；给出时一并核对 thesis_link_patch 指向的计划项",
+    )
     parser.add_argument("--json", action="store_true", help="输出机器可读 JSON")
     args = parser.parse_args(argv)
 
@@ -721,10 +773,20 @@ def main(argv: list[str] | None = None) -> int:
     result = check_source(payload, data_root=args.data_root)
     print(_render(result, as_json=args.json))
     if result.status == "invalid":
-        return 1
-    if result.status == "unavailable":
-        return 2
-    return 0
+        exit_code = 1
+    elif result.status == "unavailable":
+        exit_code = 2
+    else:
+        exit_code = 0
+
+    if args.thesis_root is not None:
+        # 计划 links 也属于事实源契约：patch 指向的计划项必须仍然存在且已写入同一组 links。
+        # 只做 dry-run：--check 不得修改论文侧文件。
+        patches = apply_plan_links(args.thesis_root, manifest=payload, dry_run=True)
+        print(_render_plan_patches(patches, as_json=False, dry_run=True))
+        if any(patch.conflicts for patch in patches):
+            exit_code = 1
+    return exit_code
 
 
 if __name__ == "__main__":  # pragma: no cover - CLI 入口

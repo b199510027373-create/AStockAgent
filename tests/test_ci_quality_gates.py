@@ -46,7 +46,7 @@ MYPY_UI_WHITELIST = {
         "recommend_ui",
     )
 }
-# astock 下共 53 个 .py，排除上述 9 个 → 44 个受检 + app.py = CI 日志里的 45 files。
+# astock 下共 55 个 .py，排除上述 9 个 → 46 个受检 + app.py = mypy 的 47 个文件。
 # plan-20261107-006 新增 astock/agent/tools/market_tools.py（非 UI，必须受 mypy 检查）。
 # plan-20261107-007 新增 astock/agent/chat.py 与 astock/agent_chat_ui.py：都不在 UI
 # 白名单里，因此同样受 mypy 检查（UI 白名单只豁免历史 Gradio 模块）。
