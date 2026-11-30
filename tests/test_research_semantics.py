@@ -487,6 +487,7 @@ class _EvidenceChainFixtures(unittest.TestCase):
             "tradable_from": "2026-11-30",
             "generated_at": "2026-11-27T18:00:00",
             "source": "live",
+            "diagnostics": {"candidate_n": 3, "technical_rank_n": 3},
             "items": items,
             "items_detail": {
                 "600519.SH": {
@@ -573,7 +574,10 @@ class RecommendationDetailTests(_EvidenceChainFixtures):
         self.assertIn("ev_abc123456789", markdown)
         self.assertIn("同批入选对比", markdown)
         self.assertIn("0.45×技术原始分 78.0", markdown)
-        self.assertIn("0.55×批内排名分 90.0", markdown)
+        self.assertIn("0.55×加载标的分位 90.0（全池 N=3", markdown)
+        self.assertIn("综合分分位 92.0%（候选池 N=3）", markdown)
+        self.assertIn("综合分位", markdown)
+        self.assertNotIn("批内排名分", markdown)
         self.assertIn("展示技术 84.6", markdown)
         self.assertIn("80.0 → 78.0", markdown)
         self.assertNotIn("截断前合计", markdown)
@@ -656,6 +660,78 @@ class BatchReviewTests(_EvidenceChainFixtures):
         self.assertEqual(drawdown["n_codes"], 2)
         self.assertAlmostEqual(drawdown["value"], -0.1818, places=4)
 
+    def test_daily_nav_drawdown_includes_entry_day_drop(self):
+        run = self._run()
+        run["tradable_from"] = "2026-11-20"
+        dates = pd.to_datetime(["2026-11-20", "2026-11-23"])
+        frames = {
+            "600519.SH": pd.DataFrame(
+                {"trade_date": dates, "open": [100.0, 90.0], "close": [90.0, 90.0]}
+            ),
+            "000001.SZ": pd.DataFrame(
+                {"trade_date": dates, "open": [100.0, 90.0], "close": [90.0, 90.0]}
+            ),
+        }
+        review = recommend.batch_review(
+            run, tracking=self._tracking(), top_n=2, price_frames=frames
+        )
+        drawdown = review["drawdown"]
+        self.assertEqual(drawdown["caliber"], "daily_nav")
+        self.assertAlmostEqual(drawdown["value"], -0.1, places=4)
+        self.assertFalse(drawdown["partial"])
+        self.assertEqual(review["skipped_codes"], drawdown["skipped_codes"])
+        self.assertEqual(review["skipped_codes"], [])
+
+    def test_settled_horizon_drawdown_includes_entry_baseline(self):
+        tracking = [
+            {"code": "600519.SH", "rank": 1, "horizon": 1, "ret": -0.10,
+             "excess": -0.10, "entry_date": "2026-11-30", "exit_date": "2026-12-01"},
+            {"code": "000001.SZ", "rank": 2, "horizon": 1, "ret": -0.10,
+             "excess": -0.10, "entry_date": "2026-11-30", "exit_date": "2026-12-01"},
+        ]
+        review = recommend.batch_review(
+            self._run(), tracking=tracking, top_n=2, price_frames={}
+        )
+        drawdown = review["drawdown"]
+        self.assertEqual(drawdown["caliber"], "settled_horizons")
+        self.assertAlmostEqual(drawdown["value"], -0.1, places=4)
+        self.assertEqual(drawdown["start"], "T+0")
+        self.assertEqual(drawdown["observations"], 2)
+
+    def test_daily_drawdown_reports_skipped_entry_bar(self):
+        run = self._run()
+        run["tradable_from"] = "2026-11-20"
+        frames = {
+            "600519.SH": pd.DataFrame(
+                {
+                    "trade_date": pd.to_datetime(["2026-11-19", "2026-11-23"]),
+                    "open": [100.0, 90.0],
+                    "close": [100.0, 90.0],
+                }
+            ),
+            "000001.SZ": pd.DataFrame(
+                {
+                    "trade_date": pd.to_datetime(["2026-11-20", "2026-11-23"]),
+                    "open": [100.0, 90.0],
+                    "close": [90.0, 90.0],
+                }
+            ),
+        }
+        review = recommend.batch_review(
+            run, tracking=self._tracking(), top_n=2, price_frames=frames
+        )
+        drawdown = review["drawdown"]
+        self.assertEqual(
+            drawdown["skipped_codes"],
+            [{"code": "600519.SH", "reason": "missing_entry_bar"}],
+        )
+        self.assertEqual(drawdown["gap_codes"], ["600519.SH"])
+        self.assertTrue(drawdown["partial"])
+        self.assertEqual(review["skipped_codes"], drawdown["skipped_codes"])
+        markdown = recommend.batch_review_markdown(run, review)
+        self.assertIn("跳过：600519.SH(missing_entry_bar)", markdown)
+        self.assertIn("缺口 1 只", markdown)
+
     def test_review_markdown_lists_topn_and_hit_rate(self):
         review = recommend.batch_review(
             self._run(), tracking=self._tracking(), top_n=2, price_frames={}
@@ -682,6 +758,100 @@ class BriefExportTests(_EvidenceChainFixtures):
         self.assertIn("T+5", text)
         self.assertIn("run_id", text)
         self.assertIn("evidence_id", text)
+        self.assertIn("综合分位", text)
+
+
+class RunIdTraceabilityTests(_EvidenceChainFixtures):
+    """UI 只传 run_id 时，详情/复盘/简报都从 ledger 读回同一批证据。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.db_patch = patch.object(ledger, "DB_PATH", self.dir / "ledger.db")
+        self.rec_patch = patch.object(recommend, "REC_DIR", self.dir)
+        self.db_patch.start()
+        self.rec_patch.start()
+
+    def tearDown(self):
+        self.rec_patch.stop()
+        self.db_patch.stop()
+        self.tmp.cleanup()
+
+    def _persist(self) -> dict:
+        run = self._run()
+        table = [
+            {
+                "排名": x["rank"],
+                "代码": x["code"],
+                "名称": x["name"],
+                "行业": x["industry"],
+                "综合分": x["composite"],
+                "技术分位": x["percentile"],
+                "技术分": x["technical"],
+                "事件分": x["event"],
+                "收盘": x.get("close"),
+                "20日%": x.get("ret20"),
+                "RSI": x.get("rsi"),
+                "技术面": x.get("action"),
+                "理由": x.get("reason"),
+            }
+            for x in run["items"]
+        ]
+        evidence: dict[str, list[dict]] = {}
+        for ev in run.get("evidence") or []:
+            evidence.setdefault(ev["code"], []).append(ev)
+        payload = dict(run)
+        payload["schema_version"] = 2
+        payload["table"] = table
+        payload["evidence"] = evidence
+        ledger.save_run(
+            payload,
+            json_path=str(self.dir / f"recommend_{run['run_id']}.json"),
+        )
+        ledger.save_tracking(run["run_id"], run.get("tracking") or [])
+        return run
+
+    def test_detail_wrapper_reads_ledger_by_run_id(self):
+        self._persist()
+        text = recommend.run_detail_markdown("rec_demo", "600519.SH")
+        self.assertIn("rec_demo", text)
+        self.assertIn("2026-11-27", text)
+        self.assertIn("2026-11-30", text)
+        self.assertIn("因子贡献", text)
+        self.assertIn("ev_abc123456789", text)
+        self.assertIn("同批入选对比", text)
+        self.assertIn("0.45×技术原始分 78.0", text)
+        self.assertIn("未找到批次", recommend.run_detail_markdown("rec_missing", "600519.SH"))
+
+    def test_review_wrapper_reads_tracking_by_run_id(self):
+        self._persist()
+        with patch.object(recommend, "_review_price_frames", return_value=({}, [])):
+            text = recommend.run_review_markdown("rec_demo")
+        self.assertIn("批次复盘", text)
+        self.assertIn("rec_demo", text)
+        self.assertIn("T+5", text)
+        self.assertIn("命中率", text)
+        self.assertIn("回撤", text)
+        self.assertIn("不构成 alpha 声明", text)
+        self.assertIn("未找到批次", recommend.run_review_markdown("rec_missing"))
+
+    def test_export_wrapper_writes_traceable_brief_and_keeps_rank_order(self):
+        self._persist()
+        with patch.object(recommend, "_review_price_frames", return_value=({}, [])):
+            path = recommend.export_run_brief("rec_demo")
+        self.assertTrue(Path(path).exists())
+        text = Path(path).read_text(encoding="utf-8")
+        self.assertIn("单批简报", text)
+        self.assertIn("rec_demo", text)
+        self.assertIn("ev_abc123456789", text)
+        self.assertIn("run_id", text)
+        self.assertIn("evidence_id", text)
+        self.assertIn("不改变推荐排序，不声明 alpha", text)
+        self.assertLess(
+            text.index("| 1 | `600519.SH`"), text.index("| 2 | `000001.SZ`")
+        )
+        with self.assertRaises(ValueError):
+            recommend.export_run_brief("rec_missing")
 
 
 class EvidenceIdNormalizationTests(unittest.TestCase):

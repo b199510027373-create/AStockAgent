@@ -2371,6 +2371,7 @@ def generate_recommendation(
         # 审计链：分位在候选池内计算，落盘只保留 final_rows，因此把池快照一并写入，
         # 供「读回 JSON → 对 candidate_pool 复算 pool_percentile → 与 table 逐行相等」复现。
         "candidate_n": len(candidates),
+        "technical_rank_n": len(rows),
         "candidate_pool": [
             {"code": r["code"], "composite": float(r["composite"])} for r in candidates
         ],
@@ -2526,6 +2527,9 @@ def recommendation_detail(run: dict | None, code: str) -> dict | None:
         return None
 
     run_id = str(run.get("run_id") or "")
+    diagnostics = run.get("diagnostics") or {}
+    candidate_n = _num(diagnostics.get("candidate_n"))
+    technical_rank_n = _num(diagnostics.get("technical_rank_n"))
     details = run.get("items_detail")
     stored = details.get(code) if isinstance(details, dict) else None
     stored = stored or {}
@@ -2597,6 +2601,7 @@ def recommendation_detail(run: dict | None, code: str) -> dict | None:
         },
         "rank": item.get("rank"),
         "batch_size": batch_size,
+        "candidate_n": int(candidate_n) if candidate_n else None,
         "peer": {
             "rank": item.get("rank"),
             "n": batch_size,
@@ -2625,6 +2630,7 @@ def recommendation_detail(run: dict | None, code: str) -> dict | None:
             "technical": _num(item.get("technical")),
             "technical_raw": _num(stored_scores.get("technical_raw")),
             "technical_rank": _num(stored_scores.get("technical_rank")),
+            "technical_rank_n": int(technical_rank_n) if technical_rank_n else None,
             "score_before_clip": _num(stored_scores.get("score_before_clip")),
             "event": _num(item.get("event")),
             "percentile": _num(item.get("percentile")),
@@ -2665,10 +2671,21 @@ def _scoring_bridge(detail: dict) -> list[str]:
             f"- 截断：{_fmt_score(before)} → {_fmt_score(raw)}（clip {raw - before:+.1f}）"
         )
     if raw is not None and rank is not None and tech is not None:
+        rank_n = _num(scores.get("technical_rank_n"))
+        if rank_n:
+            rank_label = (
+                f"加载标的分位 {_fmt_score(rank)}"
+                f"（全池 N={int(rank_n)}，rank(pct)×100；候选池内综合分分位另算）"
+            )
+        else:
+            rank_label = (
+                f"加载标的技术排名分 {_fmt_score(rank)}"
+                "（对全部可打分标的 rank(pct)×100；候选池内综合分分位另算）"
+            )
         lines.append(
             f"- 技术分构成：展示技术 {_fmt_score(tech)} = "
             f"{blend['absolute']:.2f}×技术原始分 {_fmt_score(raw)} + "
-            f"{blend['rank']:.2f}×批内排名分 {_fmt_score(rank)}（候选池百分位×100）"
+            f"{blend['rank']:.2f}×{rank_label}"
         )
     if tech is not None and event is not None:
         lines.append(
@@ -2712,7 +2729,13 @@ def recommendation_detail_markdown(run: dict | None, code: str) -> str:
         f"- **同批对比**：第 {peer['rank'] or '—'}/{peer['n']} 名；综合分 "
         f"{_fmt_score(detail['scores']['composite'])}（均值 {_fmt_score(peer['mean'])} / "
         f"中位 {_fmt_score(peer['median'])} / 最高 {_fmt_score(peer['max'])}）；"
-        f"技术分位 {_fmt_score(peer['percentile'])}%{same_text}"
+        f"综合分分位 {_fmt_score(peer['percentile'])}%"
+        + (
+            f"（候选池 N={detail['candidate_n']}）"
+            if detail.get("candidate_n")
+            else "（候选池内 rank(pct)）"
+        )
+        + f"{same_text}"
     )
 
     lines += ["", "#### 打分拆解", ""]
@@ -2759,7 +2782,7 @@ def recommendation_detail_markdown(run: dict | None, code: str) -> str:
         lines.append("- 暂无匹配的公告/研报/新闻/政策证据。")
 
     lines += ["", "#### 同批入选对比", ""]
-    lines += ["| 排名 | 代码 | 名称 | 综合分 | 技术分 | 事件分 | 分位 |", "|---:|---|---|---:|---:|---:|---:|"]
+    lines += ["| 排名 | 代码 | 名称 | 综合分 | 技术分 | 事件分 | 综合分位 |", "|---:|---|---|---:|---:|---:|---:|"]
     for row in peer["top"]:
         marker = "→ " if str(row.get("code")) == item.get("code") else ""
         lines.append(
@@ -2843,11 +2866,14 @@ def _drawdown_from_prices(
     entry: pd.Timestamp,
     window_end: pd.Timestamp,
     failed_codes: list[dict] | None = None,
+    skipped_codes: list[dict] | None = None,
 ) -> dict | None:
     closes = {}
     entry_price = {}
+    skipped = list(skipped_codes or [])
     for code, frame in (frames or {}).items():
         if frame is None or frame.empty or not {"trade_date", "open", "close"} <= set(frame.columns):
+            skipped.append({"code": code, "reason": "missing_columns"})
             continue
         daily = frame.copy()
         daily["trade_date"] = pd.to_datetime(daily["trade_date"], errors="coerce").dt.normalize()
@@ -2858,13 +2884,19 @@ def _drawdown_from_prices(
             .set_index("trade_date")
         )
         if entry not in daily.index:
+            skipped.append({"code": code, "reason": "missing_entry_bar"})
             continue
         base = _num(daily.loc[entry, "open"])
         if base is None or base <= 0:
+            skipped.append({"code": code, "reason": "missing_entry_open"})
             continue
         close = pd.to_numeric(daily["close"], errors="coerce")
         close = close[(close > 0) & (close.index >= entry) & (close.index <= window_end)]
         if close.empty:
+            skipped.append({"code": code, "reason": "no_close_in_window"})
+            continue
+        if entry not in close.index:
+            skipped.append({"code": code, "reason": "missing_entry_close"})
             continue
         closes[code] = close
         entry_price[code] = base
@@ -2874,9 +2906,11 @@ def _drawdown_from_prices(
     prices = pd.DataFrame(closes).sort_index()
     prices = prices.ffill()
     nav = (prices / pd.Series(entry_price, dtype=float)).mean(axis=1).dropna()
-    if len(nav) < 2:
+    if nav.empty:
         return None
-    drawdown = float((nav / nav.cummax() - 1.0).min())
+    # 入场基准 1.0：entry 日 open→close 的跌幅必须计入回撤，不能被首点 cummax 抹掉。
+    running_peak = nav.cummax().clip(lower=1.0)
+    drawdown = float((nav / running_peak - 1.0).min())
     return {
         "value": round(drawdown, 4),
         "caliber": "daily_nav",
@@ -2891,6 +2925,7 @@ def _drawdown_from_prices(
         "n_codes": len(closes),
         "codes": sorted(closes),
         "failed_codes": list(failed_codes or []),
+        "skipped_codes": sorted(skipped, key=lambda x: str(x.get("code"))),
     }
 
 
@@ -2898,6 +2933,7 @@ def _drawdown_from_horizons(
     horizons: list[dict],
     failed_codes: list[dict] | None = None,
     reason: str = "daily_frames_unavailable",
+    skipped_codes: list[dict] | None = None,
 ) -> dict:
     points = [
         (int(row["horizon"]), 1.0 + float(row["mean_ret"]))
@@ -2912,19 +2948,27 @@ def _drawdown_from_horizons(
             "horizons": [],
             "reason": reason,
             "failed_codes": list(failed_codes or []),
+            "skipped_codes": sorted(
+                skipped_codes or [], key=lambda x: str(x.get("code"))
+            ),
         }
     nav = pd.Series([value for _, value in points], index=[h for h, _ in points], dtype=float)
     nav = nav.sort_index()
-    drawdown = float((nav / nav.cummax() - 1.0).min())
+    # 与日线净值同口径：先放 1.0 入场基准，T+1 单点亏损才不会被 cummax 抹掉。
+    path = pd.concat([pd.Series([1.0], index=[0], dtype=float), nav]).sort_index()
+    drawdown = float((path / path.cummax() - 1.0).min())
     return {
         "value": round(drawdown, 4),
         "caliber": "settled_horizons",
-        "start": f"T+{nav.index[0]}",
+        "start": "T+0",
         "end": f"T+{nav.index[-1]}",
-        "observations": len(nav),
+        "observations": len(path),
         "horizons": [int(x) for x in nav.index],
         "reason": reason,
         "failed_codes": list(failed_codes or []),
+        "skipped_codes": sorted(
+            skipped_codes or [], key=lambda x: str(x.get("code"))
+        ),
     }
 
 
@@ -2995,6 +3039,7 @@ def batch_review(
 
     drawdown = None
     failed_codes: list[dict] = []
+    skipped_codes: list[dict] = []
     entry_raw = run.get("tradable_from") or run.get("data_as_of")
     try:
         entry = pd.Timestamp(entry_raw).normalize() if entry_raw else None
@@ -3007,7 +3052,7 @@ def batch_review(
         )
     if price_frames and window_end is not None:
         drawdown = _drawdown_from_prices(
-            price_frames, entry, window_end, failed_codes
+            price_frames, entry, window_end, failed_codes, skipped_codes
         )
     if drawdown is None:
         if entry is None:
@@ -3016,7 +3061,18 @@ def batch_review(
             reason = "no_daily_frames"
         else:
             reason = "insufficient_daily_data"
-        drawdown = _drawdown_from_horizons(horizons, failed_codes, reason)
+        drawdown = _drawdown_from_horizons(
+            horizons, failed_codes, reason, skipped_codes
+        )
+    if drawdown.get("caliber") == "daily_nav":
+        expected_codes = {str(x.get("code")) for x in top_items}
+        covered = set(drawdown.get("codes") or [])
+        drawdown["gap_codes"] = sorted(expected_codes - covered)
+        drawdown["partial"] = bool(drawdown["gap_codes"])
+
+    # _drawdown_from_prices 内部复制传入列表，这里回填顶层字段，避免
+    # review["skipped_codes"] 与 review["drawdown"]["skipped_codes"] 不一致。
+    skipped_codes = list((drawdown or {}).get("skipped_codes") or [])
 
     return {
         "run_id": str(run.get("run_id") or ""),
@@ -3031,6 +3087,7 @@ def batch_review(
         "primary_horizon": 5,
         "drawdown": drawdown,
         "failed_codes": failed_codes,
+        "skipped_codes": skipped_codes,
         "settled_total": sum(row["samples"] for row in horizons),
         "caveat": "样本为已结算的 T+N 跟踪记录；回撤窗口固定为 tradable_from 起 20 个交易日，口径见 drawdown.caliber；仅作研究记录，不构成 alpha 声明。",
     }
@@ -3072,10 +3129,22 @@ def batch_review_markdown(run: dict | None, review: dict | None = None) -> str:
         if failed
         else ""
     )
+    skipped = drawdown.get("skipped_codes") or []
+    skipped_text = (
+        "；跳过："
+        + "、".join(
+            f"{x.get('code')}({x.get('reason') or 'unknown'})" for x in skipped
+        )
+        if skipped
+        else ""
+    )
+    gap = drawdown.get("gap_codes") or []
+    partial_text = f"；缺口 {len(gap)} 只，TopN 不完整" if gap else ""
     lines += ["", "#### 回撤", ""]
     if value is None:
         lines.append(
-            f"- 回撤：暂不可算（原因 {drawdown.get('reason') or '无已结算期限'}{failed_text}）。"
+            f"- 回撤：暂不可算（原因 {drawdown.get('reason') or '无已结算期限'}"
+            f"{failed_text}{skipped_text}）。"
         )
     elif drawdown.get("caliber") == "daily_nav":
         lines.append(
@@ -3083,13 +3152,13 @@ def batch_review_markdown(run: dict | None, review: dict | None = None) -> str:
             f"窗口 {drawdown.get('window', {}).get('start')} 至 "
             f"{drawdown.get('window', {}).get('end')}，as_of {drawdown.get('as_of')}，"
             f"{drawdown.get('observations')} 个交易日，{drawdown.get('n_codes')} 只成分"
-            f"{failed_text}）"
+            f"{failed_text}{skipped_text}{partial_text}）"
         )
     else:
         lines.append(
             f"- 回撤：**{value * 100:.2f}%**（口径：已结算 T+N 等权净值路径，"
             f"{drawdown.get('observations')} 个观测点；原因 {drawdown.get('reason') or '日线不可得'}"
-            f"{failed_text}；仅作期限结构参考）"
+            f"{failed_text}{skipped_text}；仅作期限结构参考）"
         )
 
     lines += ["", f"> {review.get('caveat') or '仅作研究记录，不构成 alpha 声明。'}"]
@@ -3156,7 +3225,7 @@ def export_batch_brief(
         "",
         "## TopN 明细与后续",
         "",
-        "| 排名 | 代码 | 名称 | 综合分 | 技术分 | 事件分 | 技术分位 | T+5 | 超额T+5 | 证据数 |",
+        "| 排名 | 代码 | 名称 | 综合分 | 技术分 | 事件分 | 综合分位 | T+5 | 超额T+5 | 证据数 |",
         "|---:|---|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for item in top_items:
