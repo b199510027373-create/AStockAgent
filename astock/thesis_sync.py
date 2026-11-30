@@ -408,7 +408,12 @@ def _read_direction_csv(path: Path) -> dict[str, float]:
 
     import pandas as pd
 
-    frame = pd.read_csv(path, encoding="utf-8-sig")
+    try:
+        frame = pd.read_csv(path, encoding="utf-8-sig")
+    except (OSError, ValueError, UnicodeError) as exc:
+        # 空文件（EmptyDataError）、坏引号（ParserError）、非 UTF-8 都应转成 invalid，
+        # 而不是把 pandas 的异常漏到 check_source 之外。
+        raise ThesisSyncError(f"{path} 无法解析方向表：{exc}") from exc
     columns = {str(col).strip().lower(): col for col in frame.columns}
     if "factor" not in columns or "direction" not in columns:
         raise ThesisSyncError(f"{path} 缺少 factor / direction 列：{list(frame.columns)}")
@@ -575,16 +580,21 @@ def check_source(
     return CheckResult(status, tuple(errors), tuple(warnings), facts)
 
 
+def _result_payload(result: CheckResult) -> dict[str, Any]:
+    """``CheckResult`` 的机器可读视图（``--json`` 与 envelope 共用）。"""
+
+    return {
+        "status": result.status,
+        "ok": result.ok,
+        "errors": list(result.errors),
+        "warnings": list(result.warnings),
+        "facts": result.facts,
+    }
+
+
 def _render(result: CheckResult, *, as_json: bool) -> str:
     if as_json:
-        payload = {
-            "status": result.status,
-            "ok": result.ok,
-            "errors": list(result.errors),
-            "warnings": list(result.warnings),
-            "facts": result.facts,
-        }
-        return json.dumps(payload, ensure_ascii=False, indent=2)
+        return json.dumps(_result_payload(result), ensure_ascii=False, indent=2)
     lines = [f"状态: {result.status}"]
     for key, value in sorted(result.facts.items()):
         lines.append(f"  {key}: {value}")
@@ -694,21 +704,26 @@ def apply_plan_links(
     return tuple(results)
 
 
+def _plan_patches_payload(patches: tuple[PlanPatch, ...], *, dry_run: bool) -> list[dict[str, Any]]:
+    """论文侧计划 links 合并结果的机器可读视图。"""
+
+    return [
+        {
+            "plan_id": patch.plan_id,
+            "path": str(patch.path),
+            "added": dict(patch.added),
+            "conflicts": list(patch.conflicts),
+            "changed": patch.changed,
+            "backup": str(patch.backup) if patch.backup else None,
+            "dry_run": dry_run,
+        }
+        for patch in patches
+    ]
+
+
 def _render_plan_patches(patches: tuple[PlanPatch, ...], *, as_json: bool, dry_run: bool) -> str:
     if as_json:
-        payload = [
-            {
-                "plan_id": patch.plan_id,
-                "path": str(patch.path),
-                "added": dict(patch.added),
-                "conflicts": list(patch.conflicts),
-                "changed": patch.changed,
-                "backup": str(patch.backup) if patch.backup else None,
-                "dry_run": dry_run,
-            }
-            for patch in patches
-        ]
-        return json.dumps(payload, ensure_ascii=False, indent=2)
+        return json.dumps(_plan_patches_payload(patches, dry_run=dry_run), ensure_ascii=False, indent=2)
     lines: list[str] = [f"计划项: {', '.join(patch.plan_id for patch in patches) or '(manifest.thesis_link_patch 为空)'}"]
     for patch in patches:
         if patch.conflicts:
@@ -748,7 +763,8 @@ def main_plan_links(argv: list[str] | None = None) -> int:
 def main(argv: list[str] | None = None) -> int:
     """CLI 入口：``python -m astock.thesis_sync`` / ``tools/check_thesis_sync.py``。
 
-    退出码：0=ok，1=invalid（含 ``--thesis-root`` 下的计划 links 冲突/计划项缺失），
+    退出码：0=ok 且（给了 ``--thesis-root`` 时）论文侧计划 links 已齐全，
+    1=invalid、或 ``--thesis-root`` 下计划 links 冲突 / 计划项缺失 / 尚未写入全部 links，
     2=unavailable（论文数据未挂载且未显式指定 ``--data-root``，不作为失败）。
     """
 
@@ -760,9 +776,9 @@ def main(argv: list[str] | None = None) -> int:
         "--thesis-root",
         type=Path,
         default=None,
-        help="论文仓库根目录（含 .devloop/plan/items）；给出时一并核对 thesis_link_patch 指向的计划项",
+        help="论文仓库根目录（含 .devloop/plan/items）；给出时一并校验 thesis_link_patch 指向的计划项",
     )
-    parser.add_argument("--json", action="store_true", help="输出机器可读 JSON")
+    parser.add_argument("--json", action="store_true", help="输出机器可读 JSON（给了 --thesis-root 时为单一 envelope）")
     args = parser.parse_args(argv)
 
     try:
@@ -771,7 +787,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     result = check_source(payload, data_root=args.data_root)
-    print(_render(result, as_json=args.json))
     if result.status == "invalid":
         exit_code = 1
     elif result.status == "unavailable":
@@ -779,13 +794,40 @@ def main(argv: list[str] | None = None) -> int:
     else:
         exit_code = 0
 
+    patches: tuple[PlanPatch, ...] = ()
+    plan_error: str | None = None
     if args.thesis_root is not None:
         # 计划 links 也属于事实源契约：patch 指向的计划项必须仍然存在且已写入同一组 links。
-        # 只做 dry-run：--check 不得修改论文侧文件。
-        patches = apply_plan_links(args.thesis_root, manifest=payload, dry_run=True)
-        print(_render_plan_patches(patches, as_json=False, dry_run=True))
-        if any(patch.conflicts for patch in patches):
+        # 只做 dry-run：--check 不得修改论文侧文件；但 links 缺失也算失败（changed → 1），
+        # 否则「两边同源」的门禁会放过 links 被删掉的漂移。
+        try:
+            patches = apply_plan_links(args.thesis_root, manifest=payload, dry_run=True)
+        except ThesisSyncError as exc:
+            plan_error = str(exc)
             exit_code = 1
+        else:
+            if any(patch.conflicts or patch.changed for patch in patches):
+                exit_code = 1
+
+    if args.json:
+        report: dict[str, Any] = _result_payload(result)
+        if args.thesis_root is not None:
+            report["plan_links"] = {
+                "dry_run": True,
+                "error": plan_error,
+                "patches": _plan_patches_payload(patches, dry_run=True),
+            }
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return exit_code
+
+    print(_render(result, as_json=False))
+    if args.thesis_root is not None:
+        if plan_error is not None:
+            print(f"ERROR: {plan_error}", file=sys.stderr)
+        else:
+            print(_render_plan_patches(patches, as_json=False, dry_run=True))
+            if any(patch.changed for patch in patches):
+                print("ERROR: 论文侧计划项尚未写入全部事实源 links（--thesis-root 是校验，不是预演）", file=sys.stderr)
     return exit_code
 
 

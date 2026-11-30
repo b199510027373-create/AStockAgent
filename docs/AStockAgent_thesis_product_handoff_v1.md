@@ -1,6 +1,6 @@
 # 产品 × 论文协同交接说明（panel v2 / 因子方向 / 结果引用）
 
-> 版本：v1.1 · 日期：2026-11-30 · 主导计划：plan-20261128-006
+> 版本：v1.2 · 日期：2026-12-01 · 主导计划：plan-20261128-006
 > 论文对照计划：plan-20261123-005（正式版，live）；plan-20261123-006（论文交付，**2026-11-29 已被论文侧归档**，见 §5）
 > 产品对照计划：plan-20261128-002（证据链）、plan-20261128-003（组合层）、plan-20261103-014（实盘复核）
 > 机器可读事实源：[docs/thesis_product_fact_source_v1.json](thesis_product_fact_source_v1.json)（本页所有数字由它派生，冲突时以它为裁决输入）
@@ -121,11 +121,13 @@ python tools/apply_thesis_plan_links.py --root D:\毕业论文             # 写
 ```powershell
 # 完整核对：面板 hash/行数/列/区间 + factor_def_v2.csv + 至少一份导出方向表 + 论文侧计划 links
 python tools/check_thesis_sync.py --check --data-root "D:\毕业论文\论文需要\data" --thesis-root D:\毕业论文
-python tools/check_thesis_sync.py --check --json   # 机器可读
+python tools/check_thesis_sync.py --check --json   # 机器可读；与 --thesis-root 同用时是单一 envelope
 python tools/apply_thesis_plan_links.py --root D:\毕业论文 --dry-run   # 论文侧 links 差异（首行打印实际 plan id）
 pytest tests/test_thesis_sync.py -q                # 契约与文档一致性测试
 ```
 
 检查项：manifest 结构合法 → 面板 sha256 / 行数 / 列数 / 只数 / 月份数 / 起止一致 → 12 个基础方向与 `factor_def_v2.csv` 一致 → 40 行方向表与导出 CSV 一致（多副本逐一比对，任一漂移即失败）→ 五个计划角色齐全、citable 与 not_citable 不交叠、`thesis_link_patch` 不指向已归档计划 → 交接文档覆盖全部条目标签。
 
-退出码：0=一致；1=不一致或计划 links 冲突（含计划项已归档/改名）；2=论文数据未挂载（**仅当没给 `--data-root` 且 manifest 指向的面板也不存在**）。一旦显式给了 `--data-root`，就进入完整核对模式：面板、`factor_def_v2.csv`、导出方向表副本三者缺一即 `invalid`（退出 1），不会退化成“跳过”。
+退出码：0=一致**且论文侧 links 已齐全**；1=不一致、或计划 links 冲突 / 计划项已归档或改名 / **links 尚未写全**（`--thesis-root` 是校验而不是预演，`待写入` 也返回 1）；2=论文数据未挂载（**仅当没给 `--data-root` 且 manifest 指向的面板也不存在**）。一旦显式给了 `--data-root`，就进入完整核对模式：面板、`factor_def_v2.csv`、导出方向表副本三者缺一即 `invalid`（退出 1），不会退化成“跳过”。
+
+`--json` 与 `--thesis-root` 同用时只输出一个 envelope（`status`/`facts` 等 check 字段 + `plan_links: {dry_run, error, patches}`），stdout 可被 `json.loads` / `jq` 直接解析；manifest 缺 `thesis_link_patch` 时输出 `ERROR:` 并以 1 退出，不抛 traceback。

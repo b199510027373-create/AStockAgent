@@ -7,8 +7,12 @@
     python tools/check_thesis_sync.py --data-root "D:\\毕业论文\\论文需要\\data"
     python tools/check_thesis_sync.py --data-root "D:\\毕业论文\\论文需要\\data" --thesis-root "D:\\毕业论文"
 
-退出码：0=一致，1=manifest 或数据不一致（含 ``--thesis-root`` 下计划项缺失/links 冲突），
-2=论文数据未挂载（未显式给 ``--data-root`` 时的环境事实，不算失败）。
+``--thesis-root`` 是**校验**而不是预演：计划项缺失、links 冲突、或 links 尚未写全都返回 1；
+``--json`` 与 ``--thesis-root`` 同时给出时只输出一个 envelope（``check`` 字段 + ``plan_links`` 字段），
+stdout 可被 ``json.loads`` / ``jq`` 直接解析。
+
+退出码：0=一致且论文侧 links 已齐全，1=manifest / 数据不一致，或 ``--thesis-root`` 下计划项缺失、
+links 冲突、links 未写全，2=论文数据未挂载（未显式给 ``--data-root`` 时的环境事实，不算失败）。
 真正的校验逻辑在 ``astock/thesis_sync.py``，本脚本只负责把仓库根放进 ``sys.path``。
 """
 

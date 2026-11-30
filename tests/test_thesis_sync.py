@@ -350,6 +350,27 @@ def test_check_source_invalid_when_no_export_copy(manifest: dict[str, Any], tmp_
     assert result.facts["direction_exports"] == []
 
 
+def test_check_source_invalid_when_factor_def_csv_is_empty(manifest: dict[str, Any], tmp_path: Path) -> None:
+    """空 CSV 会让 pandas 抛 EmptyDataError；必须转成 invalid 而不是漏出异常。"""
+
+    payload = _fixture(tmp_path, manifest)
+    (tmp_path / "factor_def_v2.csv").write_text("", encoding="utf-8")
+    result = check_source(payload, data_root=tmp_path)
+    assert result.status == "invalid"
+    assert any("factor_def_v2.csv" in error for error in result.errors)
+
+
+def test_check_source_invalid_when_export_csv_is_malformed(manifest: dict[str, Any], tmp_path: Path) -> None:
+    """坏引号会让 pandas 抛 ParserError；导出副本解析失败也要转成 invalid。"""
+
+    payload = _fixture(tmp_path, manifest)
+    export_path = Path(payload["direction_table"]["export_paths"][0])
+    export_path.write_text('factor,direction\n"unclosed\n', encoding="utf-8")
+    result = check_source(payload, data_root=tmp_path)
+    assert result.status == "invalid"
+    assert any(export_path.name in error for error in result.errors)
+
+
 def test_check_source_rejects_invalid_manifest(manifest: dict[str, Any], tmp_path: Path) -> None:
     payload = copy.deepcopy(manifest)
     payload["schema_version"] = 2
@@ -557,7 +578,7 @@ def test_check_cli_validates_thesis_plan_links(
     manifest_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     plan_root = _plan_root(tmp_path / "thesis")
 
-    # 计划项存在但还没写 links：dry-run 只报告“待写入”，不算失败。
+    # 计划项存在但还没写 links：--thesis-root 是校验而不是预演，必须返回 1。
     assert (
         main(
             [
@@ -569,11 +590,12 @@ def test_check_cli_validates_thesis_plan_links(
                 str(plan_root),
             ]
         )
-        == 0
+        == 1
     )
-    out = capsys.readouterr().out
-    assert "计划项: plan-20261123-005" in out
-    assert "待写入 plan-20261123-005" in out
+    captured = capsys.readouterr()
+    assert "计划项: plan-20261123-005" in captured.out
+    assert "待写入 plan-20261123-005" in captured.out
+    assert "尚未写入" in captured.err
 
     # 写入后复跑：幂等 SKIP。
     apply_plan_links(plan_root, manifest=payload)
@@ -606,6 +628,78 @@ def test_check_cli_validates_thesis_plan_links(
         )
         == 1
     )
+
+
+def test_check_cli_json_is_single_envelope_with_thesis_root(
+    manifest: dict[str, Any],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``--json --thesis-root`` 必须只输出一个合法 JSON envelope（可被 json.loads）。"""
+
+    payload = _fixture(tmp_path, manifest)
+    manifest_file = tmp_path / "manifest.json"
+    manifest_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    plan_root = _plan_root(tmp_path / "thesis")
+    argv = [
+        "--manifest",
+        str(manifest_file),
+        "--data-root",
+        str(tmp_path),
+        "--thesis-root",
+        str(plan_root),
+        "--json",
+    ]
+
+    assert main(argv) == 1  # links 尚未写入 → 校验失败
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "ok"
+    assert report["plan_links"]["dry_run"] is True
+    assert report["plan_links"]["error"] is None
+    assert [item["plan_id"] for item in report["plan_links"]["patches"]] == ["plan-20261123-005"]
+    assert report["plan_links"]["patches"][0]["changed"] is True
+
+    apply_plan_links(plan_root, manifest=payload)
+    assert main(argv) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["plan_links"]["patches"][0]["changed"] is False
+
+
+def test_check_cli_reports_missing_patch_without_traceback(
+    manifest: dict[str, Any],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """manifest 缺 thesis_link_patch 时 CLI 只打一行 ERROR，不抛 traceback。"""
+
+    payload = _fixture(tmp_path, manifest)
+    payload.pop("thesis_link_patch")
+    manifest_file = tmp_path / "manifest.json"
+    manifest_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    plan_root = _plan_root(tmp_path / "thesis")
+
+    code = main(["--manifest", str(manifest_file), "--data-root", str(tmp_path), "--thesis-root", str(plan_root)])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "thesis_link_patch" in captured.err
+    assert "Traceback" not in captured.err
+    assert "Traceback" not in captured.out
+
+    # --json 下也要保持单一 envelope，错误放在 plan_links.error 里。
+    code = main(
+        [
+            "--manifest",
+            str(manifest_file),
+            "--data-root",
+            str(tmp_path),
+            "--thesis-root",
+            str(plan_root),
+            "--json",
+        ]
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert code == 1
+    assert "thesis_link_patch" in report["plan_links"]["error"]
 
 
 def test_plan_links_cli_reports_broken_manifest(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
