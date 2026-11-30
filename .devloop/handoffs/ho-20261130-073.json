@@ -1,0 +1,176 @@
+{
+  "id": "ho-20261130-073",
+  "role": "developer",
+  "kind": "update",
+  "planItemId": "plan-20261103-010",
+  "threadId": null,
+  "sessionId": "session-a15ffb8b-c568-44af-b5f4-9ebd4030e4ad",
+  "title": "事件分权重单点化与标注校准 · 合并完成（PR #70 → main 4fd9dce）",
+  "summary": "评审修复获准合并：从 origin/main（8e82175）新建 fix/plan-20261103-010 分支，仅携带本轮修复（astock/scoring.py、tests、报告、CSV、plan 记录、ho-062/070），避免与其他计划分支的未合并工作混在一起。PR #70 CI（run 46453991506）test 与 png-export 均通过，已 squash 合并为 main 的 4fd9dce（mergedAt 2026-11-30T15:49:55Z）；随后 plan-20261103-010 置 done / progress 100，并在 main 上记录本 handoff。四条验收（单点权重+run.params、153 条构造样本校准指标、排序前后对比、LLM 只解释）全部满足，评审 1 P1 + 3 P2 全部关闭。",
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "权重集中到 scoring.py 常量并写入 run.params 可审计",
+      "source": "任务验收标准 #1"
+    },
+    {
+      "id": "R2",
+      "text": "≥100 条标注样本给出权重与 IC/准确率；按评审要求降级为“规则构造 151/153 + 2 条人工覆盖”的构造样本校准，不再宣称独立人工标注",
+      "source": "任务验收标准 #2 / rev-20261130-008 P2"
+    },
+    {
+      "id": "R3",
+      "text": "校准前后推荐排序变化有对比报告（real_batch 0.8/5、synthetic_10 0.8909/4）",
+      "source": "任务验收标准 #3"
+    },
+    {
+      "id": "R4",
+      "text": "不改变 LLM 只解释边界，scoring 不 import LLM、不改 action/confidence/排序",
+      "source": "任务验收标准 #4 / ADR-009"
+    },
+    {
+      "id": "R5",
+      "text": "留出折使用显式固定 prior，不读全样本常量；补 monkeypatch 回归测试；报告 §3.1 与 CALIBRATION_HOLDOUT 修正",
+      "source": "rev-20261130-008 P1 iss-mx3anqcq-6ca2c7"
+    },
+    {
+      "id": "R6",
+      "text": "默认类型权重恢复 0.7 并在报告/params 披露，补未知类型测试",
+      "source": "rev-20261130-008 P2 iss-mx3antns-521b09"
+    },
+    {
+      "id": "R7",
+      "text": "docstring/实现/报告同分口径统一为固定等权 prior",
+      "source": "rev-20261130-008 P2 iss-mx3aoe23-634d56"
+    },
+    {
+      "id": "R8",
+      "text": "披露标注协议（单人、无 Kappa、151/153、非隔离）并把方法改名 synthetic_labels_grid_search",
+      "source": "rev-20261130-008 P2 iss-mx3aom2p-ec08fd"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/scoring.py",
+      "summary": "固定等权先验常量 + calibration_prior_params/_normalize_prior；calibrate_event_weights 增加 prior 参数、网格不读当前常量；grouped_holdout 每折固定 prior；params 增 prior/label_protocol；默认类型权重 0.7",
+      "commit": "4fd9dcea92e46b9ff1690c0788df6dcb9b4772e4"
+    },
+    {
+      "path": "tests/test_research_semantics.py",
+      "summary": "新增先验独立性（monkeypatch 当前常量不影响选择）、标签规则来源（151/153、c17/c36）、未知类型 0.7 打分测试；快照/留出/CLI 补 prior 与 fold4 断言",
+      "commit": "4fd9dcea92e46b9ff1690c0788df6dcb9b4772e4"
+    },
+    {
+      "path": "docs/reports/event_scoring_calibration_20261128.md",
+      "summary": "方法改 synthetic_labels_grid_search；披露固定先验、默认权重 0.7、标注协议与 151/153；§3.1 fold4 证据；§5 复跑结果；§6 标注限制",
+      "commit": "4fd9dcea92e46b9ff1690c0788df6dcb9b4772e4"
+    },
+    {
+      "path": "docs/calibration/event_labels_v1.csv",
+      "summary": "标注协议注释行",
+      "commit": "4fd9dcea92e46b9ff1690c0788df6dcb9b4772e4"
+    },
+    {
+      "path": ".devloop/plan/items/plan-20261103-010.json",
+      "summary": "in_review→done / 100，links 增 PR #70、merge 4fd9dce 与 CI 证据",
+      "commit": "4fd9dcea92e46b9ff1690c0788df6dcb9b4772e4"
+    },
+    {
+      "path": ".devloop/handoffs/ho-20261130-062.json",
+      "summary": "初始交付记录（复验 + 验收对标）",
+      "commit": "4fd9dcea92e46b9ff1690c0788df6dcb9b4772e4"
+    },
+    {
+      "path": ".devloop/handoffs/ho-20261130-070.json",
+      "summary": "评审修复记录（逐条对标 rev-20261130-008）",
+      "commit": "4fd9dcea92e46b9ff1690c0788df6dcb9b4772e4"
+    },
+    {
+      "path": ".devloop/worklog/2026-11.jsonl",
+      "summary": "两条 worklog（log-1796044091708-d1b013 复验、log-1796051369322-cdb6df 评审修复）随 PR #70 进入 main",
+      "commit": ""
+    }
+  ],
+  "tests": [
+    {
+      "command": "pytest tests/test_research_semantics.py -q --basetemp=.tmp-test/scoring-target-4",
+      "result": "109 passed, 1 warning (124.22s)",
+      "passed": true,
+      "evidence": "本地修复后目标测试 109 passed (124.22s)"
+    },
+    {
+      "command": "pytest 六文件相关回归 -q",
+      "result": "324 passed, 6 subtests passed (159.22s)",
+      "passed": true,
+      "evidence": "research_semantics/contracts/recommend/data_pit_events/architecture_gate/ci_quality_gates"
+    },
+    {
+      "command": "pytest tests -q -m \"not png\" --basetemp=.tmp-test/full-2",
+      "result": "1219 passed, 3 skipped, 6 deselected, 52 subtests passed (416.45s)",
+      "passed": true,
+      "evidence": "全量本地回归"
+    },
+    {
+      "command": "ruff check astock tests",
+      "result": "All checks passed",
+      "passed": true,
+      "evidence": "静态检查"
+    },
+    {
+      "command": "mypy astock app.py",
+      "result": "Success: no issues found in 47 source files",
+      "passed": true,
+      "evidence": "类型检查"
+    },
+    {
+      "command": "python -m astock.scoring --compare docs/calibration/ranking_comparison_v1.json",
+      "result": "real_batch rank_corr 0.8 / Top5 5；synthetic_10 rank_corr 0.8909 / Top5 4",
+      "passed": true,
+      "evidence": "排序对比与报告 §4 一致"
+    },
+    {
+      "command": "python -m astock.scoring --now 2026-11-28",
+      "result": "选中 1.2/0.8/0.4/0.6、rating 0.35、bonus 0.0；holdout 0.9869/0.9804/0.9750/0.9402/0.9647",
+      "passed": true,
+      "evidence": "留出选择已与常量解耦：fold4 训练集选出 1.2/1.2/0.4/0.8；聚合指标不变"
+    },
+    {
+      "command": "gh pr checks 70 --watch",
+      "result": "test pass (3m57s)；png-export pass (1m14s)",
+      "passed": true,
+      "evidence": "GitHub Actions run 46453991506"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "github-cli",
+      "reason": "创建 PR #70、等待 CI、squash 合并需要 gh 凭据，本机已登录",
+      "status": "granted"
+    },
+    {
+      "name": "python-venv",
+      "reason": "测试/类型检查使用仓库 .venv（PATH 中 python 不可用）",
+      "status": "granted"
+    }
+  ],
+  "delivery": {
+    "branch": "fix/plan-20261103-010（已删除，合并入 main）",
+    "commit": "4fd9dcea92e46b9ff1690c0788df6dcb9b4772e4",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/70（MERGED）",
+    "ci": "PR #70 CI run 46453991506：test/ png-export 均 success",
+    "merge": "PR #70 squash merged into main at 2026-11-30T15:49:55Z",
+    "status": "merged"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261130-070",
+  "next": "交付已合并入 main（4fd9dce）。plan-20261103-010 已置 done/100。后续如需进一步提升事件分可信度：引入独立双人标注（含 Kappa）并替换同源词典标签；把衰减天数、复合分中事件权重 0.35 纳入校准网格；扩大真实批次到 ≥20 只做排序对比。当前不改变 LLM 只解释边界（ADR-009）。",
+  "createdAt": "2026-11-30T15:50:28.966Z",
+  "markdownPath": ".devloop/handoffs/ho-20261130-073.md"
+}

@@ -2,14 +2,14 @@
   "id": "plan-20261103-010",
   "title": "事件分权重单点化与标注校准",
   "description": "事件分目前是「加权情绪均值」，权重（公告/研报/新闻/政策、正负词）是人工设定，没有标注校准。这会让事件面 35% 的贡献不可解释。目标：把权重收敛到 scoring.py 单点配置并写入 run.params；用人工标注样本（≥100 条）校准一次，给出准确率/IC 与前后排序对比；不引入 LLM 排序。",
-  "status": "in_review",
+  "status": "done",
   "priority": "P2",
   "milestone": "ms-research",
   "owner": "human",
   "start": "2026-12-24",
   "due": "2026-12-30",
   "estimateH": 12,
-  "progress": 95,
+  "progress": 100,
   "acceptance": [
     "权重集中到 scoring.py 常量，并写入 run.params 可审计",
     "构造至少 100 条标注样本（正面/中性/负面），给出权重与 IC/准确率",
@@ -36,10 +36,10 @@
       "tests/test_research_semantics.py"
     ],
     "report": "docs/reports/event_scoring_calibration_20261128.md",
-    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/55（merged）",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/55（merged，原始实现）；https://github.com/b199510027373-create/AStockAgent/pull/70（merged，评审修复）",
     "commit": "4ad80aa9d8549a56ab83fa157ae85aac0e55047d",
     "fix_commit": "ffa2fcac57d5f97f08128956c05b86f679654fdd",
-    "merge": "PR #55 squash 合并入 main，mergedAt 2026-11-28T18:22:14Z；origin/main 8e82175 已包含 4ad80aa；评审修复提交 ffa2fca 在 feat/plan-20261128-005-agent-experience（79e7a4c..ffa2fca）",
+    "merge": "PR #55 squash 合并 4ad80aa；PR #70 squash 合并 4fd9dcea92e46b9ff1690c0788df6dcb9b4772e4（rev-20261130-008 修复）入 main，mergedAt 2026-11-30T15:49:55Z",
     "test": [
       "[4ad80aa] pytest tests/test_research_semantics.py -q --basetemp=.tmp-test/scoring-target -> 106 passed, 1 warning (69.38s)",
       "[4ad80aa] pytest tests/test_research_semantics.py tests/test_contracts.py tests/test_recommend.py tests/test_data_pit_events.py tests/test_architecture_gate.py tests/test_ci_quality_gates.py -q -> 321 passed, 6 subtests passed (114.28s)",
@@ -50,10 +50,10 @@
       "[ffa2fca] pytest tests/test_research_semantics.py -q --basetemp=.tmp-test/scoring-target-4 -> 109 passed, 1 warning (124.22s)",
       "[ffa2fca] pytest 六文件相关回归 -q -> 324 passed, 6 subtests passed (159.22s)",
       "[ffa2fca] pytest tests -q -m \"not png\" --basetemp=.tmp-test/full-2 -> 1219 passed, 3 skipped, 6 deselected, 52 subtests passed (416.45s)；ruff check astock tests -> All checks passed；mypy astock app.py -> Success 47 files",
-      "[ffa2fca] python -m astock.scoring --compare ... -> real 0.8/Top5 5、synthetic 0.8909/Top5 4；--now 2026-11-28 -> 选中常量不变、holdout 0.9869/0.9804/0.9750/0.9402/0.9647、fold4 选出 1.2/1.2/0.4/0.8"
+      "[4fd9dce] PR #70 CI run 46453991506 -> test pass (3m57s)、png-export pass (1m14s)；python -m astock.scoring --now 2026-11-28 -> 选中常量不变、holdout 0.9869/0.9804/0.9750/0.9402/0.9647、fold4 选出 1.2/1.2/0.4/0.8"
     ]
   },
   "createdAt": "2026-11-03T12:10:51.628Z",
-  "updatedAt": "2026-11-30T15:09:53.733Z",
+  "updatedAt": "2026-11-30T15:50:15.600Z",
   "devSessionId": "session-a15ffb8b-c568-44af-b5f4-9ebd4030e4ad"
 }
