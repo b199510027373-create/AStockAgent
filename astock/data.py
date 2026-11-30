@@ -524,6 +524,12 @@ def _daily_settle_at(day: Any) -> pd.Timestamp:
     return pd.Timestamp(day).normalize() + pd.Timedelta(hours=hour, minutes=minute)
 
 
+def _is_calendar_unavailable(exc: TushareError) -> bool:
+    """日历不可用（无 token / 代理返回空）时允许调用方用已完成交易日兜底。"""
+    text = str(exc)
+    return "未配置 TUSHARE_TOKEN" in text or "trade_cal 返回为空" in text
+
+
 def _effective_end(end: Any) -> pd.Timestamp:
     """本次请求的有效截止交易日（数据集与逐股缓存共用同一口径）。
 
@@ -537,24 +543,32 @@ def _effective_end(end: Any) -> pd.Timestamp:
     try:
         end_eff = pd.Timestamp(last_open_date(end_ts) or end_ts).normalize()
     except TushareError as exc:
-        # 测试/无 token 环境用显式 fake client 时不应为了日历去碰全局客户端；
-        # 真正的取数仍会走 fake client 或失败。
-        if "未配置 TUSHARE_TOKEN" not in str(exc):
+        # 测试/无日历环境不应为了日历去碰全局客户端；用已完成的交易日兜底，
+        # 仍保留周末/节假日落到最近已完成交易日的行为。
+        if not _is_calendar_unavailable(exc):
             raise
-        return end_ts
+        try:
+            completed = last_completed_trade_date(_now())
+        except TushareError as inner:
+            if not _is_calendar_unavailable(inner):
+                raise
+            completed = None
+        if completed is None:
+            return end_ts
+        return min(end_ts, pd.Timestamp(completed).normalize())
     if end_ts < _today().normalize():
         return end_eff
     try:
         completed = last_completed_trade_date(_now())
     except TushareError as exc:
-        if "未配置 TUSHARE_TOKEN" not in str(exc):
+        if not _is_calendar_unavailable(exc):
             raise
         completed = None
     if completed is None:
         try:
             completed = last_open_date(_today())
         except TushareError as exc:
-            if "未配置 TUSHARE_TOKEN" not in str(exc):
+            if not _is_calendar_unavailable(exc):
                 raise
             completed = None
     if completed is not None:
