@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import os
+import re
 import tempfile
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
@@ -124,6 +125,39 @@ def _normalise_history(value: Any) -> list[dict[str, str]]:
             continue
         history.append({"role": role, "content": _content_text(item.get("content"))})
     return history
+
+
+#: 与 ``render_citations_html`` 默认 ``limit=20`` 对齐：只有前 20 条有详情卡锚点。
+_CITATION_LINK_LIMIT = 20
+
+
+def link_answer_citations(answer: str, citations: Sequence[Citation]) -> str:
+    """把回答正文里的引用标签换成指向详情卡的可点击链接。
+
+    ``render_citations_html`` 按引用顺序生成 ``#cite-1``… 锚点；这里用同一顺序
+    把「《文件名》第 N 页 / 工作表「名」」包成 Markdown 链接，读者在回答里
+    直接点引用就能跳到下方详情卡（验收 1：回答带可点击来源）。已经是链接的
+    文本不重复包裹；没有精确出现在正文里的引用不改写回答。
+    """
+    if not answer or not citations:
+        return answer
+    anchors: dict[str, int] = {}
+    for position, citation in enumerate(citations[:_CITATION_LINK_LIMIT], start=1):
+        if citation.label:
+            anchors.setdefault(citation.label, position)
+    if not anchors:
+        return answer
+    labels = sorted(anchors, key=len, reverse=True)
+    pattern = re.compile("|".join(re.escape(label) for label in labels))
+
+    def _replace(match: re.Match[str]) -> str:
+        label = match.group(0)
+        start, end = match.span()
+        if start > 0 and answer[start - 1] == "[" and answer[end : end + 2] == "](":
+            return label
+        return f"[{label}](#cite-{anchors[label]})"
+
+    return pattern.sub(_replace, answer)
 
 
 def build_agent_chat_tab(
@@ -274,7 +308,10 @@ def build_agent_chat_tab(
                         if result.answer and not event.stopped:
                             # 流式阶段点过「停止输出」时，界面保留已产出的片段，
                             # 不用完整回答覆盖，避免与状态栏文案矛盾（iss-mwn7nzfl）。
-                            chat[-1]["content"] = result.answer
+                            # 引用标签链接到下方详情卡，回答本身即带可点击来源。
+                            chat[-1]["content"] = link_answer_citations(
+                                result.answer, citations
+                            )
                     timeline = render_steps_html(steps)
                     status_text = event.text
                     # 收尾时把本轮图表落成可下载文件；PNG 缺失只记降级说明，
