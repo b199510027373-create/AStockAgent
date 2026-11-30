@@ -7,12 +7,20 @@
     python tools/check_thesis_sync.py --data-root "D:\\毕业论文\\论文需要\\data"
     python tools/check_thesis_sync.py --data-root "D:\\毕业论文\\论文需要\\data" --thesis-root "D:\\毕业论文"
 
-``--thesis-root`` 是**校验**而不是预演：计划项缺失、links 冲突、或 links 尚未写全都返回 1；
-``--json`` 与 ``--thesis-root`` 同时给出时只输出一个 envelope（``check`` 字段 + ``plan_links`` 字段），
+``--thesis-root`` 是**校验**而不是预演：计划项缺失、links 冲突、或 links 尚未写全都返回 1。
+
+``--json`` 输出单个 JSON 对象：顶层固定为 ``status`` / ``ok`` / ``errors`` / ``warnings`` / ``facts``；
+给了 ``--thesis-root`` 时再附加一个 ``plan_links: {dry_run, error, patches}`` 键（不给就没有这个键）。
 stdout 可被 ``json.loads`` / ``jq`` 直接解析。
 
-退出码：0=一致且论文侧 links 已齐全，1=manifest / 数据不一致，或 ``--thesis-root`` 下计划项缺失、
-links 冲突、links 未写全，2=论文数据未挂载（未显式给 ``--data-root`` 时的环境事实，不算失败）。
+退出码（条件式）：
+- ``0`` = 数据一致；**同时给了** ``--thesis-root`` 时还要求论文侧 links 已齐全。
+  只跑 ``--data-root`` 时根本不核对 links，所以单独一个 ``0`` 不代表 links 状态。
+- ``1`` = manifest / 数据不一致；或 ``--thesis-root`` 下计划项缺失、links 冲突、links 未写全。
+- ``2`` = 论文数据未挂载（仅当没给 ``--data-root`` 且 manifest 指向的面板也不存在，属环境事实，不算失败）。
+
+manifest 缺 ``thesis_link_patch`` 时退出码为 1：文本模式在 stderr 打一行 ``ERROR: ...``；
+``--json`` 模式把错误放进 ``plan_links.error``（stdout 仍是单个合法 JSON），两种情况都不抛 traceback。
 真正的校验逻辑在 ``astock/thesis_sync.py``，本脚本只负责把仓库根放进 ``sys.path``。
 """
 

@@ -665,6 +665,25 @@ def test_check_cli_json_is_single_envelope_with_thesis_root(
     assert report["plan_links"]["patches"][0]["changed"] is False
 
 
+def test_check_cli_json_without_thesis_root_omits_plan_links(
+    manifest: dict[str, Any],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """不给 ``--thesis-root`` 时 ``--json`` 只有 check 字段，不核对也不输出 links。"""
+
+    payload = _fixture(tmp_path, manifest)
+    manifest_file = tmp_path / "manifest.json"
+    manifest_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    code = main(["--manifest", str(manifest_file), "--data-root", str(tmp_path), "--json"])
+    report = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert set(report) == {"status", "ok", "errors", "warnings", "facts"}
+    assert report["status"] == "ok"
+    assert "plan_links" not in report
+
+
 def test_check_cli_reports_missing_patch_without_traceback(
     manifest: dict[str, Any],
     tmp_path: Path,

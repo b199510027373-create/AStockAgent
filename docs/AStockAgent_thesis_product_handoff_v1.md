@@ -128,6 +128,6 @@ pytest tests/test_thesis_sync.py -q                # 契约与文档一致性测
 
 检查项：manifest 结构合法 → 面板 sha256 / 行数 / 列数 / 只数 / 月份数 / 起止一致 → 12 个基础方向与 `factor_def_v2.csv` 一致 → 40 行方向表与导出 CSV 一致（多副本逐一比对，任一漂移即失败）→ 五个计划角色齐全、citable 与 not_citable 不交叠、`thesis_link_patch` 不指向已归档计划 → 交接文档覆盖全部条目标签。
 
-退出码：0=一致**且论文侧 links 已齐全**；1=不一致、或计划 links 冲突 / 计划项已归档或改名 / **links 尚未写全**（`--thesis-root` 是校验而不是预演，`待写入` 也返回 1）；2=论文数据未挂载（**仅当没给 `--data-root` 且 manifest 指向的面板也不存在**）。一旦显式给了 `--data-root`，就进入完整核对模式：面板、`factor_def_v2.csv`、导出方向表副本三者缺一即 `invalid`（退出 1），不会退化成“跳过”。
+退出码（条件式）：`0` = 数据一致；**同时给了 `--thesis-root`** 时还要求论文侧 links 已齐全（只跑 `--data-root` 不核对 links，单个 `0` 不代表 links 状态）。`1` = 不一致、或计划 links 冲突 / 计划项已归档或改名 / **links 尚未写全**（`--thesis-root` 是校验而不是预演，`待写入` 也返回 1）。`2` = 论文数据未挂载（**仅当没给 `--data-root` 且 manifest 指向的面板也不存在**）。一旦显式给了 `--data-root`，就进入完整核对模式：面板、`factor_def_v2.csv`、导出方向表副本三者缺一即 `invalid`（退出 1），不会退化成“跳过”。
 
-`--json` 与 `--thesis-root` 同用时只输出一个 envelope（`status`/`facts` 等 check 字段 + `plan_links: {dry_run, error, patches}`），stdout 可被 `json.loads` / `jq` 直接解析；manifest 缺 `thesis_link_patch` 时输出 `ERROR:` 并以 1 退出，不抛 traceback。
+`--json` 输出单个 JSON 对象：顶层固定为 `status` / `ok` / `errors` / `warnings` / `facts`，给了 `--thesis-root` 时再附加 `plan_links: {dry_run, error, patches}`（不给就没有这个键），stdout 可被 `json.loads` / `jq` 直接解析。manifest 缺 `thesis_link_patch` 时退出码为 1：文本模式在 stderr 打一行 `ERROR: ...`；`--json` 模式把错误放进 `plan_links.error`（stdout 仍是合法 JSON）。两种情况都不抛 traceback。
