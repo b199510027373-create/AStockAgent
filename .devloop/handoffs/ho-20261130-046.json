@@ -1,0 +1,124 @@
+{
+  "id": "ho-20261130-046",
+  "role": "developer",
+  "kind": "update",
+  "planItemId": "plan-20261130-003",
+  "threadId": null,
+  "sessionId": "",
+  "title": "plan-20261130-003 已合并入 main：PR #65 / 86cdb7c，CI 全绿",
+  "summary": "交付完成并合并：PR #65 将 feat/plan-20261128-005-agent-experience 合并到 main（squash 提交 86cdb7c，2026-11-30T12:00:54Z）。本任务最终提交 7395310；合并后校验 origin/main@86cdb7c 的 astock/factors.py、tests/test_factors_panel.py 与交付提交逐字节一致，tools/bench_compute_ic.py 仅 CRLF 行尾差异；main push CI run 46414543288 全绿（Compile、Lint+type-check、pytest+coverage gate 80.56%、agent eval）。交付内容：按 (date,row-mask) 分组的多列 RHS 批量中性化、单次 groupby、numpy 分位（Q1–Q5/Q5-Q1/单调性不变）、neutralize=False 快路径；默认路径 11–13s → 0.44–0.60s，新旧实现 IC/分位/t/p 1e-9 等价；目标 15 passed、相关 93 passed、全量 1214 passed/0 failed、ruff 与 mypy 全绿。plan-20261130-003 置 done、progress 100。",
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "按 (date,row-mask) 分组，同一掩码多列 RHS 一次 lstsq，不同缺失模式不共用样本",
+      "source": "plan-20261130-003 验收 #1"
+    },
+    {
+      "id": "R2",
+      "text": "IC、分位均值（Q1–Q5、Q5-Q1）、t/p 与逐因子实现 1e-9 等价（含原始精度对照）",
+      "source": "验收 #2 + rev-20261130-006 iss-mx2p6dkl-b1454c"
+    },
+    {
+      "id": "R3",
+      "text": "默认 neutralize=True 性能达标且基准可从仓库复现（11–13s → 0.44–0.6s）",
+      "source": "验收 #3 + rev-20261130-006 iss-mx2p6inp-827a62"
+    },
+    {
+      "id": "R4",
+      "text": "输出列与顺序不变；neutralize=False 快路径不构造中性化输入",
+      "source": "验收 #4 + rev-20261130-006 iss-mx2p6ilr-d80a09"
+    },
+    {
+      "id": "R5",
+      "text": "目标/相关/全量测试与 mypy、ruff 全绿（全量无 deselect、0 failed）",
+      "source": "验收 #5 + rev-20261130-006 iss-mx2p6dm1-0f1374"
+    },
+    {
+      "id": "R6",
+      "text": "保留薄横截面防护（ICIR 列缺失不排序、usable==0 状态文案）",
+      "source": "main 23bc4db 合并约束"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/factors.py",
+      "summary": "批量中性化 + 单次 groupby + numpy 分位实现；_daily_ic_quantiles 暴露原始精度逐日结果，neutralize=False 不构造中性化输入",
+      "commit": "7395310"
+    },
+    {
+      "path": "tests/test_factors_panel.py",
+      "summary": "旧实现 1e-9 等价（表值 + 原始精度/原始 t/p）、不同缺失模式不共用样本、输出列序、neutralize=False 快路径共 7 个用例（参数化后 15 项）",
+      "commit": "7395310"
+    },
+    {
+      "path": "tools/bench_compute_ic.py",
+      "summary": "可复现基准：确定性面板 + 旧实现参照 + 新实现计时 + 1e-9 自检（合并后仅 CRLF 行尾差异）",
+      "commit": "7395310"
+    }
+  ],
+  "tests": [
+    {
+      "command": "python -m pytest tests/test_factors_panel.py -q",
+      "result": "15 passed",
+      "passed": true,
+      "evidence": "b17e24e 干净 worktree（含本任务）"
+    },
+    {
+      "command": "python -m pytest tests/test_factors_panel.py tests/test_optimize.py tests/test_agent_chart_render.py -q",
+      "result": "93 passed",
+      "passed": true,
+      "evidence": "b17e24e 干净 worktree"
+    },
+    {
+      "command": "python -m pytest tests -q",
+      "result": "1214 passed, 3 skipped, 52 subtests passed, 0 failed",
+      "passed": true,
+      "evidence": "b17e24e 干净 worktree，无 --deselect"
+    },
+    {
+      "command": "python -m ruff check astock tests",
+      "result": "All checks passed!",
+      "passed": true,
+      "evidence": "b17e24e 干净 worktree"
+    },
+    {
+      "command": "python -m mypy astock tests/test_factors_panel.py",
+      "result": "Success: no issues found in 47 source files",
+      "passed": true,
+      "evidence": "b17e24e 干净 worktree"
+    },
+    {
+      "command": "python tools/bench_compute_ic.py --repeat 3 --legacy-repeat 1",
+      "result": "neutralize=True：complete 9.889s→0.440s、mixed 10.350s→0.595s；False：5.404/5.827s→0.379s",
+      "passed": true,
+      "evidence": "四种组合 ALL EQUIVALENT (1e-9)"
+    },
+    {
+      "command": "gh run watch 46414543288（main CI）",
+      "result": "success（Compile / Lint+type-check / pytest coverage gate 80.56% / agent eval）",
+      "passed": true,
+      "evidence": "GitHub Actions main push run"
+    }
+  ],
+  "permissions": [],
+  "delivery": {
+    "branch": "feat/plan-20261128-005-agent-experience",
+    "commit": "7395310",
+    "pr": "#65",
+    "ci": "success：main push run 46414543288（Compile / Lint+type-check / pytest+coverage gate 80.56% / agent eval 全绿）",
+    "merge": "86cdb7c（PR #65 squash 合并到 main，2026-11-30T12:00:54Z）",
+    "status": "merged"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261130-038",
+  "next": "任务已合并入 main（86cdb7c），无需进一步开发动作。合并后校验确认 origin/main 的 astock/factors.py 与 tests/test_factors_panel.py 与交付提交逐字节一致，tools/bench_compute_ic.py 仅行尾差异；main CI 全绿。后续若在 main 上继续重构 factors.py，请保留 tools/bench_compute_ic.py 的 1e-9 等价自检作为性能/正确性回归门槛。",
+  "createdAt": "2026-11-30T12:05:29.790Z",
+  "markdownPath": ".devloop/handoffs/ho-20261130-046.md"
+}

@@ -2,7 +2,7 @@
   "id": "plan-20261130-003",
   "title": "compute_ic 批量中性化与分位/单次 groupby 优化",
   "description": "profile 显示 UI 默认 neutralize=True 时 compute_ic 10.8–13.3s，其中 _neutralize 6.22s（48%）：每个“日期×因子”重复构建设计矩阵并 lstsq（1463 次）。实现：按 (date, row-mask) 分组，同一掩码共享行业/规模设计矩阵，多列 RHS 一次 lstsq；禁止 11 因子共用共同样本（会改变逐因子样本）。同时把 11 次 groupby 合成一次、dropna 掩码复用；分位用 numpy（rank + np.quantile/np.bincount）绕开 pd.qcut + 小 groupby，并保留 Q1–Q5、Q5-Q1、单调性输出。目标默认 11–13s→约 5.5–7s（中性化省 3–4s + 分位/单次 groupby 省 2–3s），并保持 IC/分位/t/p 数值等价。",
-  "status": "in_review",
+  "status": "done",
   "priority": "P1",
   "milestone": "ms-quality",
   "owner": "human",
@@ -30,6 +30,9 @@
   "links": {
     "branch": "feat/plan-20261128-005-agent-experience",
     "commit": "7395310",
+    "pr": "#65",
+    "merge": "86cdb7c",
+    "ci": "success（main push run 46414543288）",
     "files": [
       "astock/factors.py",
       "tests/test_factors_panel.py",
@@ -42,14 +45,15 @@
     "test": [
       "目标：python -m pytest tests/test_factors_panel.py -q => 15 passed（新增 test_compute_ic_daily_quantile_means_match_legacy_at_raw_precision[True/False] 原始精度 1e-9 对照（逐日 5 桶 + 原始 t/p），新增 test_compute_ic_neutralize_false_skips_neutralization 覆盖快路径）",
       "相关：python -m pytest tests/test_factors_panel.py tests/test_optimize.py tests/test_agent_chart_render.py -q => 93 passed（b17e24e 干净 worktree）",
-      "全量：python -m pytest tests -q（不带 --deselect）@b17e24e 干净 worktree => 1214 passed, 3 skipped, 52 subtests passed，0 failed（b17e24e 为含本任务 7395310 的分支 HEAD，同时含 plan-20261130-001 的 PIT 测试修复；早前在 3efe8b3/3f0c64e 上的 3 个 test_data_pit_events 失败已在 b17e24e 修复）",
+      "全量：python -m pytest tests -q（不带 --deselect）@b17e24e 干净 worktree => 1214 passed, 3 skipped, 52 subtests passed，0 failed",
       "ruff：python -m ruff check astock tests => All checks passed（b17e24e）",
       "mypy：python -m mypy astock tests/test_factors_panel.py => Success: no issues found in 47 source files（b17e24e）",
-      "性能（仓库内可复现脚本）：python tools/bench_compute_ic.py --repeat 3 --legacy-repeat 1 => complete neutralize=True 旧实现参照 9.889s → 新实现 0.440s；mixed True 10.350s → 0.595s；complete False 5.404s → 0.379s；mixed False 5.827s → 0.379s；四种组合新旧实现 IC 序列/分位原始均值/表值 1e-9 等价 OK（面板 133 日×49 代码×11 因子，seed=20261130；profile 记载的 UI 基线 10.8–13.3s 见 docs/reports/daily_cache_compute_ic_profile_20261130.md）",
-      "等价性：test_compute_ic_matches_legacy_per_factor_implementation[True/False] + test_compute_ic_daily_quantile_means_match_legacy_at_raw_precision[True/False] + test_compute_ic_does_not_share_samples_between_missing_patterns + test_compute_ic_output_columns_and_order_unchanged"
+      "性能（仓库内可复现脚本）：python tools/bench_compute_ic.py --repeat 3 --legacy-repeat 1 => complete neutralize=True 旧实现参照 9.889s → 新实现 0.440s；mixed True 10.350s → 0.595s；complete False 5.404s → 0.379s；mixed False 5.827s → 0.379s；四种组合新旧实现 IC 序列/分位原始均值/表值 1e-9 等价 OK",
+      "等价性：test_compute_ic_matches_legacy_per_factor_implementation[True/False] + test_compute_ic_daily_quantile_means_match_legacy_at_raw_precision[True/False] + test_compute_ic_does_not_share_samples_between_missing_patterns + test_compute_ic_output_columns_and_order_unchanged",
+      "合并后校验：origin/main@86cdb7c 的 astock/factors.py、tests/test_factors_panel.py 与 7395310 逐字节一致（tools/bench_compute_ic.py 仅行尾 CRLF 差异）；main CI run 46414543288 全绿（Compile、Lint+type-check、pytest coverage gate、agent eval）"
     ]
   },
   "createdAt": "2026-11-29T17:43:41.726Z",
-  "updatedAt": "2026-11-30T04:08:58.919Z",
+  "updatedAt": "2026-11-30T12:05:17.325Z",
   "devSessionId": "session-c6a885d9-e811-4225-9f2b-35dcd552bc93"
 }
