@@ -807,6 +807,15 @@ class DailyDatasetTests(unittest.TestCase):
         self.daily[self.DELISTED] = self.daily[self.DELISTED][self.daily[self.DELISTED]["trade_date"] <= cut]
         self.factors[self.DELISTED] = self.factors[self.DELISTED][self.factors[self.DELISTED]["trade_date"] <= cut]
 
+    def with_suspended(self, last_bar: str, days: int = 7) -> str:
+        """在股票池里加一只从 ``last_bar`` 之后停牌的股票（行情止于该日）。"""
+        code = "300750.SZ"
+        self.daily, self.factors = _universe_frames((*self.CODES, code), days=days)
+        cut = pd.Timestamp(last_bar)
+        self.daily[code] = self.daily[code][self.daily[code]["trade_date"] <= cut]
+        self.factors[code] = self.factors[code][self.factors[code]["trade_date"] <= cut]
+        return code
+
     def dataset_dir(self, adj: str = "qfq") -> Path:
         return self.root / "_dataset" / f"adj={data._adj_key(adj)}"
 
@@ -1298,6 +1307,108 @@ class DailyDatasetTests(unittest.TestCase):
         self.assertEqual(len(out), len(self.CODES) * 18)
         self.assertEqual(pd.Timestamp(out["trade_date"].max()), pd.Timestamp("2025-01-27"))
         self.assertEqual(before, after)
+
+    def test_weekend_does_not_recheck_suspended_gap(self):
+        """停牌股周五已确认无 bar：周六/周日沿用周五确认，零联网、零写盘。"""
+        suspended = self.with_suspended("2025-01-09", days=7)
+        codes = (*self.CODES, suspended)
+        with self.env():
+            self.seed(codes, end="2025-01-10")
+            self.scan(codes, end="2025-01-10")
+            cache_meta_path = data._cache_paths(suspended, "qfq")[1]
+            cache_path = data._cache_paths(suspended, "qfq")[0]
+            before_meta = json.loads(cache_meta_path.read_text(encoding="utf-8"))
+            before_sig = data._file_signature(cache_path)
+            for day in ("2025-01-11", "2025-01-12"):
+                with self.subTest(day=day):
+                    with (
+                        patch.object(data, "_today", return_value=pd.Timestamp(day)),
+                        patch.object(data, "_now", return_value=pd.Timestamp(f"{day} 01:00")),
+                        patch.object(data, "last_completed_trade_date", return_value=pd.Timestamp("2025-01-10")),
+                        patch.object(data, "load_daily", side_effect=AssertionError("周末不应补抓")),
+                        patch.object(data, "build_daily_dataset", side_effect=AssertionError("周末不应重建")),
+                        patch.object(data, "_fetch_daily", side_effect=AssertionError("周末不应联网")),
+                    ):
+                        out = self.scan(codes, start=self.START, end=day)
+                    self.assertEqual(
+                        len(out), len(self.CODES) * 7 + len(self.daily[suspended])
+                    )
+                    self.assertEqual(pd.Timestamp(out["trade_date"].max()), pd.Timestamp("2025-01-10"))
+                    self.assertEqual(
+                        json.loads(cache_meta_path.read_text(encoding="utf-8")), before_meta
+                    )
+                    self.assertEqual(data._file_signature(cache_path), before_sig)
+
+    def test_holiday_does_not_recheck_suspended_gap(self):
+        """节假日沿用节前最后开市日的停牌确认，零联网、零写盘。"""
+        suspended = self.with_suspended("2025-01-24", days=18)
+        codes = (*self.CODES, suspended)
+        with self.env():
+            with (
+                patch.object(data, "_today", return_value=pd.Timestamp("2025-01-27")),
+                patch.object(data, "_now", return_value=pd.Timestamp("2025-01-27 17:00")),
+                patch.object(data, "last_completed_trade_date", return_value=pd.Timestamp("2025-01-27")),
+            ):
+                self.seed(codes, end="2025-01-27")
+                self.scan(codes, end="2025-01-27")
+            cache_meta_path = data._cache_paths(suspended, "qfq")[1]
+            cache_path = data._cache_paths(suspended, "qfq")[0]
+            before_meta = json.loads(cache_meta_path.read_text(encoding="utf-8"))
+            before_sig = data._file_signature(cache_path)
+            with (
+                patch.object(data, "_today", return_value=pd.Timestamp("2025-01-29")),
+                patch.object(data, "_now", return_value=pd.Timestamp("2025-01-29 01:00")),
+                patch.object(data, "last_completed_trade_date", return_value=pd.Timestamp("2025-01-27")),
+                patch.object(data, "load_daily", side_effect=AssertionError("节假日不应补抓")),
+                patch.object(data, "build_daily_dataset", side_effect=AssertionError("节假日不应重建")),
+                patch.object(data, "_fetch_daily", side_effect=AssertionError("节假日不应联网")),
+            ):
+                self.assertEqual(data._effective_end("2025-01-29"), pd.Timestamp("2025-01-27"))
+                out = self.scan(codes, start=self.START, end="2025-01-29")
+            self.assertEqual(len(out), len(self.CODES) * 18 + len(self.daily[suspended]))
+            self.assertEqual(pd.Timestamp(out["trade_date"].max()), pd.Timestamp("2025-01-27"))
+            self.assertEqual(json.loads(cache_meta_path.read_text(encoding="utf-8")), before_meta)
+            self.assertEqual(data._file_signature(cache_path), before_sig)
+
+    def test_post_holiday_rechecks_suspended_gap_once_then_reuses(self):
+        """节后首个开市日复核一次停牌缺口；同日第二次扫描不再请求。"""
+        suspended = self.with_suspended("2025-01-24", days=18)
+        codes = (*self.CODES, suspended)
+        with self.env():
+            with (
+                patch.object(data, "_today", return_value=pd.Timestamp("2025-01-27")),
+                patch.object(data, "_now", return_value=pd.Timestamp("2025-01-27 17:00")),
+                patch.object(data, "last_completed_trade_date", return_value=pd.Timestamp("2025-01-27")),
+            ):
+                self.seed(codes, end="2025-01-27")
+                self.scan(codes, end="2025-01-27")
+            cache_meta_path = data._cache_paths(suspended, "qfq")[1]
+            with (
+                patch.object(data, "_today", return_value=pd.Timestamp("2025-02-05")),
+                patch.object(data, "_now", return_value=pd.Timestamp("2025-02-05 08:00")),
+                patch.object(data, "last_completed_trade_date", return_value=pd.Timestamp("2025-01-27")),
+                patch.object(data, "load_daily", wraps=data.load_daily) as load_spy,
+                patch.object(data, "get_client", return_value=FakeUniverseClient(self.daily, self.factors)),
+            ):
+                out = self.scan(codes, start=self.START, end="2025-02-05")
+                refetched = [call.args[0] for call in load_spy.call_args_list]
+            self.assertEqual(refetched, [suspended])
+            cache_meta = json.loads(cache_meta_path.read_text(encoding="utf-8"))
+            self.assertEqual(cache_meta["end_checked_on"], "2025-02-05")
+            self.assertEqual(pd.Timestamp(out["trade_date"].max()), pd.Timestamp("2025-01-27"))
+            with (
+                patch.object(data, "_today", return_value=pd.Timestamp("2025-02-05")),
+                patch.object(data, "_now", return_value=pd.Timestamp("2025-02-05 09:00")),
+                patch.object(data, "last_completed_trade_date", return_value=pd.Timestamp("2025-01-27")),
+                patch.object(data, "load_daily", side_effect=AssertionError("同一天不应重复补抓")),
+                patch.object(data, "build_daily_dataset", side_effect=AssertionError("同一天不应重建")),
+                patch.object(data, "_fetch_daily", side_effect=AssertionError("同一天不应联网")),
+            ):
+                again = self.scan(codes, start=self.START, end="2025-02-05")
+            self.assertEqual(len(again), len(out))
+            self.assertEqual(
+                json.loads(cache_meta_path.read_text(encoding="utf-8")), cache_meta
+            )
 
     def test_stale_end_gap_is_refetched_once_then_served_from_dataset(self):
         """旧缓存的活跃股补抓一次即入集：不能因为最后 bar 早于 end_eff 就永久缺席。"""
