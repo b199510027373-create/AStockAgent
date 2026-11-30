@@ -1357,6 +1357,16 @@
       "planItemId": "plan-20261114-002",
       "source": "devloop",
       "notes": "由计划项自动生成"
+    },
+    {
+      "id": "cal-rev-20261130-005-r2",
+      "type": "review",
+      "title": "评审：评审：跨日缓存新鲜度：end_eff 夹取与 dataset/load_daily 复用门禁",
+      "start": "2026-11-30T01:32:29.898Z",
+      "end": "2026-11-30T01:39:59.802Z",
+      "planItemId": "plan-20261130-001",
+      "source": "reviewer-agent",
+      "notes": "第 2 轮 · request_changes"
     }
   ]
 }

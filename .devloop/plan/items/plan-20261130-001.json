@@ -9,7 +9,7 @@
   "start": null,
   "due": null,
   "estimateH": 6,
-  "progress": 98,
+  "progress": 99,
   "acceptance": [
     "盘前/周末/节假日首次扫描：缓存已覆盖 end_eff 时零网络、零写盘",
     "15:05 构建（meta end=昨日、end_eff=今日）→16:00 扫描必须重建/补抓，最终帧含当日新 bar",
@@ -39,12 +39,14 @@
     "test": [
       "pytest tests/test_data_pit_events.py tests/test_data_time_semantics.py -q --basetemp=.tmp-test/cachefresh16 → 149 passed, 4 subtests",
       "pytest tests/test_data_adj_caliber.py tests/test_factors_panel.py tests/test_data_pit_events.py tests/test_data_time_semantics.py -q --basetemp=.tmp-test/cachefresh17 → 194 passed, 20 subtests",
+      "pytest tests/test_data_pit_events.py tests/test_data_time_semantics.py -q --basetemp=.tmp-test/cachefresh19 → 152 passed, 6 subtests（rev-20261130-005 第二轮：停牌股周末/节假日/节后复核）",
+      "pytest tests/test_data_adj_caliber.py tests/test_factors_panel.py tests/test_data_pit_events.py tests/test_data_time_semantics.py -q --basetemp=.tmp-test/cachefresh20 → 197 passed, 22 subtests",
       "mypy astock/data.py astock/factors.py → Success: no issues found in 2 source files",
       "ruff check astock/data.py astock/factors.py tests/test_data_pit_events.py tests/test_data_time_semantics.py → All checks passed!",
-      "commits: 833710c / d88b1ef（rebase 后丢失实现）→ aa0a7b5（重放实现 + rev-20261130-005 回归修复）"
+      "commits: 833710c / d88b1ef（rebase 后丢失实现）→ aa0a7b5（重放实现 + rev-20261130-005 回归修复）→ d0b38b8（recheck_day 停牌复核边界）→ 02a6a30（停牌股周末/节假日测试）"
     ]
   },
   "createdAt": "2026-11-29T17:43:41.570Z",
-  "updatedAt": "2026-11-30T01:24:51.599Z",
+  "updatedAt": "2026-11-30T01:57:07.486Z",
   "devSessionId": "session-96db1cac-4a32-4c29-a7a3-908cdc7daa41"
 }
