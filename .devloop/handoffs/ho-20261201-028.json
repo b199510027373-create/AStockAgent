@@ -1,0 +1,166 @@
+{
+  "id": "ho-20261201-028",
+  "role": "developer",
+  "kind": "update",
+  "planItemId": "plan-20261128-003",
+  "threadId": "rev-20261201-002",
+  "sessionId": "",
+  "title": "plan-20261128-003 完成：第 3 轮 approve + P2 修复，PR #73 已合并",
+  "summary": "第 3 轮评审 approve（openP0=0/openP1=0）后完成收尾：顺手修复唯一 P2（指数/市值取数的 ContractError 不再被降级吞掉，改为 re-raise 并由 generate 组合层失败隔离记入 diagnostics），新增 2 条用例；PR #73 已合并到 main（merge 061ac2d），PR CI 46478300979 与 main CI 46479251558 均全绿；计划项置 done/100。",
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "组合输出含波动率目标、行业/市值/beta 约束、单票上限与换手/成本",
+      "source": "plan-20261128-003 验收 1"
+    },
+    {
+      "id": "R2",
+      "text": "约束前后对比可复现，权重与净值可追溯到同一 run",
+      "source": "plan-20261128-003 验收 2"
+    },
+    {
+      "id": "R3",
+      "text": "不引入均值方差/风险平价优化器；先把约束做对",
+      "source": "plan-20261128-003 验收 3"
+    },
+    {
+      "id": "R4",
+      "text": "有单测；不改变已有 TopN 排序",
+      "source": "plan-20261128-003 验收 4"
+    },
+    {
+      "id": "R5",
+      "text": "换手基准来自台账 runs 表，孤儿 JSON/未来/回填批次不得成为基准",
+      "source": "评审 round 1 iss-mx3iq8x3-57248f"
+    },
+    {
+      "id": "R6",
+      "text": "generate 组合层成功/失败两条路径有端到端用例",
+      "source": "评审 round 1 iss-mx3iq8yd-71337e"
+    },
+    {
+      "id": "R7",
+      "text": "vol_target 缩放必须在 binding/status 与报告中可见",
+      "source": "评审 round 1 iss-mx3irc0b-1c4dd7"
+    },
+    {
+      "id": "R8",
+      "text": "回填过滤用例必须有判别性（禁用过滤即变红）",
+      "source": "评审 round 2 iss-mx3jllbr-8678db"
+    },
+    {
+      "id": "R9",
+      "text": "换手基准来源显式化 ledger/missing/unavailable，异常留痕",
+      "source": "评审 round 2 iss-mx3jllcs-5c0658"
+    },
+    {
+      "id": "R10",
+      "text": "指数/市值取数的 ContractError 不得被静默降级，须 re-raise 并在 diagnostics 记录",
+      "source": "评审 round 3 iss-mx3k6qwh-4cbae4（P2）"
+    },
+    {
+      "id": "R11",
+      "text": "TopN 排序不变，组合层异常不阻断推荐主产物",
+      "source": "验收 4 + 既有约束"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/recommend.py",
+      "summary": "P2 修复：_index_returns 与 _market_caps 先 `except ContractError: raise`，再捕获其余异常降级；契约漂移不再被静默吞掉，由 generate 组合层 try/except 记入 diagnostics failed",
+      "commit": "e74b994"
+    },
+    {
+      "path": "tests/test_research_semantics.py",
+      "summary": "新增 test_index_and_caps_contract_errors_are_not_swallowed（两条函数均 re-raise）与 test_generate_records_market_cap_contract_error（端到端 diagnostics 含 ContractError/MarketCap，推荐仍产出）；PortfolioLayerTests 40→42",
+      "commit": "e74b994"
+    },
+    {
+      "path": "astock/recommend.py",
+      "summary": "PR #73 合并提交（含第 2 轮 53430df 与第 3 轮 e74b994 全部修复）",
+      "commit": "061ac2d"
+    },
+    {
+      "path": "tests/test_research_semantics.py",
+      "summary": "第 2 轮：回填过滤判别性、台账 missing/unavailable 用例（40 例）",
+      "commit": "53430df"
+    }
+  ],
+  "tests": [
+    {
+      "command": "pytest tests/test_research_semantics.py::PortfolioLayerTests -q",
+      "result": "42 passed in 15.17s",
+      "passed": true,
+      "evidence": "42 passed, 1 warning in 15.17s（新增 2 条 ContractError 用例）"
+    },
+    {
+      "command": "pytest tests/test_research_semantics.py -q",
+      "result": "122 passed in 54.87s",
+      "passed": true,
+      "evidence": "模块全量"
+    },
+    {
+      "command": "pytest tests/test_recommend.py tests/test_research_semantics.py tests/test_scheduler_ledger.py tests/test_backfill_ledger_contract.py -q",
+      "result": "158 passed in 101.23s",
+      "passed": true,
+      "evidence": "相关全量（在 ruff 结构调整前，语义相同；目标与模块在最终代码上复跑）"
+    },
+    {
+      "command": "pytest tests -q -m \"not png\"",
+      "result": "1255 passed, 3 skipped, 6 deselected, 52 subtests in 268.86s",
+      "passed": true,
+      "evidence": "全量套件（最终代码仅测试 with 合并的 ruff 调整，目标/模块已复跑）"
+    },
+    {
+      "command": "ruff check astock tests",
+      "result": "All checks passed",
+      "passed": true,
+      "evidence": "最终代码复跑"
+    },
+    {
+      "command": "mypy astock app.py",
+      "result": "Success: no issues found in 47 source files",
+      "passed": true,
+      "evidence": "类型检查"
+    },
+    {
+      "command": "gh pr checks 73 --watch",
+      "result": "test pass 5m1s; png-export pass 1m15s",
+      "passed": true,
+      "evidence": "PR run 46478300979"
+    },
+    {
+      "command": "gh run view 46479251558",
+      "result": "success（test + png-export 均 success）",
+      "passed": true,
+      "evidence": "main merge commit 061ac2d CI"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "github",
+      "reason": "推送分支、等待 CI、合并 PR #73",
+      "status": "granted"
+    }
+  ],
+  "delivery": {
+    "branch": "main",
+    "commit": "061ac2da47b99b9af8db3b46a7be003d9f872a92",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/73",
+    "ci": "PR run 46478300979（test success 5m1s, png-export success 1m15s）；main run 46479251558（success，test + png-export）",
+    "merge": "已合并（PR #73，merge commit 061ac2d，2026-11-30T17:58:48Z）",
+    "status": "merged"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261201-026",
+  "next": "任务已交付并合并，无需继续开发。后续如需跟踪组合层增强（如风险模型/多基准/成本校准），另开计划项。",
+  "createdAt": "2026-11-30T18:02:51.713Z",
+  "markdownPath": ".devloop/handoffs/ho-20261201-028.md"
+}

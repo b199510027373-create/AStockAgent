@@ -2,7 +2,7 @@
   "id": "plan-20261128-003",
   "title": "产品组合层：波动率目标、约束与成本",
   "description": "P1 组合层：在推荐结果之上做波动率目标、行业/市值/beta 约束、单票上限、换手与成本控制；先做约束型组合，不做均值方差/风险平价优化器。与论文 003/005 协调：使用同一 panel/因子，不重跑论文实证。",
-  "status": "in_review",
+  "status": "done",
   "priority": "P1",
   "milestone": "ms-product",
   "owner": "human",
@@ -24,9 +24,9 @@
     "plan-20261128-002"
   ],
   "links": {
-    "ci": "46475664663 (test success 3m55s, png-export success 1m5s)",
-    "commit": "53430df",
-    "delivery_handoff": "ho-20261201-026",
+    "ci": "PR 46478300979 (test success 5m1s, png-export success 1m15s); main 46479251558 (success)",
+    "commit": "061ac2da47b99b9af8db3b46a7be003d9f872a92",
+    "delivery_handoff": "ho-20261201-028",
     "docs": [
       "D:\\毕业论文\\论文需要\\M1_合成诊断缩小版交付说明_v3.md"
     ],
@@ -37,21 +37,21 @@
       "tests/test_research_semantics.py"
     ],
     "handoff": "docs/AStockAgent_thesis_product_handoff_v1.md",
-    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/73",
-    "review": "rev-20261201-002 (round 2 fixes submitted, awaiting round 3)",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/73 (merged)",
+    "review": "rev-20261201-002 (round 3 approve; openP0=0 openP1=0; P2 fixed in e74b994)",
     "sync_check": "tools/check_thesis_sync.py",
     "test": [
-      "pytest tests/test_research_semantics.py::PortfolioLayerTests -q → 40 passed（11.23s）",
-      "判别性验证：临时禁用回填过滤两行 → test_turnover_basis_ignores_future_and_backfilled_runs 失败（rec_20260150T000000_backfill），恢复后 40 passed",
-      "pytest tests/test_research_semantics.py -q → 120 passed（68.54s）",
-      "pytest tests/test_recommend.py tests/test_research_semantics.py tests/test_scheduler_ledger.py tests/test_backfill_ledger_contract.py -q → 156 passed（82.81s）",
-      "pytest tests -q -m \"not png\" → 1253 passed, 3 skipped, 6 deselected, 52 subtests（248.58s）",
+      "pytest tests/test_research_semantics.py::PortfolioLayerTests -q → 42 passed（15.17s）",
+      "pytest tests/test_research_semantics.py -q → 122 passed（54.87s）",
+      "pytest tests/test_recommend.py tests/test_research_semantics.py tests/test_scheduler_ledger.py tests/test_backfill_ledger_contract.py -q → 158 passed（101.23s）",
+      "pytest tests -q -m \"not png\" → 1255 passed, 3 skipped, 6 deselected, 52 subtests（268.86s）",
       "ruff check astock tests → All checks passed",
       "mypy astock app.py → Success: no issues in 47 source files",
-      "PR #73 CI run 46475664663 → test success 3m55s, png-export success 1m5s"
+      "PR #73 CI 46478300979 → test success 5m1s, png-export success 1m15s",
+      "main CI 46479251558（061ac2d）→ success"
     ]
   },
   "createdAt": "2026-11-27T20:47:20.415Z",
-  "updatedAt": "2026-11-30T17:43:27.058Z",
+  "updatedAt": "2026-11-30T18:02:54.970Z",
   "devSessionId": "session-d95a0ebd-76c3-4448-8161-a0089c7225a7"
 }
