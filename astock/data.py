@@ -639,8 +639,12 @@ def _end_confirmed(meta: Mapping[str, Any], last_bar: Any, end_eff: Any) -> bool
     requested_end = _parse_timestamp(meta.get("end"))
     if requested_end is None or requested_end.normalize() < end_eff:
         return False
-    recheck_day = _last_open_or(_today(), _today())
     checked = _parse_timestamp(meta.get("end_checked_on"))
+    # 若已按 ``end_eff`` 确认过，不必为了计算复核日再碰交易日历（周末/节假日
+    # 以及无 token 的测试环境都不应触发全局客户端）。
+    if checked is not None and checked.normalize() >= end_eff:
+        return True
+    recheck_day = _last_open_or(_today(), _today())
     if checked is not None and checked.normalize() >= recheck_day:
         return True
     if not _fetched_after_settle(meta, end_eff):

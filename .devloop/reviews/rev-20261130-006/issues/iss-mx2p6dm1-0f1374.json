@@ -1,0 +1,16 @@
+{
+  "id": "iss-mx2p6dm1-0f1374",
+  "threadId": "rev-20261130-006",
+  "roundNo": 1,
+  "severity": "P1",
+  "category": "evidence",
+  "file": "docs/AStockAgent_development_status_2026-11-08.md",
+  "lines": "142-145",
+  "title": "全量测试证据与验收 #5「全绿」不符：记录为 2 failed + 1 deselected，且当前 HEAD 没有复跑证据",
+  "evidence": "planItem.links.test 记录的全量命令是 `pytest tests -q --deselect tests/test_ci_quality_gates.py::test_mypy_exclude_matches_frozen_ui_whitelist`，结果为 2 failed, 1205 passed, 3 skipped, 1 deselected；两个失败是 test_ci_quality_gates 的 docs baseline（46 vs 45）与 frozen whitelist 计数。验收 #5 要求「目标测试 + 相关全量测试 + mypy/ruff 全绿」，而交付证据本身是红的，并且通过 deselect 掉一个质量门禁测试来得到「接近绿」的结果。当前 HEAD 53b6069 上 docs/.coveragerc 已对齐（13773/2489=81.93%、13773/2493=81.90%、47 files），mypy 白名单非 UI 模块数 46 与 EXPECTED_CHECKED_MODULES 一致，说明这两个失败很可能已在 6b9dc0e/d0b38b8 修掉，但仓库内没有 53b6069 的全量运行记录（.tmp-run-full*.txt 均为 956/961 passed 的过期日志），无法复核「全绿」。",
+  "suggestion": "在最终提交（53b6069 或后续）上不带 --deselect 重跑 `pytest tests -q`，把命令与完整结果（failed/passed/skipped 数）写进 planItem.links.test 与 handoff；若 test_ci_quality_gates 仍有失败，需在 base 提交 d88b1ef 上复现并证明是既有问题，同时在计划项里显式记录豁免/另立计划项，而不是 deselect 掉门禁测试。只有该记录为 0 failed（或经明确豁免）时才算满足验收 #5。",
+  "confidence": 0.8,
+  "status": "open",
+  "feedback": null,
+  "createdAt": "2026-11-30T03:17:27.529Z"
+}

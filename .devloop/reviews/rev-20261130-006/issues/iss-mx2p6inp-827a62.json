@@ -1,0 +1,16 @@
+{
+  "id": "iss-mx2p6inp-827a62",
+  "threadId": "rev-20261130-006",
+  "roundNo": 1,
+  "severity": "P2",
+  "category": "evidence",
+  "file": ".bench_tmp_script.py",
+  "lines": "56-63",
+  "title": "性能验收引用的 .bench_tmp_quick.py 不在仓库，前后数值不可复现",
+  "evidence": "planItem.links.test 记录的性能命令是 `python .bench_tmp_quick.py`（min of 3），但仓库里没有该文件；未跟踪的 .bench_tmp_script.py 用的是 `repeat: int = 2`（56-63 行），且其面板/挖空参数与记录一致但脚本本身未入库。也就是说 12.569s→0.767s / 8.517s→0.657s 这组验收 #3 的前后数值无法从仓库按记录的命令复现，只能依赖开发会话里的临时文件。",
+  "suggestion": "把基准脚本提交到仓库（例如 tools/bench_compute_ic.py，写死 seed 20261130 的面板构造、repeat=3、before/after 两种实现或至少记录 oracle 版本），在 links.test 里改成可复现的仓库内命令；若不想入库，则在验收记录里明确标注「数值来自会话临时脚本、不可复现」，并给出脚本内容摘要，避免后续评审把 0.767s 当成可复核证据。",
+  "confidence": 0.7,
+  "status": "open",
+  "feedback": null,
+  "createdAt": "2026-11-30T03:17:34.069Z"
+}

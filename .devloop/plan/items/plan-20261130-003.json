@@ -2,7 +2,7 @@
   "id": "plan-20261130-003",
   "title": "compute_ic 批量中性化与分位/单次 groupby 优化",
   "description": "profile 显示 UI 默认 neutralize=True 时 compute_ic 10.8–13.3s，其中 _neutralize 6.22s（48%）：每个“日期×因子”重复构建设计矩阵并 lstsq（1463 次）。实现：按 (date, row-mask) 分组，同一掩码共享行业/规模设计矩阵，多列 RHS 一次 lstsq；禁止 11 因子共用共同样本（会改变逐因子样本）。同时把 11 次 groupby 合成一次、dropna 掩码复用；分位用 numpy（rank + np.quantile/np.bincount）绕开 pd.qcut + 小 groupby，并保留 Q1–Q5、Q5-Q1、单调性输出。目标默认 11–13s→约 5.5–7s（中性化省 3–4s + 分位/单次 groupby 省 2–3s），并保持 IC/分位/t/p 数值等价。",
-  "status": "in_review",
+  "status": "changes_requested",
   "priority": "P1",
   "milestone": "ms-quality",
   "owner": "human",
@@ -49,6 +49,6 @@
     ]
   },
   "createdAt": "2026-11-29T17:43:41.726Z",
-  "updatedAt": "2026-11-30T02:13:49.027Z",
+  "updatedAt": "2026-11-30T03:17:41.479Z",
   "devSessionId": "session-c6a885d9-e811-4225-9f2b-35dcd552bc93"
 }
