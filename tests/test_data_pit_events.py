@@ -1112,6 +1112,193 @@ class DailyDatasetTests(unittest.TestCase):
         self.assertNotEqual(meta["build"], first_build)
         self.assertEqual(len(out), len(self.CODES) * 6)
 
+    def test_late_bar_after_settle_is_refetched_next_day_once(self):
+        """17:00 已确认无 bar，次日 08:00 数据源补发昨日 K 线时必须重拉一次。"""
+        self.daily, self.factors = _universe_frames(self.CODES, days=7)
+        with self.env():
+            # 模拟昨日收盘后：缓存请求到 01-10，但行情只到 01-09。
+            self.seed(end="2025-01-09")
+            for code in self.CODES:
+                _, meta_path = data._cache_paths(code, "qfq")
+                cache_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                cache_meta.update(
+                    {
+                        "end": "20250110",
+                        "fetched_at": "2025-01-10",
+                        "fetched_at_ts": "2025-01-10T17:00:00",
+                    }
+                )
+                meta_path.write_text(json.dumps(cache_meta, ensure_ascii=False), encoding="utf-8")
+            data._DAILY_MEM.clear()
+            with patch.object(data, "_fetch_daily", side_effect=AssertionError("当天已确认无 bar")):
+                self.scan(end="2025-01-10")
+            self.assertTrue(data.dataset_status("qfq")["usable"])
+
+            # 次日 08:00：数据源已补发 01-10 的 bar，必须复核并补抓。
+            client = FakeUniverseClient(self.daily, self.factors)
+            with (
+                patch.object(data, "_today", return_value=pd.Timestamp("2025-01-13")),
+                patch.object(data, "_now", return_value=pd.Timestamp("2025-01-13 08:00")),
+                patch.object(data, "last_completed_trade_date", return_value=pd.Timestamp("2025-01-10")),
+                patch.object(data, "get_client", return_value=client),
+                patch.object(data, "load_daily", wraps=data.load_daily) as load_spy,
+            ):
+                out = self.scan(start=self.START, end="2025-01-13")
+                refetched = [call.args[0] for call in load_spy.call_args_list]
+            status = data.dataset_status("qfq")
+            self.assertEqual(sorted(refetched), sorted(self.CODES))
+            self.assertEqual(len(out), len(self.CODES) * 7)
+            self.assertEqual(pd.Timestamp(out["trade_date"].max()), pd.Timestamp("2025-01-10"))
+            self.assertTrue(status["usable"])
+
+            # 同日复核成功后不再重复联网。
+            with (
+                patch.object(data, "_today", return_value=pd.Timestamp("2025-01-13")),
+                patch.object(data, "_now", return_value=pd.Timestamp("2025-01-13 09:00")),
+                patch.object(data, "last_completed_trade_date", return_value=pd.Timestamp("2025-01-10")),
+                patch.object(data, "load_daily", side_effect=AssertionError("同日不应再次补抓")),
+                patch.object(data, "build_daily_dataset", side_effect=AssertionError("同日不应再重建")),
+                patch.object(data, "_fetch_daily", side_effect=AssertionError("同日不应再联网")),
+            ):
+                again = self.scan(start=self.START, end="2025-01-13")
+        self.assertEqual(len(again), len(self.CODES) * 7)
+
+    def test_suspended_no_bar_recheck_once_per_day(self):
+        """次日复核仍无 bar：记下 end_checked_on，当天后续扫描不再重复联网。"""
+        with self.env():
+            # 17:00 已确认 01-10 无 bar（行情只到 01-09）。
+            self.seed(end="2025-01-10")
+            self.scan(end="2025-01-10")
+            self.assertTrue(data.dataset_status("qfq")["usable"])
+
+            client = FakeUniverseClient(self.daily, self.factors)
+            with (
+                patch.object(data, "_today", return_value=pd.Timestamp("2025-01-13")),
+                patch.object(data, "_now", return_value=pd.Timestamp("2025-01-13 08:00")),
+                patch.object(data, "last_completed_trade_date", return_value=pd.Timestamp("2025-01-10")),
+                patch.object(data, "get_client", return_value=client),
+                patch.object(data, "load_daily", wraps=data.load_daily) as load_spy,
+            ):
+                out = self.scan(start=self.START, end="2025-01-13")
+                refetched = [call.args[0] for call in load_spy.call_args_list]
+            self.assertEqual(sorted(refetched), sorted(self.CODES))
+            self.assertEqual(pd.Timestamp(out["trade_date"].max()), pd.Timestamp("2025-01-09"))
+            self.assertTrue(data.dataset_status("qfq")["usable"])
+            for code in self.CODES:
+                _, meta_path = data._cache_paths(code, "qfq")
+                self.assertEqual(
+                    json.loads(meta_path.read_text(encoding="utf-8")).get("end_checked_on"), "2025-01-13"
+                )
+
+            # 同日 09:00：已复核过，不再补抓/重建。
+            with (
+                patch.object(data, "_today", return_value=pd.Timestamp("2025-01-13")),
+                patch.object(data, "_now", return_value=pd.Timestamp("2025-01-13 09:00")),
+                patch.object(data, "last_completed_trade_date", return_value=pd.Timestamp("2025-01-10")),
+                patch.object(data, "load_daily", side_effect=AssertionError("同日不应再次补抓")),
+                patch.object(data, "build_daily_dataset", side_effect=AssertionError("同日不应再重建")),
+                patch.object(data, "_fetch_daily", side_effect=AssertionError("同日不应再联网")),
+            ):
+                again = self.scan(start=self.START, end="2025-01-13")
+        self.assertEqual(len(again), len(self.CODES) * 6)
+
+    def test_load_daily_reuses_across_day_when_cache_covers_completed_end(self):
+        """load_daily 自身跨日复用：缓存已覆盖最近完成日时盘前零联网。"""
+        self.daily, self.factors = _universe_frames(self.CODES, days=7)
+        with self.env():
+            self.seed(end="2025-01-10")
+            before = {code: data._file_signature(data._cache_paths(code, "qfq")[0]) for code in self.CODES}
+            data._DAILY_MEM.clear()
+            client = FakeUniverseClient(self.daily, self.factors)
+            with (
+                patch.object(data, "_today", return_value=pd.Timestamp("2025-01-13")),
+                patch.object(data, "_now", return_value=pd.Timestamp("2025-01-13 01:00")),
+                patch.object(data, "last_completed_trade_date", return_value=pd.Timestamp("2025-01-10")),
+                patch.object(data, "get_client", return_value=client),
+                patch.object(data, "_fetch_daily", side_effect=AssertionError("盘前不应联网")),
+            ):
+                out = data.load_daily("000001.SZ", start=self.START, end="2025-01-13", adj="qfq")
+            after = {code: data._file_signature(data._cache_paths(code, "qfq")[0]) for code in self.CODES}
+        self.assertEqual(len(out), 7)
+        self.assertEqual(pd.Timestamp(out["trade_date"].max()), pd.Timestamp("2025-01-10"))
+        self.assertEqual(before, after)
+
+    def test_load_daily_refetches_when_base_factor_changed(self):
+        """逐股 meta 的复权基准被改写时，load_daily 必须绕过缓存重拉。"""
+        self.daily, self.factors = _universe_frames(self.CODES, days=7)
+        with self.env():
+            self.seed(end="2025-01-10")
+            _, meta_path = data._cache_paths("000001.SZ", "qfq")
+            cache_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            original_base = cache_meta["base_factor"]
+            cache_meta["base_factor"] = float(original_base) + 1.0
+            meta_path.write_text(json.dumps(cache_meta, ensure_ascii=False), encoding="utf-8")
+            data._DAILY_MEM.clear()
+            client = FakeUniverseClient(self.daily, self.factors)
+            with (
+                patch.object(data, "_today", return_value=pd.Timestamp("2025-01-13")),
+                patch.object(data, "_now", return_value=pd.Timestamp("2025-01-13 01:00")),
+                patch.object(data, "last_completed_trade_date", return_value=pd.Timestamp("2025-01-10")),
+                patch.object(data, "get_client", return_value=client),
+                patch.object(data, "_fetch_daily", wraps=data._fetch_daily) as fetch_spy,
+            ):
+                out = data.load_daily("000001.SZ", start=self.START, end="2025-01-13", adj="qfq")
+            refreshed = json.loads(meta_path.read_text(encoding="utf-8"))
+        self.assertTrue(fetch_spy.called)
+        self.assertEqual(len(out), 7)
+        self.assertEqual(float(refreshed["base_factor"]), float(original_base))
+
+    def test_weekend_scan_reuses_friday_dataset(self):
+        """周六/周日首次扫描：end_eff 落回周五，零联网、零写盘。"""
+        self.daily, self.factors = _universe_frames(self.CODES, days=7)
+        with self.env():
+            self.seed(end="2025-01-10")
+            self.scan(end="2025-01-10")
+            before = {code: data._file_signature(data._cache_paths(code, "qfq")[0]) for code in self.CODES}
+            for day in ("2025-01-11", "2025-01-12"):
+                with self.subTest(day=day):
+                    with (
+                        patch.object(data, "_today", return_value=pd.Timestamp(day)),
+                        patch.object(data, "_now", return_value=pd.Timestamp(f"{day} 01:00")),
+                        patch.object(data, "last_completed_trade_date", return_value=pd.Timestamp("2025-01-10")),
+                        patch.object(data, "load_daily", side_effect=AssertionError("周末不应补抓")),
+                        patch.object(data, "build_daily_dataset", side_effect=AssertionError("周末不应重建")),
+                        patch.object(data, "_fetch_daily", side_effect=AssertionError("周末不应联网")),
+                    ):
+                        self.assertEqual(data._effective_end(day), pd.Timestamp("2025-01-10"))
+                        out = self.scan(start=self.START, end=day)
+                    self.assertEqual(len(out), len(self.CODES) * 7)
+                    self.assertEqual(pd.Timestamp(out["trade_date"].max()), pd.Timestamp("2025-01-10"))
+            after = {code: data._file_signature(data._cache_paths(code, "qfq")[0]) for code in self.CODES}
+        self.assertEqual(before, after)
+
+    def test_holiday_scan_reuses_previous_trading_day_dataset(self):
+        """节假日（01-29）首次扫描：end_eff 夹到 01-27，复用已落定数据集。"""
+        self.daily, self.factors = _universe_frames(self.CODES, days=18)
+        with self.env():
+            with (
+                patch.object(data, "_today", return_value=pd.Timestamp("2025-01-27")),
+                patch.object(data, "_now", return_value=pd.Timestamp("2025-01-27 17:00")),
+                patch.object(data, "last_completed_trade_date", return_value=pd.Timestamp("2025-01-27")),
+            ):
+                self.seed(end="2025-01-27")
+                self.scan(end="2025-01-27")
+            before = {code: data._file_signature(data._cache_paths(code, "qfq")[0]) for code in self.CODES}
+            with (
+                patch.object(data, "_today", return_value=pd.Timestamp("2025-01-29")),
+                patch.object(data, "_now", return_value=pd.Timestamp("2025-01-29 01:00")),
+                patch.object(data, "last_completed_trade_date", return_value=pd.Timestamp("2025-01-27")),
+                patch.object(data, "load_daily", side_effect=AssertionError("节假日不应补抓")),
+                patch.object(data, "build_daily_dataset", side_effect=AssertionError("节假日不应重建")),
+                patch.object(data, "_fetch_daily", side_effect=AssertionError("节假日不应联网")),
+            ):
+                self.assertEqual(data._effective_end("2025-01-29"), pd.Timestamp("2025-01-27"))
+                out = self.scan(start=self.START, end="2025-01-29")
+            after = {code: data._file_signature(data._cache_paths(code, "qfq")[0]) for code in self.CODES}
+        self.assertEqual(len(out), len(self.CODES) * 18)
+        self.assertEqual(pd.Timestamp(out["trade_date"].max()), pd.Timestamp("2025-01-27"))
+        self.assertEqual(before, after)
+
     def test_stale_end_gap_is_refetched_once_then_served_from_dataset(self):
         """旧缓存的活跃股补抓一次即入集：不能因为最后 bar 早于 end_eff 就永久缺席。"""
         stale = "600519.SH"
@@ -1365,7 +1552,7 @@ class DailyDatasetTests(unittest.TestCase):
     def test_transient_retry_recovery_rejoins_cross_section(self):
         """瞬时失败在 TTL 后重试成功：代码回到横截面并清掉缺口，之后不再重抓/重建。"""
         ghost = "300750.SZ"
-        fixed = pd.Timestamp("2025-01-10 09:30:00")
+        fixed = pd.Timestamp("2025-01-10 17:00:00")
         calls: list[str] = []
         real_load = data.load_daily
         self.daily, self.factors = _universe_frames((*self.CODES, ghost), days=6)
@@ -1932,6 +2119,20 @@ class DataDegradationTests(unittest.TestCase):
             stack.enter_context(patch.object(data, "_ADJ_MEM", {}))
             stack.enter_context(patch.object(data, "_MINUTE_MEM", {}))
             stack.enter_context(patch.object(data, "_today", side_effect=lambda: clock["today"]))
+            stack.enter_context(
+                patch.object(
+                    data,
+                    "_now",
+                    side_effect=lambda: clock["today"].normalize() + pd.Timedelta(hours=17),
+                )
+            )
+            stack.enter_context(
+                patch.object(
+                    data,
+                    "last_completed_trade_date",
+                    side_effect=lambda now=None: clock["today"].normalize(),
+                )
+            )
             stack.enter_context(
                 patch.object(data, "last_open_date", side_effect=lambda x: pd.Timestamp(x))
             )

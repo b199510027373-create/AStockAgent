@@ -361,8 +361,12 @@ def _cache_paths(ts_code: str, adj: str | None) -> tuple[Path, Path]:
 # 让数据集失效并按 ADR-011 的同一套规则重建，复权口径不回退。
 # --------------------------------------------------------------------------- #
 
-DATASET_VERSION = 1
-"""分区数据集布局版本；布局或 meta 语义变化时递增，旧数据集自动失效重建。"""
+DATASET_VERSION = 2
+"""分区数据集布局版本；布局或 meta 语义变化时递增，旧数据集自动失效重建。
+
+v2：复用门禁不再看 ``built_day``/``fetched_at==today``，改为按 ``end_eff``
+与逐 code ``end_confirmed``（缓存有 bar，或落定后确认停牌）判定。
+"""
 
 _DATASET_LOCK = threading.RLock()
 
@@ -409,6 +413,17 @@ UNFETCHABLE_PERMANENT = "permanent"
 UNFETCHABLE_TTL_ENV = "ASTOCK_UNFETCHABLE_TTL_SECONDS"
 DEFAULT_UNFETCHABLE_TTL_SECONDS = 1800.0
 """瞬时失败的默认 TTL（秒）：30 分钟内不重试，过期后同一交易日内允许再补抓一次。"""
+
+DAILY_SETTLE_ENV = "ASTOCK_DAILY_SETTLE_TIME"
+DEFAULT_DAILY_SETTLE_TIME = "16:40"
+"""日线数据「落定」时刻：晚于该时刻的补抓才被视为已包含当日收盘 bar。
+
+盘中（如 15:05）补抓时请求的 ``end`` 已经是当天，但数据源尚未产出当日 bar；
+若只看 ``meta.end >= end_eff`` 会把这种「请求覆盖、数据未到」的缓存误判为完整。
+落定时刻与调度器 close 时段对齐（``ASTOCK_RECOMMEND_TIME``，默认 16:40），
+可用 ``ASTOCK_DAILY_SETTLE_TIME`` 覆盖。早于该时刻的补抓不写入内存缓存，
+避免 15:05 的不完整结果在 16:00 被同一 ``(code, adj, start-end)`` 命中。
+"""
 
 SCAN_THREADS_ENV = "ASTOCK_SCAN_USE_THREADS"
 """分区数据集扫描的线程策略：``auto``（默认）/``serial``/``threads``。
@@ -486,6 +501,108 @@ def _parse_timestamp(value: Any) -> pd.Timestamp | None:
     if pd.isna(stamp):
         return None
     return stamp.tz_localize(None) if stamp.tz is not None else stamp
+
+
+def _daily_settle_clock() -> tuple[int, int]:
+    """日线落定时刻（时, 分）：``ASTOCK_DAILY_SETTLE_TIME`` → 调度 close 时刻 → 16:40。"""
+    raw = (
+        os.environ.get(DAILY_SETTLE_ENV)
+        or os.environ.get("ASTOCK_RECOMMEND_TIME")
+        or DEFAULT_DAILY_SETTLE_TIME
+    )
+    try:
+        hour_text, minute_text = str(raw).strip().split(":", 1)
+        hour, minute = int(hour_text), int(minute_text)
+    except (TypeError, ValueError):
+        hour, minute = 16, 40
+    return min(max(hour, 0), 23), min(max(minute, 0), 59)
+
+
+def _daily_settle_at(day: Any) -> pd.Timestamp:
+    """某个交易日的日线落定时刻（本地时区、与 :func:`_now` 同口径）。"""
+    hour, minute = _daily_settle_clock()
+    return pd.Timestamp(day).normalize() + pd.Timedelta(hours=hour, minutes=minute)
+
+
+def _effective_end(end: Any) -> pd.Timestamp:
+    """本次请求的有效截止交易日（数据集与逐股缓存共用同一口径）。
+
+    - 先落到 ``last_open_date(end)``（周末/节假日回退到最近开市日）；
+    - 仅当请求 ``end`` 是今天或未来时，才夹到 ``last_completed_trade_date``：
+      盘前/周末/节假日把「今天」当结束日会逼着缓存补抓一个尚未收盘的交易日，
+      而缓存其实已经覆盖最近完成日（2026-11-30 盘前 profile：76s → 预期 ~4s）。
+    - 显式历史区间（``end < today``）不受影响：回放/研究必须能按原区间取数。
+    """
+    end_ts = pd.Timestamp(end).normalize()
+    end_eff = pd.Timestamp(last_open_date(end_ts) or end_ts).normalize()
+    if end_ts < _today().normalize():
+        return end_eff
+    completed = last_completed_trade_date(_now())
+    if completed is None:
+        completed = last_open_date(_today())
+    if completed is not None:
+        completed = pd.Timestamp(completed).normalize()
+        if end_eff > completed:
+            end_eff = completed
+    return end_eff
+
+
+def _fetched_after_settle(meta: Mapping[str, Any], end_eff: Any) -> bool:
+    """逐股缓存的补抓时刻是否晚于 ``end_eff`` 的落定时刻。
+
+    优先用新版 ``fetched_at_ts``（ISO 秒级）；旧版 meta 只有日期形式的
+    ``fetched_at``，只有日期严格晚于 ``end_eff`` 时才能证明「已收盘后抓过」，
+    同日旧缓存按未落定处理（保守重拉一次，不猜时分秒）。
+    """
+    settle = _daily_settle_at(end_eff)
+    stamp = _parse_timestamp(meta.get("fetched_at_ts"))
+    if stamp is not None:
+        return stamp >= settle
+    fetched = _parse_timestamp(meta.get("fetched_at"))
+    if fetched is None:
+        return False
+    return fetched.normalize() > pd.Timestamp(end_eff).normalize()
+
+
+def _confirmation_day(meta: Mapping[str, Any]) -> pd.Timestamp | None:
+    """缓存「落定后确认无 bar」的日期；旧版 meta 用 ``fetched_at`` 日期兜底。"""
+    stamp = _parse_timestamp(meta.get("fetched_at_ts"))
+    if stamp is not None:
+        return stamp.normalize()
+    fetched = _parse_timestamp(meta.get("fetched_at"))
+    if fetched is not None:
+        return fetched.normalize()
+    return None
+
+
+def _end_confirmed(meta: Mapping[str, Any], last_bar: Any, end_eff: Any) -> bool:
+    """缓存是否已「确认覆盖」``end_eff``。
+
+    - 缓存里有 ``end_eff`` 及之后的 bar：直接确认；
+    - 末行早于 ``end_eff``：只有缓存确实是按 ``meta.end >= end_eff`` 请求、
+      且补抓发生在 ``end_eff`` 落定之后，才能确认「该股当天就是没有 bar」
+      （停牌/退市/未上市），否则只是数据还没到，必须重拉。
+    - 落定后的「无 bar」确认只在确认当天有效：数据源可能晚于落定时刻才发布
+      K 线，下一交易日首次扫描必须复核一次。复核后仍无 bar 时写入
+      ``end_checked_on``，当天后续扫描不再重复请求（停牌股不反复联网）。
+    """
+    end_eff = pd.Timestamp(end_eff).normalize()
+    if last_bar is not None and pd.Timestamp(last_bar).normalize() >= end_eff:
+        return True
+    requested_end = _parse_timestamp(meta.get("end"))
+    if requested_end is None or requested_end.normalize() < end_eff:
+        return False
+    checked = _parse_timestamp(meta.get("end_checked_on"))
+    if checked is not None and checked.normalize() == _today().normalize():
+        return True
+    if not _fetched_after_settle(meta, end_eff):
+        return False
+    completed = last_completed_trade_date(_now())
+    horizon = pd.Timestamp(completed).normalize() if completed is not None else _today().normalize()
+    if end_eff >= horizon:
+        confirmed = _confirmation_day(meta)
+        return confirmed is not None and confirmed.normalize() >= _today().normalize()
+    return True
 
 
 def _unfetchable_ttl_seconds() -> float:
@@ -926,7 +1043,9 @@ def load_daily(
     - ``adj=None``：不复权（原始成交价），涨跌停/成交异常判断用。
     - 复权因子的 metadata 写在 ``df.attrs["adjustment"]``（adj/adj_base/adj_source）。
     - 本地 parquet 缓存，按代码/复权方式分文件
-    - 当天已更新过则直接用缓存；否则增量重拉
+    - 缓存覆盖请求区间、复权基准自证、且已确认 ``end_eff`` 时直接复用；
+      不再要求「今天抓过」——跨日盘前/周末/节假日不该为同一份已完成数据重复联网
+    - 只有「请求了今天/未来」才把 ``end_eff`` 夹到最近已完成交易日
     - 返回按 trade_date 升序、DatetimeIndex 之外的普通列
     - ``allow_degraded=False`` 时网络失败不回退旧缓存（数据集扫描/PIT 必须显式失败）
     """
@@ -937,7 +1056,7 @@ def load_daily(
 
     end = end or _fmt(_today())
     start = start or DEFAULT_START
-    end_eff = last_open_date(end) or pd.Timestamp(end)
+    end_eff = _effective_end(end)
     start_eff = pd.Timestamp(start)
 
     # 当前最近完成日的「无 bar 确认」只对确认当天有效；内存缓存必须按天失效，
@@ -972,13 +1091,30 @@ def load_daily(
                 source=f"load_daily 缓存({ts_code})",
             )
         if cached is not None and not cached.empty:
-            fetched_today = meta.get("fetched_at") == _today().strftime("%Y-%m-%d")
-            covers = cached["trade_date"].min() <= start_eff and cached["trade_date"].max() >= end_eff
+            last_bar = pd.Timestamp(cached["trade_date"].max()).normalize()
+            # 复用条件：覆盖请求起点 + 已确认 end_eff（有 bar，或落定后确认停牌）
+            # + 复权基准自证。不再看 fetched_at==today：缓存没变就不该跨日重拉。
+            covers = cached["trade_date"].min() <= start_eff and _end_confirmed(meta, last_bar, end_eff)
             # 缓存 meta 的 base_factor 与数据不一致即失效（ADR-008 §5），
             # 否则会把按旧基准计算的价格继续当作 qfq/hfq 返回。
             # qfq 还要按请求 end_eff 取基准行，避免命中缓存后基准随缓存窗口漂移。
-            cache_ok = fetched_today and covers and _cache_base_valid(meta, cached, adj, end_eff=end_eff)
+            cache_ok = covers and _cache_base_valid(meta, cached, adj, end_eff=end_eff)
 
+    # 旧缓存若已在落定后确认「end_eff 当天没有 bar」，本次重拉是对上一交易日
+    # 缺口的复核：复核后仍无 bar 就记下 end_checked_on，当天不再反复联网。
+    stale_no_bar = False
+    if not cache_ok and cached is not None and not cached.empty:
+        cached_last = pd.Timestamp(cached["trade_date"].max()).normalize()
+        requested_end = _parse_timestamp(meta.get("end"))
+        checked_before = _parse_timestamp(meta.get("end_checked_on"))
+        stale_no_bar = (
+            cached_last < end_eff
+            and requested_end is not None
+            and requested_end.normalize() >= end_eff
+            and (_fetched_after_settle(meta, end_eff) or checked_before is not None)
+        )
+
+    fresh_meta: dict[str, Any] | None = None
     source_key = f"daily:{_adj_key(adj)}"
     if cache_ok and cached is not None:
         result = cached[(cached["trade_date"] >= start_eff) & (cached["trade_date"] <= pd.Timestamp(end))].copy()
@@ -1026,21 +1162,33 @@ def load_daily(
             _atomic_parquet(result, path)
             fresh = dict(result.attrs.get("adjustment") or {})
             adjust_meta = _adjustment_meta(adj, fresh.get("base_factor"), fresh.get("adj_base"))
+            fresh_meta = {
+                "ts_code": ts_code,
+                "adj": adj,
+                "base_factor": adjust_meta["base_factor"],
+                "adj_base": adjust_meta["adj_base"],
+                "adj_source": "daily",
+                "start": _fmt(start_eff),
+                "end": _fmt(end_eff),
+                "rows": len(result),
+                "fetched_at": _today().strftime("%Y-%m-%d"),
+                # 秒级补抓时刻：区分「盘中请求了今天」与「收盘后确实没有当日 bar」。
+                # 旧字段 fetched_at 的日期语义保持不变（ADR-011 向后兼容）。
+                "fetched_at_ts": _now().isoformat(timespec="seconds"),
+            }
+            if stale_no_bar:
+                result_last = pd.Timestamp(result["trade_date"].max()).normalize()
+                completed = last_completed_trade_date(_now())
+                horizon = (
+                    pd.Timestamp(completed).normalize()
+                    if completed is not None
+                    else _today().normalize()
+                )
+                if result_last < end_eff and end_eff >= horizon:
+                    # 复核仍无 bar：当天后续扫描视为已确认，不重复请求；下一交易日会再复核。
+                    fresh_meta["end_checked_on"] = _today().strftime("%Y-%m-%d")
             _atomic_text(
-                json.dumps(
-                    {
-                        "ts_code": ts_code,
-                        "adj": adj,
-                        "base_factor": adjust_meta["base_factor"],
-                        "adj_base": adjust_meta["adj_base"],
-                        "adj_source": "daily",
-                        "start": _fmt(start_eff),
-                        "end": _fmt(end_eff),
-                        "rows": len(result),
-                        "fetched_at": _today().strftime("%Y-%m-%d"),
-                    },
-                    ensure_ascii=False,
-                ),
+                json.dumps(fresh_meta, ensure_ascii=False),
                 meta_path,
             )
             _clear_degraded(source_key)
@@ -1060,7 +1208,18 @@ def load_daily(
     )
     result.attrs.update(degraded_attrs)
     result.attrs["adjustment"] = adjust_meta
-    if not result.attrs.get("degraded"):
+    # 只有「确认覆盖 end_eff」的结果才进内存缓存：15:05 抓到的「请求了今天、
+    # 但当日 bar 还没出」的结果若被记住，16:00 同一 start-end 会直接命中旧内存，
+    # 绕过上面的磁盘新鲜度判定。
+    memory_ok = cache_ok or (
+        fresh_meta is not None
+        and _end_confirmed(
+            fresh_meta,
+            pd.Timestamp(result["trade_date"].max()) if not result.empty else None,
+            end_eff,
+        )
+    )
+    if memory_ok and not result.attrs.get("degraded"):
         _cache_put(_DAILY_MEM, mem_key, result)
     return result.copy()
 
@@ -1107,7 +1266,7 @@ def build_daily_dataset(
     adj = _normalize_adj(adj)
     start_eff = pd.Timestamp(start or DEFAULT_START).normalize()
     end_ts = pd.Timestamp(end or _fmt(_today())).normalize()
-    end_eff = pd.Timestamp(last_open_date(end_ts) or end_ts).normalize()
+    end_eff = _effective_end(end_ts)
     today = _today().strftime("%Y-%m-%d")
     code_list = _normalize_codes(codes) if codes is not None else _iter_cache_codes(adj)
     failed = _unfetchable_entries(unfetchable)
@@ -1153,34 +1312,34 @@ def build_daily_dataset(
             continue
         window = cached[(cached["trade_date"] >= start_eff) & (cached["trade_date"] <= end_eff)]
         last_bar = pd.Timestamp(cached["trade_date"].max()).normalize()
-        fetched_today = meta.get("fetched_at") == today
-        # 缓存是否就是按本次 ``end_eff`` 拉的那一份（ADR-011）。是的话，``last_bar``
-        # 早于 ``end_eff`` 只能说明该股在区间末尾没有 bar（停牌/退市/未上市），历史
-        # 行照常入集；否则缓存确实缺了 end_eff 之后的数据，交给 load_daily 重拉。
-        requested_end = pd.Timestamp(meta["end"]).normalize() if meta.get("end") else None
-        fresh_for_end = bool(fetched_today and requested_end is not None and requested_end >= end_eff)
+        # 缓存是否已「确认覆盖 end_eff」：有当日 bar，或请求过 end_eff 且补抓发生在
+        # 该日数据落定之后（停牌/退市/未上市）。不再用 fetched_at==today：跨日盘前
+        # 复用同一份已落定缓存，不能因为「不是今天抓的」就整池重拉。
+        end_confirmed = _end_confirmed(meta, last_bar, end_eff)
         if window.empty:
-            # 「区间内没有行」只有在缓存确实按本次 end_eff 拉过时才算已知缺口（重拉
-            # 也修不好）；缓存停在更早日期时说明请求窗口整个落在缓存之后，必须记
-            # stale_end 让 scan_daily 补抓一次，否则会静默返回空帧（与 load_daily 不一致）。
-            reason = "no_rows_in_window" if fresh_for_end else "stale_end"
+            # 「区间内没有行」只有在缓存确实确认覆盖 end_eff 时才算已知缺口（重拉
+            # 也修不好）；缓存停在更早日期、或盘中抓的还没落定（15:05 请求今天），
+            # 必须记 stale_end 让 scan_daily 补抓一次，否则会静默返回空帧。
+            reason = "no_rows_in_window" if end_confirmed else "stale_end"
             skipped[code] = reason
             excluded[code] = {
                 **signature,
                 "reason": reason,
                 "fetched_at": meta.get("fetched_at"),
                 "last_bar": last_bar.strftime("%Y%m%d"),
+                "end_confirmed": end_confirmed,
             }
             continue
-        if last_bar < end_eff and not fresh_for_end:
-            # 缓存没覆盖 end_eff（例如昨日缓存）：不拿旧数据冒充当日可用，
-            # 记为已知缺口让 scan 复用数据集，而不是每次扫描都重建+联网重拉。
+        if last_bar < end_eff and not end_confirmed:
+            # 缓存没确认覆盖 end_eff（例如昨日缓存、盘中未落定）：不拿旧数据冒充
+            # 当日可用，记为 stale_end 让 scan 针对该 code 补抓一次。
             skipped[code] = "stale_end"
             excluded[code] = {
                 **signature,
                 "reason": "stale_end",
                 "fetched_at": meta.get("fetched_at"),
                 "last_bar": last_bar.strftime("%Y%m%d"),
+                "end_confirmed": False,
             }
             continue
         frames.append(window)
@@ -1194,6 +1353,7 @@ def build_daily_dataset(
             "last_date": pd.Timestamp(window["trade_date"].max()).strftime("%Y%m%d"),
             "last_bar": last_bar.strftime("%Y%m%d"),
             "stale_end": bool(last_bar < end_eff),
+            "end_confirmed": end_confirmed,
         }
 
     summary: dict[str, Any] = {
@@ -1206,6 +1366,7 @@ def build_daily_dataset(
         "requested_start": _fmt(start_eff),
         "built_at": None,
         "built_day": today,
+        "end_confirmed": bool(included),
         "codes": included,
         "excluded": excluded,
         "rows": 0,
@@ -1260,18 +1421,22 @@ def _dataset_usable(
 ) -> bool:
     """数据集能否原样服务本次请求（不读逐股 parquet，只查 meta + 文件签名）。
 
-    判定与 ``load_daily`` 的 ``cache_ok`` 同源：必须是今天构建、逐个 code 的缓存
-    仍是构建时那一份（mtime/size 一致）且 ``fetched_at`` 为今天，复权基准按
-    请求 ``end_eff`` 自证过。任何一条不满足就重建，绝不用过期/错基准数据冒充。
+    判定与 ``load_daily`` 的 ``cache_ok`` 同源：数据集必须按同一 ``end_eff`` 构建、
+    逐个 code 的缓存仍是构建时那一份（mtime/size 一致）、且该 code 已确认覆盖
+    ``end_eff``（有 bar，或落定后确认停牌）；复权基准按请求 ``end_eff`` 自证过。
+    不再要求「今天构建 / 今天抓过」——盘前、周末、节假日复用昨日已落定的数据集，
+    只有出现新交易日（``end_eff`` 变化）或缓存被改写时才重建。
     """
     if not meta or meta.get("version") != DATASET_VERSION:
         return False
     if meta.get("adj") != _adj_key(adj) or not meta.get("build"):
         return False
-    if meta.get("built_day") != _today().strftime("%Y-%m-%d"):
-        return False
     try:
         if pd.Timestamp(meta["end_eff"]) != pd.Timestamp(end_eff):
+            return False
+        # 数据集实际末行覆盖 end_eff，或构建时已逐只确认「当天确实没有 bar」。
+        dataset_end = pd.Timestamp(meta["end"]).normalize() if meta.get("end") else None
+        if dataset_end is None or (dataset_end < pd.Timestamp(end_eff) and not meta.get("end_confirmed")):
             return False
         # 数据集覆盖到请求起点即可；请求更早时只要构建时就是按更早起点切的
         # （requested_start <= 请求 start_eff）也算可用——缓存里本来就没有更早的行，
@@ -1285,8 +1450,9 @@ def _dataset_usable(
     table = meta.get("codes") or {}
     # 已知缺口（缓存没覆盖 end_eff 的停牌/退市股、窗口内无行的代码、补抓失败的代码）
     # 不参与行数据，但只要逐股缓存没变就容忍——否则一只停牌股会让整个横截面每次
-    # 扫描都重建+联网。unfetchable 的跨日重试由上面的 built_day 闸门保证（不是今天
-    # 构建的整份 meta 作废）；attempted_at 只用于同日重建时携带缺口与 status 展示。
+    # 扫描都重建+联网。stale_end 缺口即便尚未确认也容忍数据集本身可用：scan_daily
+    # 不会把它当 known gap，仍会针对该 code 补抓一次；unfetchable 的跨日重试同理
+    # （_carry_unfetchable 只携带今天确认过的缺口）。
     known_gaps: dict[str, dict[str, Any]] = {}
     for code, record in (meta.get("excluded") or {}).items():
         if record.get("reason") not in USABLE_GAPS:
@@ -1295,11 +1461,13 @@ def _dataset_usable(
     wanted = _normalize_codes(codes) if codes is not None else None
     if wanted is not None and not set(wanted) <= (set(table) | set(known_gaps)):
         return False
-    today = _today().strftime("%Y-%m-%d")
     for code, record in table.items():
         if wanted is not None and code not in wanted:
             continue
-        if record.get("fetched_at") != today:
+        # 入集记录必须已确认 end_eff：有 bar 直接确认；停牌/退市则必须带
+        # end_confirmed（构建时按落定时刻判定），否则就是未落定的旧数据。
+        last_bar = pd.Timestamp(record.get("last_bar") or "19000101").normalize()
+        if last_bar < pd.Timestamp(end_eff) and not record.get("end_confirmed"):
             return False
         cache_meta = _read_meta(_cache_paths(code, adj)[1])
         # 逐股缓存 meta 的复权基准被改写（即使 parquet 签名没变）也必须重建：
@@ -1307,6 +1475,10 @@ def _dataset_usable(
         if cache_meta.get("base_factor") != record.get("base_factor"):
             return False
         if cache_meta.get("adj_base") != record.get("adj_base"):
+            return False
+        # end_confirmed 只是构建时刻的结论；数据源可能晚于落定才发 K 线，
+        # 因此每次复用都要按当前时点复核「无 bar 确认」是否仍成立。
+        if last_bar < pd.Timestamp(end_eff) and not _end_confirmed(cache_meta, last_bar, end_eff):
             return False
         signature = _file_signature(_cache_paths(code, adj)[0])
         if not signature:
@@ -1475,6 +1647,7 @@ def dataset_status(adj: str | None = "qfq") -> dict[str, Any]:
         "start": meta.get("start"),
         "end": meta.get("end"),
         "end_eff": meta.get("end_eff"),
+        "end_confirmed": meta.get("end_confirmed"),
         "codes": len(meta.get("codes") or {}),
         "rows": meta.get("rows"),
         # 已知缺口（停牌/退市/窗口内无行）：不参与行数据，但数据集仍可用，
@@ -1568,7 +1741,7 @@ def scan_daily(
     if gaps is not None:
         gaps.clear()
     start = start or DEFAULT_START
-    end_eff = pd.Timestamp(last_open_date(end) or pd.Timestamp(end)).normalize()
+    end_eff = _effective_end(end)
     start_eff = pd.Timestamp(start).normalize()
     requested = _normalize_codes(codes) if codes is not None else None
     if requested is not None and not requested:

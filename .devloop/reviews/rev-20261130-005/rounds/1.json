@@ -1,0 +1,19 @@
+{
+  "id": "rev-20261130-005-r1",
+  "threadId": "rev-20261130-005",
+  "roundNo": 1,
+  "scope": "full",
+  "scopeReason": "第 1 轮：全量代码",
+  "status": "completed",
+  "verdict": "request_changes",
+  "summary": "第 1 轮全量评审完成（针对 de83a06 的 astock/data.py + 两个测试文件，并核对 ADR-008/ADR-011、计划验收和 ho-20261130-032）。结论：request_changes（openP0=0，openP1=2，openP2=1）。\n\n必须由 plan-20261130-001 的开发者修复：\n1) P1 正确性：`_end_confirmed`/`_fetched_after_settle` 在 16:40 落定后把“无当日 bar”永久当成停牌；若数据源 16:40 后才发布当日 K 线，缓存/数据集到次日盘前仍复用，不会补抓，违反验收 #3。请按 issue iss-mx2k1usq-c0169f 二选一：增加“落定后无 bar 的代码在下一交易日首次扫描复核一次/接入停牌日历”，或明确修改验收 #3 的 SLA 并写文档；同时补“17:00 无 bar、次日 08:00 到达”的回归测试。\n2) P1 测试充分性：盘前测试把 `load_daily` 整体 patch 成 AssertionError，R2 的 load_daily 跨日复用没有直接测试；现有 load_daily 测试只用显式历史 end 且同一天。请按 iss-mx2k1xsx-9ef611 增加直接调用 `load_daily(start, end=今天)` 的盘前零网络测试，以及 base_factor 变化时必须重拉的断言。\n3) P2 提示：验收 #1 的周末/节假日仍用周一 + patch `last_completed_trade_date` 代替真实日历；建议按 iss-mx2k20g0-ff9d56 参数化周六/周日/节假日，验证 `_effective_end` 落在最近交易日且零网络、零写盘。\n\n验证与收口条件：开发者完成上述 P1（P2 可选但建议一并补）后，在最终提交上重跑 `tests/test_data_pit_events.py tests/test_data_time_semantics.py`、四文件相关全量测试以及 mypy/ruff，并把新命令/结果写入 links.test；随后进入下一轮复审。只有下一轮 openP0=0 且 openP1=0、verdict=approve 时，本计划才算完全解决。当前分支 HEAD 已前进到 e13c510（factors 性能改动，属于其他计划），不在本次 plan-20261130-001 的评审范围；本结论只针对 de83a06 的跨日缓存改动。GitHub 推送/PR/CI 因代理不可达暂缓，不作为本轮阻断项。",
+  "startedAt": "2026-11-30T00:48:45.657Z",
+  "finishedAt": "2026-11-30T00:54:13.403Z",
+  "rulesVersion": "v1.1",
+  "counts": {
+    "P0": 0,
+    "P1": 2,
+    "P2": 1,
+    "total": 3
+  }
+}

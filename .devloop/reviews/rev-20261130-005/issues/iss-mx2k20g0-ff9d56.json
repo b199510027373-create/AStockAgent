@@ -1,0 +1,16 @@
+{
+  "id": "iss-mx2k20g0-ff9d56",
+  "threadId": "rev-20261130-005",
+  "roundNo": 1,
+  "severity": "P2",
+  "category": "test",
+  "file": "tests/test_data_pit_events.py",
+  "lines": "924-951",
+  "title": "周末/节假日首次扫描仍缺真实日历回归，现有测试用周一 + patch 替代",
+  "evidence": "验收 #1 明确写了“盘前/周末/节假日”，但新增的盘前测试把 `_today` 固定在 2025-01-13（周一）并把 `last_completed_trade_date` 直接 patch 成 2025-01-10（tests/test_data_pit_events.py:934-936），没有让 `_effective_end` 走真实的周末/节假日日历分支；同测试只额外断言了 `_effective_end(\"2025-01-06\")` 这个显式历史日期（第 943 行）。也就是说，`last_completed_trade_date` 在周六/周日/节假日上的返回值、以及 `_effective_end(end=今天)` 对非交易日的夹取，都没有在本次目标测试中验证。若该函数在节假日边界出错，盘前零网络会退化成全量补抓，而现有测试仍会通过。",
+  "suggestion": "把盘前测试参数化或复制三份：`_today` 分别取周六（2025-01-11）、周日（2025-01-12）和春节/国庆节假日，使用真实交易日历或按日历返回 Friday 的 stub，调用 `scan_daily(start=..., end=今天)`，断言 `_effective_end` 落在最近交易日、`load_daily`/`build_daily_dataset`/`_fetch_daily` 均未调用、缓存与数据集签名不变。这样验收 #1 的三种时点各有直接证据。",
+  "confidence": 0.7,
+  "status": "open",
+  "feedback": null,
+  "createdAt": "2026-11-30T00:54:05.760Z"
+}
