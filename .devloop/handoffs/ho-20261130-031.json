@@ -1,0 +1,123 @@
+{
+  "id": "ho-20261130-031",
+  "role": "developer",
+  "kind": "initial",
+  "planItemId": "plan-20261130-002",
+  "threadId": null,
+  "sessionId": "",
+  "title": "short_history 诊断与截断缓存补抓/显式降级",
+  "summary": "按 profile 报告 §1.3 D / §6.2 落地短路防护：build_daily_dataset 不再只按窗口切行，而是校验缓存起点。cache_min > start_eff 且当天没有按 ≤start_eff 起点真实请求验证过时，该 code 记 skipped=\"short_history\"、excluded 里带 code/cache_start/requested_start/gap_days（诊断可见）；scan_daily 的 missing 逻辑自然把它交给 load_daily(start=start_eff) 补抓，补抓成功且覆盖请求起点则回填完整窗口、诊断消失，失败或仍短则进 unfetchable/降级并在 short_history 里显式标注 dropped/degraded，绝不静默返回短面板。诊断经帧 attrs → load_daily_panel coverage[\"short_history\"] → run_factor_ic 覆盖度表「短历史」行、dataset_status 一路可见。新增 4 条 data 回归（截断缓存诊断、dataset_status、补抓成功回填、补抓失败显式丢弃）+ 1 条 factors 汇总测试。目标 4 passed / factors 8 passed / 相关全量 136 passed、ruff+mypy 全绿。",
+  "requirements": [
+    {
+      "id": "AC-1",
+      "text": "某只缓存 min > start_eff 时产生 short_history 诊断（含代码/缓存起点/请求起点）—— 已实现：build_daily_dataset 写 skipped[code]=\"short_history\"，excluded[code] 含 code/cache_start(fmt %Y%m%d)/requested_start/gap_days；dataset_status 暴露 short_history 与 short_history_codes，测试断言 000001.SZ / 20250107 / 20250102 / gap_days=3",
+      "source": "验收标准 1"
+    },
+    {
+      "id": "AC-2",
+      "text": "按策略补抓成功则返回完整窗口；补抓失败则显式降级并在 coverage 中可见，不静默当完整横截面 —— 已实现：scan_daily 经 load_daily(start=start_eff) 补抓，成功回填 6 行完整窗口且不留标记；失败走 unfetchable + short_history[code].status=dropped（带 reason），load_daily_panel coverage[\"dropped\"]/[\"short_history\"] 与 run_factor_ic 覆盖度表均可见",
+      "source": "验收标准 2"
+    },
+    {
+      "id": "AC-3",
+      "text": "截断缓存回归测试覆盖 build_daily_dataset + load_daily_panel/run_factor_ic —— tests/test_data_pit_events.py 4 例（含 truncate_cache helper）+ tests/test_factors_panel.py 1 例（coverage 穿透与「短历史」行）",
+      "source": "验收标准 3"
+    },
+    {
+      "id": "AC-4",
+      "text": "完整缓存路径行为与性能不回退；目标测试 + 相关全量测试 + mypy/ruff 全绿 —— 完整缓存时 cache_start<=start_eff，short 分支不触发，103→136 passed 无新增网络/写盘；ruff check astock tests 与 mypy astock app.py 全绿",
+      "source": "验收标准 4"
+    },
+    {
+      "id": "DESC",
+      "text": "profile 风险闭环：不改 _dataset_usable 的既有语义，而是在构建源头拒绝「未验证的短窗口」，避免旧短数据集被复用；当日真实请求验证过的短历史（新股/停牌）保留入集并标 short_history 显式降级而非丢弃",
+      "source": "任务描述 + 报告 §1.3 D / §6.2"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/data.py",
+      "summary": "新增 SHORT_HISTORY_GAP 常量并入 USABLE_GAPS；新增 _trading_gap_days、_short_history_records；build_daily_dataset 校验 cache_start 并写 skipped/excluded 诊断（当日已验证的短历史标 short_history 降级入集）；_finalize_scan 写 attrs[\"short_history\"]；scan_daily 补抓回填/失败降级并回填 meta；dataset_status、_panel_coverage、load_daily_panel 暴露 short_history",
+      "commit": "fc244bb"
+    },
+    {
+      "path": "astock/factors.py",
+      "summary": "coverage_frames 增「短历史」行（code/status/缓存起点/请求起点，>10 只截断）；run_factor_ic 的 coverage.update 不覆盖 short_history",
+      "commit": "fc244bb"
+    },
+    {
+      "path": "tests/test_data_pit_events.py",
+      "summary": "新增 truncate_cache helper 与 4 条回归：截断缓存诊断、dataset_status 待补抓、补抓成功回填完整窗口、补抓失败在 coverage 显式丢弃",
+      "commit": "fc244bb"
+    },
+    {
+      "path": "tests/test_factors_panel.py",
+      "summary": "新增 test_run_factor_ic_keeps_short_history_in_coverage：短历史穿透 run_factor_ic 汇总并在覆盖度表可见",
+      "commit": "fc244bb"
+    }
+  ],
+  "tests": [
+    {
+      "command": ".\\.venv\\Scripts\\python.exe -m pytest tests/test_data_pit_events.py -k \"short_history or truncated\" -x -q",
+      "result": "4 passed, 58 deselected (1.52s)",
+      "passed": true,
+      "evidence": "test_truncated_cache_is_flagged_short_history_by_build / test_dataset_status_reports_short_history_pending / test_truncated_cache_is_refetched_for_full_window / test_short_history_refetch_failure_is_explicit_in_coverage"
+    },
+    {
+      "command": ".\\.venv\\Scripts\\python.exe -m pytest tests/test_factors_panel.py -x -q",
+      "result": "8 passed (17.34s)",
+      "passed": true,
+      "evidence": "含新增 test_run_factor_ic_keeps_short_history_in_coverage"
+    },
+    {
+      "command": ".\\.venv\\Scripts\\python.exe -m pytest tests/test_data_pit_events.py tests/test_data_time_semantics.py tests/test_data_adj_caliber.py tests/test_factors_panel.py -q",
+      "result": "136 passed, 18 subtests passed (71.89s)",
+      "passed": true,
+      "evidence": "相关全量（缓存/时点/复权/因子面板）无回归"
+    },
+    {
+      "command": ".\\.venv\\Scripts\\python.exe -m ruff check astock tests",
+      "result": "All checks passed!",
+      "passed": true,
+      "evidence": "ci.yml Lint 步骤同命令（修复本任务引入的 RUF046：去掉多余 int()）"
+    },
+    {
+      "command": ".\\.venv\\Scripts\\python.exe -m mypy astock app.py",
+      "result": "Success: no issues found in 47 source files",
+      "passed": true,
+      "evidence": "ci.yml Lint 步骤同命令"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "提交到当前分支",
+      "reason": "工作区长期脏（多任务未提交改动），只暂存 astock/data.py、astock/factors.py、tests/test_data_pit_events.py、tests/test_factors_panel.py 四个文件；其中 data.py/factors.py 同时承载 plan-20261130-001 等前序未提交改动，提交信息已注明为快照",
+      "status": "granted"
+    },
+    {
+      "name": "push / 开 PR / CI",
+      "reason": "当前分支 feat/plan-20261128-005-agent-experience 落后 origin 13 个提交（含 PR #57 日线分区重构）、另有 6 个未推送提交，直接 push/PR 会混入无关改动，需由统筹会话先 rebase/整理分支",
+      "status": "blocked"
+    }
+  ],
+  "delivery": {
+    "branch": "feat/plan-20261128-005-agent-experience",
+    "commit": "fc244bb",
+    "pr": "",
+    "ci": "未运行远端 CI（分支落后 origin 13 个提交，暂不能推送）；本地 ruff check astock tests 与 mypy astock app.py 全绿，与 ci.yml Lint 步骤同命令",
+    "merge": "未合入",
+    "status": "branch-ready"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": null,
+  "next": "1) 评审：重点看 build_daily_dataset 的 short 判定（fetched_today + meta.start<=start_eff 作为「当日已验证」依据）是否会被 load_daily 的 meta.start 口径绕过，以及 scan_daily 重建后 meta 赋回是否影响 dataset_status 一致性；2) 分支整理：当前分支落后 origin 13 个提交且工作区仍有大量其他任务改动，需要统筹会话先 rebase/合并 origin 再 push 开 PR、跑 CI（PR 后用 update handoff 补 CI 证据）；3) 可选跟进：真实缓存目录（data/daily 等）跑一次 dataset_status 抽查 short_history，确认线上 000001.SZ 等 3 只 6 行缓存能被补抓；4) 若评审要求，可把 short_history 加入 profile 报告 §6.2 的验收对照与前端覆盖度展示说明",
+  "createdAt": "2026-11-30T00:37:57.784Z",
+  "markdownPath": ".devloop/handoffs/ho-20261130-031.md"
+}
