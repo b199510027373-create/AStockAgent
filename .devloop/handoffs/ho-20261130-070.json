@@ -1,0 +1,160 @@
+{
+  "id": "ho-20261130-070",
+  "role": "developer",
+  "kind": "update",
+  "planItemId": "plan-20261103-010",
+  "threadId": null,
+  "sessionId": "session-a15ffb8b-c568-44af-b5f4-9ebd4030e4ad",
+  "title": "事件分权重单点化与标注校准 · 修复 rev-20261130-008（1 P1 + 3 P2）",
+  "summary": "按 reviewer 交付 ho-20261130-064 / 线程 rev-20261130-008 修复 4 条问题：P1 校准 tie-break 改为显式固定等权 prior（calibrate_event_weights 新增 prior 参数，网格只读传入 prior，不再调用 event_scoring_config；5 折留出每折传同一 prior；新增 monkeypatch 回归测试）；P2 未知事件类型默认权重恢复 0.7 并在报告/params 披露；P2 docstring、目标函数说明与报告同分口径统一为“离固定等权先验更近”；P2 标注方法改 synthetic_labels_grid_search，run.params.calibration 新增 prior + label_protocol（单人、无 Kappa、151/153 规则可复现、c17/c36 人工覆盖、未与词典隔离），报告 §2/§6 与 CSV 同步披露。复跑目标/相关/全量测试、ruff、mypy 全部通过；复算选中配置、in-sample、5 折留出与排序对比，数值与修复前一致（权重未变），fold4 在新先验下选出 1.2/1.2/0.4/0.8，证明留出选择不再读取全样本常量。修复提交 ffa2fca 已推送 origin/feat/plan-20261128-005-agent-experience，等待 reviewer 复核。",
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "权重集中到 scoring.py 常量，并写入 run.params 可审计",
+      "source": "任务验收标准 #1 / 任务描述"
+    },
+    {
+      "id": "R2",
+      "text": "构造至少 100 条标注样本（正面/中性/负面），给出权重与 IC/准确率（本次按评审要求降级表述为“规则构造样本 + 2 条人工覆盖”的校准，不再宣称独立人工标注）",
+      "source": "任务验收标准 #2 / rev-20261130-008 P2 iss-mx3aom2p-ec08fd"
+    },
+    {
+      "id": "R3",
+      "text": "校准前后推荐排序变化有对比报告",
+      "source": "任务验收标准 #3 / 任务描述"
+    },
+    {
+      "id": "R4",
+      "text": "不改变 LLM 只解释的边界（scoring 不 import LLM，不改 action/confidence/排序）",
+      "source": "任务验收标准 #4 / ADR-009"
+    },
+    {
+      "id": "R5",
+      "text": "calibrate_event_weights 使用显式固定 prior（等权 + 评级 0.35 + 政策加分 0），全样本与留出折一致；禁止读取当前 EVENT_TYPE_WEIGHTS；补 monkeypatch event_scoring_config 不改变选择的回归测试；更新 CALIBRATION_HOLDOUT、报告 §3.1 与相关测试",
+      "source": "rev-20261130-008 P1 iss-mx3anqcq-6ca2c7"
+    },
+    {
+      "id": "R6",
+      "text": "未知事件类型默认权重恢复旧 events.py 的 0.7（或纳入网格/报告/run.params），并在报告表格披露、补未知类型测试",
+      "source": "rev-20261130-008 P2 iss-mx3antns-521b09"
+    },
+    {
+      "id": "R7",
+      "text": "docstring、实现与报告对 tie-break 口径统一（固定等权 prior），不得一边写等权一边按当前常量偏离排序",
+      "source": "rev-20261130-008 P2 iss-mx3aoe23-634d56"
+    },
+    {
+      "id": "R8",
+      "text": "报告 §6 与 event_scoring_params() 披露标注者数量、双人/Kappa、标签产生流程、是否与词典隔离；方法名改 synthetic_labels_grid_search，并把验收 #2 明确为构造样本校准",
+      "source": "rev-20261130-008 P2 iss-mx3aom2p-ec08fd"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/scoring.py",
+      "summary": "新增 CALIBRATION_PRIOR_TYPE_WEIGHTS/RATING_WEIGHT/POLICY_BONUS、CALIBRATION_METHOD、CALIBRATION_LABEL_PROTOCOL 与 calibration_prior_params()/_normalize_prior()；calibrate_event_weights 增加 prior 参数并显式构造 cfg，不再调用 event_scoring_config()；grouped_holdout_event_config 每折传固定 prior；event_scoring_params 增加 prior/label_protocol；EVENT_DEFAULT_TYPE_WEIGHT 恢复 0.7；docstring 说明构造标签与 LLM 边界",
+      "commit": "ffa2fcac57d5f97f08128956c05b86f679654fdd"
+    },
+    {
+      "path": "tests/test_research_semantics.py",
+      "summary": "新增 test_calibration_choice_ignores_current_constants、test_labels_are_rule_generated_with_documented_overrides、test_unknown_event_kind_uses_legacy_default_weight；run.params 快照补 method/prior/label_protocol/default_type_weight；top 配置/留出/CLI 测试补 prior 与 fold4 断言",
+      "commit": "ffa2fcac57d5f97f08128956c05b86f679654fdd"
+    },
+    {
+      "path": "docs/reports/event_scoring_calibration_20261128.md",
+      "summary": "标题与方法 blockquote 去掉“人工”；§1 补固定先验/标注协议/默认权重 0.7 行；§2 改“规则构造 + 人工覆盖”并披露 151/153；§3/§3.1 改固定 prior 口径与 fold4 证据；§5 追加 2026-11-30 修复后复跑结果；§6 首条改为标注协议限制",
+      "commit": "ffa2fcac57d5f97f08128956c05b86f679654fdd"
+    },
+    {
+      "path": "docs/calibration/event_labels_v1.csv",
+      "summary": "新增标注协议注释行（规则生成 151/153、c17/c36 人工覆盖、单人无 Kappa、未与词典隔离）",
+      "commit": "ffa2fcac57d5f97f08128956c05b86f679654fdd"
+    },
+    {
+      "path": ".devloop/plan/items/plan-20261103-010.json",
+      "summary": "状态 in_review、progress 95；links 增 fix_commit=ffa2fca；links.test 补 4 条 ffa2fca 复跑证据",
+      "commit": "ffa2fcac57d5f97f08128956c05b86f679654fdd"
+    },
+    {
+      "path": ".devloop/worklog/2026-11.jsonl",
+      "summary": "worklog log-1796051369322-cdb6df（dev，40min）记录本次评审修复（未提交：该文件含其他会话条目）",
+      "commit": ""
+    }
+  ],
+  "tests": [
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest tests/test_research_semantics.py -q --basetemp=.tmp-test/scoring-target-4",
+      "result": "109 passed, 1 warning (124.22s)",
+      "passed": true,
+      "evidence": "EventScoringCalibrationTests 全部通过，含新增先验独立性、标签来源、未知类型默认权重、fold4 不读常量断言"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest tests/test_research_semantics.py tests/test_contracts.py tests/test_recommend.py tests/test_data_pit_events.py tests/test_architecture_gate.py tests/test_ci_quality_gates.py -q",
+      "result": "324 passed, 6 subtests passed (159.22s)",
+      "passed": true,
+      "evidence": "相关六文件全量回归；契约测试 params.event_scoring 断言仍通过"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest tests -q -m \"not png\" --basetemp=.tmp-test/full-2",
+      "result": "1219 passed, 3 skipped, 6 deselected, 52 subtests passed (416.45s)",
+      "passed": true,
+      "evidence": "全量测试（排除 png 标记）无回归"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m ruff check astock tests",
+      "result": "All checks passed",
+      "passed": true,
+      "evidence": "ruff 0 issues"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m mypy astock app.py",
+      "result": "Success: no issues found in 47 source files",
+      "passed": true,
+      "evidence": "修复了此前 cfg/prior_weight_map 的 object 不可索引与 bool 迭代报错"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m astock.scoring --compare docs/calibration/ranking_comparison_v1.json",
+      "result": "real_batch rank_corr 0.8 / Top5 重叠 5；synthetic_10 rank_corr 0.8909 / Top5 重叠 4",
+      "passed": true,
+      "evidence": "与修复前及报告 §4 完全一致（权重未变，排序对比数值不变）"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m astock.scoring --now 2026-11-28",
+      "result": "选中配置 公告1.2/研报0.8/新闻0.4/政策0.6、评级0.35、政策加分0.0；in-sample 0.9869/0.9804/0.9750/0.9438/0.9647；5 折留出聚合 0.9869/0.9804/0.9750/0.9402/0.9647；fold4 选出 1.2/1.2/0.4/0.8（≠全样本常量），fold4 指标 0.9667/0.9000/0.8502",
+      "passed": true,
+      "evidence": "留出选择已与全样本常量解耦；CALIBRATION_HOLDOUT 冻结值无需改动"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "github-cli",
+      "reason": "推送修复分支与检查 CI 需要 gh/git 凭据，本机已登录",
+      "status": "granted"
+    },
+    {
+      "name": "python-venv",
+      "reason": "测试/类型检查需用仓库 .venv（PATH 中 python 为 Windows 存根不可用）",
+      "status": "granted"
+    }
+  ],
+  "delivery": {
+    "branch": "feat/plan-20261128-005-agent-experience",
+    "commit": "ffa2fcac57d5f97f08128956c05b86f679654fdd",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/55（原实现已 squash 合并 4ad80aa；本次修复提交在分支上，尚未开新 PR）",
+    "ci": "ffa2fca 推送未触发 GitHub Actions（分支推送且无 PR，gh run list --commit ffa2fca 为空）；本地全量 pytest/ruff/mypy 已通过",
+    "merge": "修复提交尚未合并；原 4ad80aa 已在 origin/main",
+    "status": "branch-ready"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261130-062",
+  "next": "请 reviewer 复核 rev-20261130-008 的 4 条问题是否关闭：重点看 scoring.py 的 calibrate_event_weights prior 参数与 grouped_holdout_event_config 每折固定 prior、报告 §3.1 fold4 证据、§6 标注协议与 run.params.calibration.prior/label_protocol；若通过，可将 plan-20261103-010 置 done 并合并该修复提交（或开 PR）；如需继续收敛，剩余风险是标签与打分词典同源、单标注者无 Kappa，建议后续独立双人标注或外部标注集。",
+  "createdAt": "2026-11-30T15:10:14.303Z",
+  "markdownPath": ".devloop/handoffs/ho-20261130-070.md"
+}

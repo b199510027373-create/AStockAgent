@@ -1,5 +1,6 @@
 # case_strength = 人工 case 级强度（-1..1），用于 case IC/聚合标签；默认取该 case 三条 item_strength 均值/3。
 # c46-c51 为人工整体判断覆盖：单条强信号不被两条中性 item 稀释，逐条理由见校准报告 §2。
+# 标注协议：item_label 由 astock/scoring.py 词表规则生成（151/153 与规则一致），c17/c36 为人工覆盖；单人标注、无 Kappa，未与打分词典隔离（详见报告 §6）。
 case_id,label,case_strength,item_label,kind,title,rating,strength
 c01,1,1.0,1,公告,公司发布业绩预告：上半年净利润预增60%以上,,3
 c01,1,1.0,1,研报,中报业绩超预期 维持买入评级,买入,3

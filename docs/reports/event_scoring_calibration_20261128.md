@@ -1,4 +1,4 @@
-# 事件分权重单点化与人工标注校准（2026-11-28）
+# 事件分权重单点化与标注校准（2026-11-28）
 
 - 计划项：`plan-20261103-010`
 - 版本：`event-score-v2-20261128`
@@ -7,12 +7,16 @@
   `astock/recommend.py` 通过 `event_scoring_params()` 把权重快照写入 `run.params`
 - 边界：不调用 LLM，不修改推荐动作/置信度，不把事件分当交易指令（ADR-009）
 
+> 方法名：`calibration.method = "synthetic_labels_grid_search"`。标注标签由
+> `astock/scoring.py` 的词表规则构造（153 条中 151 条可逐条复现），仅 `c17`/`c36`
+> 两条人工覆盖。因此本报告是“构造样本校准”，不是独立人工标注的泛化验证，见 §2/§6。
+
 ## 1. 单点化后的权重
 
 所有事件分只读取 `astock/scoring.py` 顶部常量。`run.params["event_scoring"]` 是同一组常量的
 JSON 快照，含 `version`、`type_weights`、`rating_weight`、`policy_bonus`、
 `time_decay_days`、`neutral_score`、`default_type_weight`、正负阈值，以及校准元数据
-（标注文件、样本数、案例数、方法、日期、`llm_used=false`）。校准元数据还包含
+（标注文件、样本数、案例数、方法、固定先验、标注协议、日期、`llm_used=false`）。校准元数据还包含
 `calibration.evaluation = "in_sample+5fold_grouped_holdout"` 与
 `calibration.holdout`（5 折、153 item、51 case 的留出指标），历史推荐保留当时写入的快照，
 不会被新常量覆盖。
@@ -20,6 +24,7 @@ JSON 快照，含 `version`、`type_weights`、`rating_weight`、`policy_bonus`�
 > 口径说明：§3 的“校准后”主表是在全部 153 条上选择并评估的 **in-sample** 指标；
 > `calibration.holdout` 与 §3.1 是 **按 case 分组的 5 折留出**指标，每折只在训练 case 上
 > 重新选权重，再在未参与选择的 case 上评估。两者必须分开引用，不能把 in-sample 当作泛化证据。
+> 选择时的同分 tie-break 先验固定为等权配置（§3），不读取当前生效常量。
 
 | 参数 | 校准前（legacy） | 校准后（当前常量） | 说明 |
 | --- | --- | --- | --- |
@@ -27,22 +32,26 @@ JSON 快照，含 `version`、`type_weights`、`rating_weight`、`policy_bonus`�
 | 研报权重 | 1.2 | **0.8** | 研报评级在标注中不可识别，按 tie-break 降权 |
 | 新闻权重 | 0.8 | **0.4** | 新闻噪声/价格重复报道多，降权 |
 | 政策权重 | 0.7 | **0.6** | 政策偏中性，降权 |
-| 研报评级权重 | 0.35 | **0.35** | 网格 0/0.35/0.7 同分，保留先验 |
+| 研报评级权重 | 0.35 | **0.35** | 网格 0/0.35/0.7 同分，保留固定先验 |
 | 政策加分 | +0.05 | **0.0** | 修复中性政策被推成正面 |
+| 默认类型权重 | 0.7 | 0.7 | 未知类型沿用 legacy 0.7；样本无未知类型，不进入网格 |
 | 时间衰减 | 45 天 | 45 天 | 样本内不可识别，固定 |
 | 中性分 | 50 | 50 | 不变 |
 | 正/负阈值 | 50/50 | 50/50 | 严格大于/小于才判正/负 |
 
-## 2. 人工标注样本
+## 2. 标注样本（规则构造 + 人工覆盖）
 
 - 153 条 item，51 个 case，每个 case 3 条（同一事件的多条证据）。
+- 标签来源：`item_label` 由 `astock/scoring.py` 的 `POSITIVE_WORDS`/`NEGATIVE_WORDS`
+  规则生成（`pos>neg → +1`、`neg>pos → -1`、否则 0），151/153 与规则逐条一致；仅两处人工覆盖：
+  `c17` 新闻“公司品牌影响力提升 机构关注度上升”（规则 0，人工 +1）、`c36` 政策
+  “央行开展逆回购操作”（规则 +1，人工 0）。标签与打分词典同源，见 §6 的循环性说明。
 - item 标签：正面 55、中性 50、负面 48。
 - case 标签：正面 22、中性 10、负面 19。
 - 类型分布：公告 59、新闻 59、研报 27、政策 8。
-- 样本覆盖正/中/负三类，并包含少量“人工标签与词典不一致”的噪声样本（如
-  `c17` 的“品牌影响力提升/机构关注度上升”不含词典词，`c36` 的“央行开展逆回购操作”
-  被 `回购` 子串误命中）。这些样本用于暴露词典边界，不为了刷高准确率而删除。
-- `case_strength` 是人工 case 级强度（-1..1），用于 case 聚合与 case IC。
+- 样本覆盖正/中/负三类，并保留上述两条“规则与人工不一致”的噪声样本用于暴露词典边界，
+  不为了刷高准确率而删除。
+- `case_strength` 是 case 级强度（-1..1），用于 case 聚合与 case IC。
   默认定义为 `label * Σ(item_strength) / 9`（等价于三条 item 强度均值再除以 3），
   保证“三条都同向”时 case 强度为 ±1；CSV 顶部两行 `#` 注释也写明了该定义。
 - 例外清单 `c46–c51` 是人工整体判断覆盖：这些 case 只有一条强信号、另外两条为中性，
@@ -65,8 +74,11 @@ JSON 快照，含 `version`、`type_weights`、`rating_weight`、`policy_bonus`�
 - 政策加分：0 / 0.05
 
 目标函数：`100 * item_accuracy + 20 * case_accuracy + case_IC - 0.002 * deviation`，
-其中 `deviation = Σ|type_weight - 1|` 抑制极端权重；同分时取离先验更近的配置。
-选中配置即当前 `astock/scoring.py` 常量。
+其中 `deviation = Σ|type_weight - 1|` 抑制极端权重；同分时取离**固定先验**更近的配置：
+`prior = {"公告": 1.0, "研报": 1.0, "新闻": 1.0, "政策": 1.0}`、评级 0.35、政策加分 0.0
+（`calibration_prior_params()`，同时写入 `run.params["event_scoring"]["calibration"]["prior"]`）。
+校准函数只接收显式 `prior` 参数，不读取当前 `EVENT_TYPE_WEIGHTS`；全样本与 5 折留出使用
+同一先验，避免把被验证的常量当成选择依据。选中配置即当前 `astock/scoring.py` 常量。
 
 | 指标 | 校准前 | 校准后 | 变化 |
 | --- | ---: | ---: | ---: |
@@ -89,9 +101,12 @@ JSON 快照，含 `version`、`type_weights`、`rating_weight`、`policy_bonus`�
 
 为了避免“同一批样本既选权重又报指标”，另做按 `case_id` 分组的 5 折交叉验证：
 每折把 51 个 case 按 case label 分层后轮转分折，**只在训练 case 上重新做 648 点网格选择**，
-再在未参与选择的 case 上同时计算 calibrated 与 legacy 指标。实现见
-`astock.scoring.grouped_holdout_event_config()`，结果同时写入
-`run.params["event_scoring"]["calibration"]["holdout"]`。
+再在未参与选择的 case 上同时计算 calibrated 与 legacy 指标。每折调用
+`calibrate_event_weights(..., prior=固定等权先验)`，先验不读取当前生效常量；因此留出折的选择
+不受“全样本已选常量”影响。作为可观测证据，fold4 在训练 case 上选出
+公告 1.2 / 研报 1.2 / 新闻 0.4 / 政策 0.8，与全样本常量（1.2 / 0.8 / 0.4 / 0.6）不同，
+但该折指标仍与 legacy 持平（见下表）。实现见 `astock.scoring.grouped_holdout_event_config()`，
+结果同时写入 `run.params["event_scoring"]["calibration"]["holdout"]`。
 
 | 指标 | 5 折留出（calibrated） | 5 折留出（legacy） |
 | --- | ---: | ---: |
@@ -202,11 +217,24 @@ fixture 与复算：
 - `mypy astock/scoring.py astock/events.py astock/recommend.py`：Success。
 - `ruff check` 上述 Python 文件：All checks passed。
 
+修复评审 `rev-20261130-008` 后的复跑（2026-11-30，固定等权先验 + 默认权重 0.7 + 标签协议）：
+
+- `pytest tests/test_research_semantics.py -q`：109 passed（新增先验独立性、标签来源、未知类型、默认权重快照断言）。
+- 六文件相关回归：324 passed, 6 subtests passed。
+- `pytest tests -q -m "not png"`：1219 passed, 3 skipped, 6 deselected, 52 subtests passed。
+- `ruff check astock tests`：All checks passed；`mypy astock app.py`：Success（47 files）。
+- `python -m astock.scoring --compare docs/calibration/ranking_comparison_v1.json`：real 0.8 / Top5 5，synthetic 0.8909 / Top5 4，与 §4 一致（权重未变，故排序对比数值不变）。
+- `python -m astock.scoring --now 2026-11-28`：选中配置仍为当前常量；5 折留出聚合指标与上表一致；fold4 在训练 case 上选出 公告 1.2/研报 1.2/新闻 0.4/政策 0.8，证明留出选择未读取全样本常量。
+
 ## 6. 限制与后续
 
-- 本轮为单标注者标注，未做双人一致性/Kappa；153 条只够做一次轻量校准，不足以证明
-  跨市场阶段的稳定性。5 折留出只能排除 case 泄漏，不能排除“标签由同一套词典规则
-  构造”带来的循环性——高准确率应理解为“权重与词典标注一致”，不是外部有效性证明。
+- 标注协议：单标注者（`annotators=1`），无双人标注、无 Kappa；标签由本模块词表规则构造
+  （151/153 与规则逐条一致，`c17`/`c36` 人工覆盖），与打分词典同源、未做隔离，见
+  `run.params["event_scoring"]["calibration"]["label_protocol"]`。因此验收 #2 的口径是
+  “构造样本上的权重与 IC/准确率”，不是独立人工标注的泛化证据；方法名使用
+  `synthetic_labels_grid_search`。
+- 5 折留出只能排除 case 泄漏，不能排除“标签由同一套词典规则构造”的循环性——高准确率
+  应理解为“权重与词典标注一致”，不是外部有效性证明；153 条也不足以证明跨市场阶段稳定性。
 - 真实批次只有 5 只有完整证据，排序对比是 sanity check，不构成 alpha/收益声明。
 - 词典仍是子串计数，`逆回购` 这类误命中未修复；本轮不引入 LLM 或语义模型。
 - 时间衰减、复合分 0.65/0.35 未参与校准；任务只收敛事件分权重。
