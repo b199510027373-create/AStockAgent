@@ -1,0 +1,151 @@
+{
+  "id": "ho-20261201-029",
+  "role": "developer",
+  "kind": "initial",
+  "planItemId": "plan-20261103-014",
+  "threadId": null,
+  "sessionId": "",
+  "title": "plan-20261103-014 第 1 次定期复核：15/20 快照刷新 + 结论防过期守护",
+  "summary": "plan-20261103-014 第 1 次定期复核（2026-12-01）：门槛未达（实盘 15/20 个交易日），本轮不发布新结论，只刷新描述性快照并补「结论不得过期」的守护。重跑 `python -m astock.jobs --research-review --force`：实盘 31 批次 / 15 交易日 / 143 条记录，T+1 Top2−其余 差值 +0.11%（NW p=0.7897，BH 后 p=0.7897，判读「不显著」），T+5/T+20 有效独立样本 1.8 / 0.0 按 ADR-006 隐藏 p；技术分回填 35 批次 / 35 交易日 / 175 条记录，单列展示且不进入显著性检验。报告与结论页 §1.1 同源（新增 `<!-- research-review as_of=… -->` 标记），推荐页静态提示去掉进度暗示、改为指向横幅/报告与 §1.1；新增 LiveSampleReviewSyncTests 3 条把「文档 ↔ 报告 ↔ 静态文案」的一致性钉进 CI（含反向验证：把 13.0 改成 12.0 会精准变红）。测试：新用例 3 passed、alpha_banner 22 passed + 2 subtests、全量 not png 1258 passed / 3 skipped / 52 subtests、ruff + mypy + check_thesis_sync 全过。提交 1800c54，PR #74（CI 进行中）。除结论页与报告文字外，本次未改动任何统计口径或显著性逻辑。",
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "等实盘批次积累到 20+ 个交易日后，重跑 Top2−其余 的 NW/BH 检验，更新 docs/AStockAgent_research_conclusions_v1.3.md 与推荐页横幅，防止结论过期。",
+      "source": "任务描述（plan-20261103-014）"
+    },
+    {
+      "id": "R2",
+      "text": "实盘批次达到 20+ 时自动重跑一遍显著性并出报告。",
+      "source": "验收标准 1"
+    },
+    {
+      "id": "R3",
+      "text": "报告明确区分实盘批次与技术分回填批次。",
+      "source": "验收标准 2"
+    },
+    {
+      "id": "R4",
+      "text": "若仍无显著 alpha，更新研究结论与产品横幅。",
+      "source": "验收标准 3"
+    },
+    {
+      "id": "R5",
+      "text": "若出现显著，说明多重检验与样本独立性是否满足。",
+      "source": "验收标准 4"
+    },
+    {
+      "id": "R6",
+      "text": "改行为必须补测试并记录真实命令/结果；测试失败或缺证据不得标 in_review；结束前写 developer handoff。",
+      "source": "用户硬规则（会话指令）"
+    }
+  ],
+  "changes": [
+    {
+      "path": "docs/AStockAgent_live_sample_review.md",
+      "summary": "重跑 --research-review --force 后的 2026-12-01 快照：实盘 31/15/143、回填 35/35/175；T+1 13 settled / 2 pending、eff 13.0、差值 +0.11%、NW p 0.7897；T+5 9/6、eff 1.8；T+20 0/15、eff 0.0；marker live_days=15。",
+      "commit": "1800c54"
+    },
+    {
+      "path": "docs/AStockAgent_research_conclusions_v1.3.md",
+      "summary": "§1.1 从 2026-11-30（14/20）刷新到 2026-12-01（15/20），表格逐项对齐报告，插入 research-review 标记，写明「距门槛还差 5 个实盘交易日」；头部与 §1 引用日期同步。",
+      "commit": "1800c54"
+    },
+    {
+      "path": "astock/recommend_ui.py",
+      "summary": "RESEARCH_NOTE 抽出「20 个交易日 → NW + BH、有效独立样本 <10 不给 p → 覆写报告/刷新横幅 → 进度与判读以横幅为准、口径见 §1.1」，不再暗示进度也不写死数字。",
+      "commit": "1800c54"
+    },
+    {
+      "path": "tests/test_research_semantics.py",
+      "summary": "新增 LiveSampleReviewSyncTests（_cells/_norm 表格解析 + 3 条用例）：结论页 §1.1 与报告逐格一致（marker、实盘样本行、8 指标 × 3 horizon、p 隐藏规则）；门槛措辞随台账（未达标必须写「复核门槛未达」、判读限于「不显著/样本不足」、不得出现「BH 后显著」）；推荐页静态文案含 live 源与 NW、不含 /20 进度、不宣称显著。",
+      "commit": "1800c54"
+    },
+    {
+      "path": ".devloop/plan/items/plan-20261103-014.json",
+      "summary": "状态 backlog→doing→in_review，progress 5→85，links 追加 report/branch/commit/pr/test 并保留既有 adr/files/fact_source/handoff/sync_check。",
+      "commit": "1800c54"
+    }
+  ],
+  "tests": [
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest tests/test_research_semantics.py -k LiveSampleReviewSyncTests -q",
+      "result": "新增 3 条守护用例全过",
+      "passed": true,
+      "evidence": "3 passed, 122 deselected, 1 warning in 9.12s"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe .tmp_plan014_drift.py（把 §1.1「有效独立样本 13.0」改成 12.0 后重跑同一批用例）",
+      "result": "反向验证：守护会精准变红，且只有该条用例失败",
+      "passed": true,
+      "evidence": "FAILED: ['test_conclusions_section_matches_published_report'] / AssertionError: '12.0' != '13.0' : §1.1 有效独立样本 / T+1 与报告不一致；随后打印 OK drift detected"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest tests/test_alpha_banner.py -q -p no:cacheprovider",
+      "result": "横幅与研究语义文案约束未被破坏（RESEARCH_NOTE 不含「样本不足」「未验证」）",
+      "passed": true,
+      "evidence": "22 passed, 1 warning, 2 subtests passed in 11.49s"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest tests -q -m \"not png\" -p no:cacheprovider",
+      "result": "相关全量测试通过（CI 同口径 -m \"not png\"）",
+      "passed": true,
+      "evidence": "1258 passed, 3 skipped, 6 deselected, 3 warnings, 52 subtests passed in 230.50s (0:03:50)"
+    },
+    {
+      "command": ".venv\\Scripts\\ruff.exe check astock tests",
+      "result": "与 CI 一致的全仓 lint",
+      "passed": true,
+      "evidence": "All checks passed!"
+    },
+    {
+      "command": ".venv\\Scripts\\mypy.exe astock app.py",
+      "result": "与 CI 一致的类型检查（recommend_ui.py 在 mypy.ini 的 UI 排除列表内）",
+      "passed": true,
+      "evidence": "Success: no issues found in 47 source files"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe tools/check_thesis_sync.py --check",
+      "result": "结论页改动未破坏事实源一致性",
+      "passed": true,
+      "evidence": "OK: 产品与论文引用同一 panel v2 / 方向表 / 事实源；sha256=28d06335aed752842f2014d15a84940d8e7507d893fa50e22f1aa7cbe07108c8"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m astock.jobs --research-review --force",
+      "result": "真实数据重跑，门槛未达只产出描述性快照",
+      "passed": true,
+      "evidence": "刷新 docs/AStockAgent_live_sample_review.md：实盘 31/15/143，回填 35/35/175，marker as_of=2026-12-01 gate=20 live_days=15 latest=2026-11-30"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "gh CLI (repo/workflow scope)",
+      "reason": "创建 PR、读取 CI 状态与合并",
+      "status": "granted"
+    },
+    {
+      "name": "D:\\毕业论文\\论文需要\\data（panel_monthly_v2.parquet）",
+      "reason": "tools/check_thesis_sync.py --check 需要读取事实源面板做一致性校验",
+      "status": "granted"
+    }
+  ],
+  "delivery": {
+    "branch": "chore/plan-20261103-014-live-review-refresh",
+    "commit": "1800c54",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/74",
+    "ci": "PR #74 test / png-export 均 pending（push 时已触发 run 46482708041）",
+    "merge": "未合并：等 CI 全绿后合并 main",
+    "status": "pr-open"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": null,
+  "next": "1) 等 PR #74 CI（test / png-export）全绿后合并到 main，并补一份 kind=update 的 handoff 记录合并提交与 CI run。2) 实盘交易日还差 5 个（当前 15/20）：达到 20 时 use_cases.auto_review() 会在收盘批次成功后自动重跑并覆写 docs/AStockAgent_live_sample_review.md；届时需把结论页 §1.1 同步到新快照（LiveSampleReviewSyncTests 会在 CI 变红提醒）。3) 若届时有 p 可算且 BH 后 p<0.05，需在报告 §3 与结论页补「多重检验 + 样本独立性是否满足」的说明，并复核回填批次仍被排除。4) 计划项保持 in_review：真正的 20 交易日重跑按 start 2027-01-11 / due 2027-01-12 执行，不要在门槛未达时把结论改成「显著」或「已证明」。",
+  "createdAt": "2026-11-30T18:18:06.160Z",
+  "markdownPath": ".devloop/handoffs/ho-20261201-029.md"
+}
