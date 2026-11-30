@@ -1,0 +1,70 @@
+{
+  "id": "ho-20261201-026",
+  "role": "developer",
+  "kind": "update",
+  "planItemId": "plan-20261128-003",
+  "threadId": "rev-20261201-002",
+  "sessionId": "",
+  "title": "plan-20261128-003：PR #73 CI 全绿（第 2 轮修复交付完成）",
+  "summary": "相对 ho-20261201-025 只更新交付状态：PR #73 的 CI run 46475664663 已全绿（test 3m55s、png-export 1m5s），代码提交仍为 53430df，无新增代码改动。第 2 轮两条评审问题（回填用例判别性、台账来源显式化）的修复与证据不变，等待 round 3 复审。",
+  "requirements": [],
+  "changes": [
+    {
+      "path": "astock/recommend.py",
+      "summary": "第 2 轮实现保持：_previous_weights_detail 显式 ledger/missing/unavailable，basis_error 透传到产物/报告/diagnostics",
+      "commit": "53430df"
+    },
+    {
+      "path": "tests/test_research_semantics.py",
+      "summary": "第 2 轮测试保持：回填 run_id 落入候选区间，临时禁用过滤即变红；新增 missing/unavailable 两条用例",
+      "commit": "53430df"
+    }
+  ],
+  "tests": [
+    {
+      "command": "gh pr checks 73 --watch",
+      "result": "test pass 3m55s; png-export pass 1m5s",
+      "passed": true,
+      "evidence": "run 46475664663：test pass 3m55s，png-export pass 1m5s"
+    },
+    {
+      "command": "pytest tests -q -m \"not png\"",
+      "result": "1253 passed, 3 skipped",
+      "passed": true,
+      "evidence": "本地同口径全量 1253 passed"
+    },
+    {
+      "command": "ruff check astock tests / mypy astock app.py",
+      "result": "通过",
+      "passed": true,
+      "evidence": "All checks passed / 47 files no issues"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "github",
+      "reason": "推送分支并更新 PR #73",
+      "status": "granted"
+    }
+  ],
+  "delivery": {
+    "branch": "fix/plan-20261128-003-review-1",
+    "commit": "53430df",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/73",
+    "ci": "run 46475664663：test success 3m55s，png-export success 1m5s",
+    "merge": "未合并",
+    "status": "ci-passed"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261201-025",
+  "next": "等评审 round 3 按 diff 复审；重点核对回填过滤判别性证据与 missing/unavailable 用例。若通过则合并 PR #73 并把计划项置 done；若再有意见继续修复。",
+  "createdAt": "2026-11-30T17:43:24.396Z",
+  "markdownPath": ".devloop/handoffs/ho-20261201-026.md"
+}

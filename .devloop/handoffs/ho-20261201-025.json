@@ -1,0 +1,154 @@
+{
+  "id": "ho-20261201-025",
+  "role": "developer",
+  "kind": "update",
+  "planItemId": "plan-20261128-003",
+  "threadId": "rev-20261201-002",
+  "sessionId": "",
+  "title": "plan-20261128-003 第 2 轮评审修复：台账来源显式化与回填用例判别性",
+  "summary": "按评审 round 2 的两条意见修复：P1 回填用例改为真正经过 source 过滤的判别性用例（临时禁用过滤两行后该用例变红：选中 rec_20260150T000000_backfill，期望 rec_20260145T000000_00000001）；P2 换手基准来源显式化为 ledger/missing/unavailable，台账查询或归档读取失败保留 basis_error 并写入组合产物、报告与 diagnostics。第 1 轮四项修复保持不变。本轮新增 2 条单测，PortfolioLayerTests 40 passed，模块 120、相关 156、全量 1253（not png）全绿，ruff/mypy 通过。",
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "组合输出含波动率目标、行业/市值/beta 约束、单票上限与换手/成本",
+      "source": "plan-20261128-003 验收 1"
+    },
+    {
+      "id": "R2",
+      "text": "约束前后对比可复现，权重与净值可追溯到同一 run",
+      "source": "plan-20261128-003 验收 2"
+    },
+    {
+      "id": "R3",
+      "text": "不引入均值方差/风险平价优化器；先把约束做对",
+      "source": "plan-20261128-003 验收 3"
+    },
+    {
+      "id": "R4",
+      "text": "有单测；不改变已有 TopN 排序",
+      "source": "plan-20261128-003 验收 4"
+    },
+    {
+      "id": "R5",
+      "text": "换手基准必须来自台账 runs 表，孤儿 JSON/未来/回填批次不得成为基准",
+      "source": "评审 round 1 iss-mx3iq8x3-57248f；round 2 复核"
+    },
+    {
+      "id": "R6",
+      "text": "generate_recommendation 组合层失败隔离与 _save 组合块落盘要有端到端用例",
+      "source": "评审 round 1 iss-mx3iq8yd-71337e"
+    },
+    {
+      "id": "R7",
+      "text": "vol_target 缩放必须在 binding/status 与报告中可见",
+      "source": "评审 round 1 iss-mx3irc0b-1c4dd7"
+    },
+    {
+      "id": "R8",
+      "text": "回填批次过滤必须是真实生效的判别性用例：回填 run_id 落在候选区间内，删掉过滤即变红",
+      "source": "评审 round 2 iss-mx3jllbr-8678db（P1）"
+    },
+    {
+      "id": "R9",
+      "text": "换手基准来源显式化：区分 ledger/missing/unavailable，台账异常在报告与 diagnostics 留痕",
+      "source": "评审 round 2 iss-mx3jllcs-5c0658（P2）"
+    },
+    {
+      "id": "R10",
+      "text": "不改变已有 TopN 排序与推荐主产物；组合层异常不得阻断推荐",
+      "source": "验收 4 + 既有实现约束"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/recommend.py",
+      "summary": "新增 _previous_weights_detail 返回 (weights,id,as_of,source,error)；_previous_weights 变兼容包装；_turnover_stats/build_portfolio 增 basis_error 并透传；build_run_portfolio 使用 detail；报告区分 missing/unavailable；diagnostics 记录 turnover_basis_source/error",
+      "commit": "53430df"
+    },
+    {
+      "path": "tests/test_research_semantics.py",
+      "summary": "回填 run_id 改为 rec_20260150T000000_backfill（位于候选区间）；三处 patch 改 _previous_weights_detail；新增台账 missing/unavailable 用例与报告 missing/unavailable 文案用例；PortfolioLayerTests 38→40",
+      "commit": "53430df"
+    },
+    {
+      "path": "astock/recommend.py",
+      "summary": "第 1 轮：换手基准改台账查询、vol_target binding、报告补充；generate 组合层失败隔离（本文件行号随本轮变化）",
+      "commit": "f081da0"
+    },
+    {
+      "path": "tests/test_research_semantics.py",
+      "summary": "第 1 轮：新增 generate 成功/失败 e2e、ledger 基准、孤儿 JSON、回填/未来批次用例",
+      "commit": "f081da0"
+    }
+  ],
+  "tests": [
+    {
+      "command": "pytest tests/test_research_semantics.py::PortfolioLayerTests -q",
+      "result": "40 passed, 1 warning in 11.23s",
+      "passed": true,
+      "evidence": "含新增 test_previous_weights_reports_missing_and_unavailable、test_portfolio_markdown_distinguishes_missing_and_unavailable_basis；本轮临时禁用回填过滤后 test_turnover_basis_ignores_future_and_backfilled_runs 失败：AssertionError 'rec_20260150T000000_backfill' != 'rec_20260145T000000_00000001'，恢复后 40 passed"
+    },
+    {
+      "command": "pytest tests/test_research_semantics.py -q",
+      "result": "120 passed, 1 warning in 68.54s",
+      "passed": true,
+      "evidence": "模块全量"
+    },
+    {
+      "command": "pytest tests/test_recommend.py tests/test_research_semantics.py tests/test_scheduler_ledger.py tests/test_backfill_ledger_contract.py -q",
+      "result": "156 passed, 1 warning in 82.81s",
+      "passed": true,
+      "evidence": "相关全量"
+    },
+    {
+      "command": "pytest tests -q -m \"not png\"",
+      "result": "1253 passed, 3 skipped, 6 deselected, 52 subtests passed in 248.58s",
+      "passed": true,
+      "evidence": "与 CI 同口径的全量套件"
+    },
+    {
+      "command": "ruff check astock tests",
+      "result": "All checks passed!",
+      "passed": true,
+      "evidence": "无 lint 问题"
+    },
+    {
+      "command": "mypy astock app.py",
+      "result": "Success: no issues found in 47 source files",
+      "passed": true,
+      "evidence": "类型检查通过"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "github",
+      "reason": "需要 gh 登录以推送分支与更新 PR #73",
+      "status": "granted"
+    },
+    {
+      "name": "file-write",
+      "reason": "修改 astock/recommend.py 与 tests/test_research_semantics.py",
+      "status": "granted"
+    }
+  ],
+  "delivery": {
+    "branch": "fix/plan-20261128-003-review-1",
+    "commit": "53430df",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/73",
+    "ci": "推送后等待新 run",
+    "merge": "未合并",
+    "status": "ci-running"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261201-022",
+  "next": "等 PR #73 新 CI run 全绿后，把 run id 写回 plan links.ci 与 delivery handoff；评审 round 3 按 diff 复审，重点看临时禁用过滤的判别性证据与新 missing/unavailable 用例；若提出新问题继续按同一流程修。",
+  "createdAt": "2026-11-30T17:39:10.022Z",
+  "markdownPath": ".devloop/handoffs/ho-20261201-025.md"
+}
