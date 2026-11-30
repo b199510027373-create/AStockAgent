@@ -684,6 +684,99 @@ class BriefExportTests(_EvidenceChainFixtures):
         self.assertIn("evidence_id", text)
 
 
+class RunIdTraceabilityTests(_EvidenceChainFixtures):
+    """UI 只传 run_id 时，详情/复盘/简报都从 ledger 读回同一批证据。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.db_patch = patch.object(ledger, "DB_PATH", self.dir / "ledger.db")
+        self.rec_patch = patch.object(recommend, "REC_DIR", self.dir)
+        self.db_patch.start()
+        self.rec_patch.start()
+
+    def tearDown(self):
+        self.rec_patch.stop()
+        self.db_patch.stop()
+        self.tmp.cleanup()
+
+    def _persist(self) -> dict:
+        run = self._run()
+        table = [
+            {
+                "排名": x["rank"],
+                "代码": x["code"],
+                "名称": x["name"],
+                "行业": x["industry"],
+                "综合分": x["composite"],
+                "技术分位": x["percentile"],
+                "技术分": x["technical"],
+                "事件分": x["event"],
+                "收盘": x.get("close"),
+                "20日%": x.get("ret20"),
+                "RSI": x.get("rsi"),
+                "技术面": x.get("action"),
+                "理由": x.get("reason"),
+            }
+            for x in run["items"]
+        ]
+        evidence: dict[str, list[dict]] = {}
+        for ev in run.get("evidence") or []:
+            evidence.setdefault(ev["code"], []).append(ev)
+        payload = dict(run)
+        payload["schema_version"] = 2
+        payload["table"] = table
+        payload["evidence"] = evidence
+        ledger.save_run(
+            payload,
+            json_path=str(self.dir / f"recommend_{run['run_id']}.json"),
+        )
+        ledger.save_tracking(run["run_id"], run.get("tracking") or [])
+        return run
+
+    def test_detail_wrapper_reads_ledger_by_run_id(self):
+        self._persist()
+        text = recommend.run_detail_markdown("rec_demo", "600519.SH")
+        self.assertIn("rec_demo", text)
+        self.assertIn("2026-11-27", text)
+        self.assertIn("2026-11-30", text)
+        self.assertIn("因子贡献", text)
+        self.assertIn("ev_abc123456789", text)
+        self.assertIn("同批入选对比", text)
+        self.assertIn("0.45×技术原始分 78.0", text)
+        self.assertIn("未找到批次", recommend.run_detail_markdown("rec_missing", "600519.SH"))
+
+    def test_review_wrapper_reads_tracking_by_run_id(self):
+        self._persist()
+        with patch.object(recommend, "_review_price_frames", return_value=({}, [])):
+            text = recommend.run_review_markdown("rec_demo")
+        self.assertIn("批次复盘", text)
+        self.assertIn("rec_demo", text)
+        self.assertIn("T+5", text)
+        self.assertIn("命中率", text)
+        self.assertIn("回撤", text)
+        self.assertIn("不构成 alpha 声明", text)
+        self.assertIn("未找到批次", recommend.run_review_markdown("rec_missing"))
+
+    def test_export_wrapper_writes_traceable_brief_and_keeps_rank_order(self):
+        self._persist()
+        with patch.object(recommend, "_review_price_frames", return_value=({}, [])):
+            path = recommend.export_run_brief("rec_demo")
+        self.assertTrue(Path(path).exists())
+        text = Path(path).read_text(encoding="utf-8")
+        self.assertIn("单批简报", text)
+        self.assertIn("rec_demo", text)
+        self.assertIn("ev_abc123456789", text)
+        self.assertIn("run_id", text)
+        self.assertIn("evidence_id", text)
+        self.assertIn("不改变推荐排序，不声明 alpha", text)
+        self.assertLess(
+            text.index("| 1 | `600519.SH`"), text.index("| 2 | `000001.SZ`")
+        )
+        with self.assertRaises(ValueError):
+            recommend.export_run_brief("rec_missing")
+
+
 class EvidenceIdNormalizationTests(unittest.TestCase):
     def test_pub_time_representations_share_one_id(self):
         base = {
