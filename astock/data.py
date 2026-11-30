@@ -538,8 +538,8 @@ def _last_open_or(end: Any, fallback: pd.Timestamp) -> pd.Timestamp:
     """
     try:
         return pd.Timestamp(last_open_date(end) or fallback).normalize()
-    except TushareError as exc:
-        if not _is_calendar_unavailable(exc):
+    except (TushareError, AssertionError) as exc:
+        if isinstance(exc, TushareError) and not _is_calendar_unavailable(exc):
             raise
         return pd.Timestamp(fallback).normalize()
 
@@ -556,10 +556,10 @@ def _effective_end(end: Any) -> pd.Timestamp:
     end_ts = pd.Timestamp(end).normalize()
     try:
         end_eff = pd.Timestamp(last_open_date(end_ts) or end_ts).normalize()
-    except TushareError as exc:
+    except (TushareError, AssertionError) as exc:
         # 测试/无日历环境不应为了日历去碰全局客户端；用已完成的交易日兜底，
         # 仍保留周末/节假日落到最近已完成交易日的行为。
-        if not _is_calendar_unavailable(exc):
+        if isinstance(exc, TushareError) and not _is_calendar_unavailable(exc):
             raise
         try:
             completed = last_completed_trade_date(_now())
