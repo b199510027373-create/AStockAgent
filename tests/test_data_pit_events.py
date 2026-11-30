@@ -825,6 +825,28 @@ class DailyDatasetTests(unittest.TestCase):
     def read_meta(self, adj: str = "qfq") -> dict:
         return json.loads((self.dataset_dir(adj) / "_meta.json").read_text(encoding="utf-8"))
 
+    # --- 短历史（缓存起点晚于请求起点）------------------------------------
+    def truncate_cache(self, code: str, first: str = "2025-01-07", adj: str | None = "qfq") -> None:
+        """把逐股缓存截到 ``first`` 之后，模拟「缓存起点晚于请求起点」。"""
+        path, meta_path = data._cache_paths(code, adj)
+        frame = pd.read_parquet(path)
+        frame = frame[frame["trade_date"] >= pd.Timestamp(first)].reset_index(drop=True)
+        frame.to_parquet(path, index=False)
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        meta["start"] = pd.Timestamp(first).strftime("%Y%m%d")
+        meta["rows"] = len(frame)
+        meta["fetched_at"] = "2025-01-09"
+        meta_path.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        data._DAILY_MEM.clear()
+
+    def mark_cache_start_verified(self, code: str, start: str | None = None, adj: str | None = "qfq") -> None:
+        """把 meta.start 改回请求起点：模拟当天已按 ``<= start_eff`` 请求验证过。"""
+        _, meta_path = data._cache_paths(code, adj)
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        meta["start"] = (start or self.START).replace("-", "")
+        meta_path.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        data._DAILY_MEM.clear()
+
     # --- 分区落盘形状 -----------------------------------------------------
     def test_scan_daily_writes_trade_date_partitions(self):
         with self.env():
@@ -1960,6 +1982,160 @@ class DailyDatasetTests(unittest.TestCase):
     def test_load_daily_panel_empty_codes(self):
         with self.env():
             self.assertEqual(data.load_daily_panel([]), {})
+
+    # --- 短历史诊断（plan-20261130-002）---------------------------------
+    def test_truncated_cache_is_flagged_short_history_by_build(self):
+        """缓存起点晚于请求起点 → 记 short_history 缺口并带完整上下文。"""
+        with self.env():
+            self.seed()
+            self.truncate_cache("000001.SZ")
+            summary = data.build_daily_dataset(list(self.CODES), start=self.START, end=self.END, write=False)
+        self.assertIn(data.SHORT_HISTORY_GAP, data.USABLE_GAPS)
+        self.assertEqual(summary["skipped"]["000001.SZ"], data.SHORT_HISTORY_GAP)
+        record = summary["excluded"]["000001.SZ"]
+        self.assertEqual(record["reason"], data.SHORT_HISTORY_GAP)
+        self.assertEqual(record["cache_start"], "20250107")
+        self.assertEqual(record["requested_start"], "20250102")
+        self.assertEqual(record["gap_days"], 3)  # 01-02/01-03/01-06 缺失
+        self.assertIn("600519.SH", summary["codes"])  # 完整缓存不受影响
+
+    def test_dataset_status_reports_short_history_pending(self):
+        with self.env():
+            self.seed()
+            self.truncate_cache("000001.SZ")
+            data.build_daily_dataset(list(self.CODES), start=self.START, end=self.END)
+            status = data.dataset_status("qfq")
+        self.assertTrue(status["usable"])
+        self.assertEqual(status["short_history_codes"], ["000001.SZ"])
+        self.assertEqual(status["short_history"][0]["status"], "pending")
+        self.assertEqual(status["short_history"][0]["cache_start"], "20250107")
+        self.assertEqual(status["short_history"][0]["requested_start"], "20250102")
+
+    def test_truncated_cache_is_refetched_for_full_window(self):
+        """补抓成功 → 返回完整窗口，不再带 short_history 标记。"""
+        with self.env():
+            self.seed()
+            self.truncate_cache("000001.SZ")
+            client = FakeUniverseClient(self.daily, self.factors)
+            with patch.object(data, "get_client", return_value=client):
+                out = self.scan()
+            meta = self.read_meta()
+        part = out[out["ts_code"] == "000001.SZ"]
+        self.assertEqual(pd.Timestamp(part["trade_date"].min()), pd.Timestamp(self.START))
+        self.assertEqual(len(part), 6)
+        self.assertIn(("daily", "000001.SZ"), client.calls)
+        self.assertIsNone(out.attrs.get("short_history"))
+        self.assertFalse(meta["codes"]["000001.SZ"].get("short_history"))
+
+    def test_verified_short_history_is_degraded_not_refetched(self):
+        """当天已按请求起点验证过（新股/停牌）→ 入集但显式降级，不重复补抓。"""
+        with self.env():
+            self.seed()
+            self.truncate_cache("000001.SZ")
+            self.mark_cache_start_verified("000001.SZ")
+            summary = data.build_daily_dataset(list(self.CODES), start=self.START, end=self.END, write=False)
+            client = FakeUniverseClient(self.daily, self.factors)
+            with patch.object(data, "get_client", return_value=client):
+                coverage: dict = {}
+                panel = data.load_daily_panel(
+                    list(self.CODES), start=self.START, end=self.END, coverage=coverage
+                )
+        record = summary["codes"]["000001.SZ"]
+        self.assertTrue(record["short_history"])
+        self.assertEqual(record["cache_start"], "20250107")
+        self.assertEqual(record["requested_start"], "20250102")
+        self.assertEqual(record["gap_days"], 3)
+        self.assertNotIn("000001.SZ", summary["skipped"])
+        self.assertEqual(len(panel["000001.SZ"]), 3)  # 行情确实从 01-07 开始
+        self.assertEqual(len(panel["600519.SH"]), 6)
+        self.assertEqual(coverage["short_history"][0]["status"], "degraded")
+        self.assertEqual(coverage["short_history"][0]["code"], "000001.SZ")
+        self.assertEqual(coverage["dropped_codes"], 0)
+        self.assertNotIn(("daily", "000001.SZ"), client.calls)
+
+    def test_resolved_short_history_survives_dataset_rebuild_failure(self):
+        """补抓成功但重建抛异常：已解决的不因旧 meta setdefault 复活，异常写诊断。"""
+        with self.env():
+            self.seed()
+            self.truncate_cache("000001.SZ")
+            real_build = data.build_daily_dataset
+            calls = {"n": 0}
+
+            def flaky(*args, **kwargs):
+                calls["n"] += 1
+                if calls["n"] == 2:
+                    raise RuntimeError("数据集目录不可写")
+                return real_build(*args, **kwargs)
+
+            client = FakeUniverseClient(self.daily, self.factors)
+            diagnostics: list[dict] = []
+            with (
+                patch.object(data, "build_daily_dataset", side_effect=flaky),
+                patch.object(data, "get_client", return_value=client),
+            ):
+                out = self.scan(diagnostics=diagnostics)
+        self.assertEqual(calls["n"], 2)
+        part = out[out["ts_code"] == "000001.SZ"]
+        self.assertEqual(pd.Timestamp(part["trade_date"].min()), pd.Timestamp(self.START))
+        self.assertEqual(len(part), 6)
+        self.assertIsNone(out.attrs.get("short_history"))
+        self.assertTrue(any("数据集重建失败" in str(item.get("error")) for item in diagnostics))
+
+    def test_short_history_failure_context_survives_second_scan(self):
+        """补抓失败 → 覆盖度显式 dropped；当天二次扫描仍保留起点上下文与真实原因。"""
+        class FailingClient(FakeUniverseClient):
+            def query(self, api_name, **kwargs):
+                code = str(kwargs.get("ts_code") or "")
+                if api_name == "daily" and code == "000001.SZ":
+                    self.calls.append((api_name, code))
+                    raise RuntimeError("连接超时")
+                return super().query(api_name, **kwargs)
+
+        with self.env():
+            self.seed()
+            self.truncate_cache("000001.SZ")
+            client = FailingClient(self.daily, self.factors)
+            with patch.object(data, "get_client", return_value=client):
+                first_coverage: dict = {}
+                first_panel = data.load_daily_panel(
+                    list(self.CODES), start=self.START, end=self.END, coverage=first_coverage
+                )
+                second_diagnostics: list[dict] = []
+                second_coverage: dict = {}
+                second_panel = data.load_daily_panel(
+                    list(self.CODES),
+                    start=self.START,
+                    end=self.END,
+                    diagnostics=second_diagnostics,
+                    coverage=second_coverage,
+                )
+        self.assertNotIn("000001.SZ", first_panel)
+        self.assertIn("600519.SH", first_panel)
+        for coverage in (first_coverage, second_coverage):
+            dropped = {item["code"]: item["reason"] for item in coverage["dropped"]}
+            self.assertIn("000001.SZ", dropped)
+            self.assertIn("连接超时", dropped["000001.SZ"])
+            short = {item["code"]: item for item in coverage["short_history"]}
+            self.assertEqual(short["000001.SZ"]["status"], "dropped")
+            self.assertEqual(short["000001.SZ"]["cache_start"], "20250107")
+            self.assertEqual(short["000001.SZ"]["requested_start"], "20250102")
+            self.assertIn("连接超时", str(short["000001.SZ"]["reason"]))
+        self.assertNotIn("000001.SZ", second_panel)
+        self.assertEqual(second_diagnostics, [])  # 当天不再重复请求
+
+    def test_later_request_window_drops_stale_short_history(self):
+        """请求窗口变晚后，旧的短历史记录不再冒充本次缺口。"""
+        with self.env():
+            self.seed()
+            self.truncate_cache("000001.SZ")
+            self.mark_cache_start_verified("000001.SZ")
+            data.build_daily_dataset(list(self.CODES), start=self.START, end=self.END)
+            out = data.scan_daily(list(self.CODES), start="2025-01-08", end=self.END)
+            meta = self.read_meta()
+        self.assertIsNone(out.attrs.get("short_history"))
+        part = out[out["ts_code"] == "000001.SZ"]
+        self.assertEqual(pd.Timestamp(part["trade_date"].min()), pd.Timestamp("2025-01-08"))
+        self.assertTrue(meta["codes"]["000001.SZ"]["short_history"])  # 复用数据集、未重建
 
 
 class TushareResilienceTests(unittest.TestCase):

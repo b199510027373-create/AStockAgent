@@ -1,0 +1,57 @@
+{
+  "id": "plan-20261130-002",
+  "title": "短缓存静默短历史：short_history 诊断与截断缓存回归",
+  "description": "profile 发现当前 run_factor_ic 路径已有风险：当某只缓存 trade_date.min() > start_eff 时，build_daily_dataset 只按窗口切行、不校验窗口起点，_dataset_usable 又接受 requested_start <= start_eff 的短数据集，load_daily_panel 会静默返回短历史。实现：在 dataset 构建/面板覆盖层增加 short_history 诊断（代码、缓存 min、请求 start、缺口天数），按策略补抓或显式降级；run_factor_ic 覆盖度中暴露；补截断缓存回归测试，断言不静默返回短面板。",
+  "status": "in_review",
+  "priority": "P1",
+  "milestone": "ms-quality",
+  "owner": "human",
+  "start": null,
+  "due": null,
+  "estimateH": 4,
+  "progress": 90,
+  "acceptance": [
+    "某只缓存 min > start_eff 时产生 short_history 诊断（含代码/缓存起点/请求起点）",
+    "按策略补抓成功则返回完整窗口；补抓失败则显式降级并在 coverage 中可见，不静默当完整横截面",
+    "截断缓存回归测试覆盖 build_daily_dataset + load_daily_panel/run_factor_ic",
+    "完整缓存路径行为与性能不回退；目标测试 + 相关全量测试 + mypy/ruff 全绿"
+  ],
+  "tags": [
+    "cache",
+    "correctness",
+    "p1",
+    "after-profile"
+  ],
+  "deps": [
+    "plan-20261129-002",
+    "plan-20261128-002"
+  ],
+  "links": {
+    "report": "docs/reports/daily_cache_compute_ic_profile_20261130.md",
+    "module": [
+      "data",
+      "factors"
+    ],
+    "files": [
+      "astock/data.py",
+      "astock/factors.py"
+    ],
+    "branch": "feat/plan-20261128-005-agent-experience",
+    "commit": "41e626a",
+    "test": [
+      "python -m pytest tests/test_data_pit_events.py -k \"short_history or truncated\" -x -q -> 4 passed, 58 deselected (1.52s)",
+      "python -m pytest tests/test_factors_panel.py -x -q -> 8 passed (17.34s)",
+      "python -m pytest tests/test_data_pit_events.py tests/test_data_time_semantics.py tests/test_data_adj_caliber.py tests/test_factors_panel.py -q -> 136 passed, 18 subtests passed (71.89s)",
+      "python -m ruff check astock tests -> All checks passed",
+      "python -m mypy astock app.py -> Success: no issues found in 47 source files",
+      "rev-20261130-004 修复后：python -m pytest tests/test_data_pit_events.py -k \"short_history or truncated\" -q -> 8 passed, 67 deselected, 2 subtests passed (3.79s)",
+      "rev-20261130-004 修复后：python -m pytest tests/test_data_pit_events.py tests/test_data_time_semantics.py tests/test_data_adj_caliber.py tests/test_factors_panel.py -q -> 153 passed, 22 subtests passed (55.65s)",
+      "rev-20261130-004 修复后：python -m ruff check astock tests -> All checks passed",
+      "rev-20261130-004 修复后：python -m mypy astock app.py -> Success: no issues found in 47 source files",
+      "远端 CI：未运行（本地分支 ahead 10/behind 13，与 origin 同名分支历史分叉，push/PR 待 rebase 后重跑）"
+    ]
+  },
+  "createdAt": "2026-11-29T17:43:41.652Z",
+  "updatedAt": "2026-11-30T01:00:26.120Z",
+  "devSessionId": "session-9c804ea6-118c-44b0-b7ce-23923f587013"
+}

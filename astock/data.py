@@ -8,7 +8,7 @@ import re
 import shutil
 import threading
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from datetime import time as clock_time
 from datetime import timedelta
 from pathlib import Path
@@ -361,11 +361,16 @@ def _cache_paths(ts_code: str, adj: str | None) -> tuple[Path, Path]:
 # 让数据集失效并按 ADR-011 的同一套规则重建，复权口径不回退。
 # --------------------------------------------------------------------------- #
 
-DATASET_VERSION = 2
+DATASET_VERSION = 3
 """分区数据集布局版本；布局或 meta 语义变化时递增，旧数据集自动失效重建。
 
 v2：复用门禁不再看 ``built_day``/``fetched_at==today``，改为按 ``end_eff``
 与逐 code ``end_confirmed``（缓存有 bar，或落定后确认停牌）判定。
+
+v3：逐 code 校验缓存起点是否覆盖请求 ``start_eff``；起点更晚的代码记
+``short_history`` 缺口（补抓验证）或在 meta 里带 ``short_history`` 标记（已核实
+行情确实从更晚开始），不再静默把短窗口当完整横截面。旧数据集没有这些字段，
+按版本失效重建一次。
 """
 
 _DATASET_LOCK = threading.RLock()
@@ -387,7 +392,17 @@ UNFETCHABLE_GAP = "unfetchable"
 与（若有缓存）文件签名：当天不再重拉，缓存被改写或跨日即重试。
 """
 
-USABLE_GAPS = (*TOLERATED_GAPS, "stale_end", UNFETCHABLE_GAP)
+SHORT_HISTORY_GAP = "short_history"
+"""缓存起点晚于请求 ``start_eff`` 的缺口：数据集不再静默当完整窗口。
+
+逐股缓存的最小 ``trade_date`` 比请求起点晚时，窗口切片只留下「后半段」——
+旧实现照常入集，横截面看起来完整、实际每只股票都少了历史。现在：
+缓存当天没有按 ``<= start_eff`` 请求验证过 → 记 ``short_history`` 缺口并排除，
+``scan_daily`` 按请求起点补抓一次；补抓后仍晚（新股/停牌/退市）→ 入集但带
+``short_history`` 标记，覆盖度显示为 ``degraded``（显式降级）。
+"""
+
+USABLE_GAPS = (*TOLERATED_GAPS, "stale_end", UNFETCHABLE_GAP, SHORT_HISTORY_GAP)
 """容许数据集「可用」的缺口。
 
 ``stale_end``（缓存最后 bar 早于 ``end_eff``）单独处理：它进 ``excluded`` 让数据集
@@ -395,6 +410,10 @@ USABLE_GAPS = (*TOLERATED_GAPS, "stale_end", UNFETCHABLE_GAP)
 ``load_daily``，重拉后 ``meta.end`` 覆盖到 ``end_eff``，该股自动转为「入集但
 ``stale_end``」（停牌/退市股在 ADR-007 语义下历史行照常入集）。补抓失败时转
 ``unfetchable``，当天的后续扫描不再重拉、也不再整池重建。
+
+``short_history`` 同样进 ``USABLE_GAPS``（数据集可用），但**不**算 known gap：
+``scan_daily`` 会把它交给 ``load_daily`` 按请求起点补抓一次，验证是不是新股/
+停牌导致的真实短历史。
 """
 
 UNFETCHABLE_TRANSIENT = "transient"
@@ -775,7 +794,7 @@ def _unfetchable_record(detail: Any, signature: dict[str, int] | None) -> dict[s
         attempted_at = _attempted_at_now()
         kind = _classify_unfetchable(error)
     ttl = _unfetchable_ttl_seconds()
-    return {
+    record: dict[str, Any] = {
         **(signature or {"mtime_ns": None, "size": None}),
         "reason": UNFETCHABLE_GAP,
         "attempted_at": attempted_at,
@@ -784,6 +803,84 @@ def _unfetchable_record(detail: Any, signature: dict[str, int] | None) -> dict[s
         "retry_after": _unfetchable_retry_after(attempted_at, kind, ttl),
         "last_error": error[:200] or None,
     }
+    if isinstance(detail, Mapping):
+        # 短历史补抓失败时把缺口上下文（缓存起点/请求起点/缺口天数）一并带进
+        # unfetchable 记录：当天后续扫描不再重拉，覆盖度仍能说清「为什么短」，
+        # 而不是退化成笼统的「扫描无数据或未加载到日线」。
+        for key in ("cache_start", "requested_start", "gap_days"):
+            value = detail.get(key)
+            if value is not None:
+                record[key] = value
+    return record
+
+
+def _trading_gap_days(start: pd.Timestamp, cache_start: pd.Timestamp) -> int:
+    """请求起点到缓存起点之间缺了几个工作日（诊断用，不含缓存起点当天）。"""
+    return len(pd.bdate_range(start, cache_start, inclusive="left"))
+
+
+def _short_history_records(meta: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """从数据集 meta 提取 ``short_history`` 诊断（不读 parquet、不联网）。
+
+    - ``codes`` 里带 ``short_history`` 的记录：当天已按请求起点补抓验证过，行情
+      确实从更晚日期开始（新股/停牌/退市）→ ``status="degraded"``；
+    - ``excluded`` 里 ``reason=short_history`` 的记录：缓存起点晚于请求起点且当天
+      还没按请求起点验证过 → ``status="pending"``，等 ``scan_daily`` 补抓；
+    - ``excluded`` 里带 ``cache_start`` 的 ``unfetchable`` 记录：短历史补抓失败 →
+      ``status="dropped"``，保留失败原因，当天二次扫描不再重拉但覆盖度仍可见。
+    """
+    records: dict[str, dict[str, Any]] = {}
+    data = meta or {}
+    requested_start = data.get("requested_start")
+    for code, record in (data.get("codes") or {}).items():
+        if not record.get("short_history"):
+            continue
+        records[str(code)] = {
+            "code": str(code),
+            "cache_start": record.get("cache_start"),
+            "requested_start": record.get("requested_start") or requested_start,
+            "gap_days": record.get("gap_days"),
+            "status": "degraded",
+        }
+    for code, record in (data.get("excluded") or {}).items():
+        reason = record.get("reason")
+        if reason == SHORT_HISTORY_GAP:
+            records.setdefault(
+                str(code),
+                {
+                    "code": str(code),
+                    "cache_start": record.get("cache_start"),
+                    "requested_start": record.get("requested_start") or requested_start,
+                    "gap_days": record.get("gap_days"),
+                    "status": "pending",
+                },
+            )
+        elif reason == UNFETCHABLE_GAP and record.get("cache_start") is not None:
+            records.setdefault(
+                str(code),
+                {
+                    "code": str(code),
+                    "cache_start": record.get("cache_start"),
+                    "requested_start": record.get("requested_start") or requested_start,
+                    "gap_days": record.get("gap_days"),
+                    "status": "dropped",
+                    "reason": record.get("last_error"),
+                },
+            )
+    return records
+
+
+def _short_history_applies(record: Mapping[str, Any], start_eff: pd.Timestamp | None) -> bool:
+    """诊断是否仍适用于本次请求窗口（窗口变晚时不能报假短历史）。"""
+    if start_eff is None:
+        return True
+    cache_start = record.get("cache_start")
+    if not cache_start:
+        return True
+    try:
+        return pd.Timestamp(str(cache_start)).normalize() > pd.Timestamp(start_eff).normalize()
+    except (TypeError, ValueError):
+        return True
 
 
 def _scan_thread_mode() -> str:
@@ -1395,6 +1492,25 @@ def build_daily_dataset(
                 "end_confirmed": False,
             }
             continue
+        # 缓存起点晚于请求起点：窗口只切到后半段，不能静默当成完整横截面。
+        # 只有「当天已按 <= start_eff 的起点请求过」才算核实过（新股/停牌/退市），
+        # 否则先排除、交给 scan_daily 按请求起点补抓一次。
+        requested_start = pd.Timestamp(meta["start"]).normalize() if meta.get("start") else None
+        cache_start = pd.Timestamp(cached["trade_date"].min()).normalize()
+        short = bool(cache_start > start_eff)
+        verified_start = bool(short and requested_start is not None and requested_start <= start_eff)
+        if short and not verified_start:
+            skipped[code] = SHORT_HISTORY_GAP
+            excluded[code] = {
+                **signature,
+                "reason": SHORT_HISTORY_GAP,
+                "cache_start": _fmt(cache_start),
+                "requested_start": _fmt(start_eff),
+                "gap_days": _trading_gap_days(start_eff, cache_start),
+                "fetched_at": meta.get("fetched_at"),
+                "last_bar": last_bar.strftime("%Y%m%d"),
+            }
+            continue
         frames.append(window)
         included[code] = {
             **signature,
@@ -1408,6 +1524,16 @@ def build_daily_dataset(
             "stale_end": bool(last_bar < end_eff),
             "end_confirmed": end_confirmed,
         }
+        if short:
+            # 当天已按请求起点验证过、行情确实从更晚开始：入集但显式降级。
+            included[code].update(
+                {
+                    "short_history": True,
+                    "cache_start": _fmt(cache_start),
+                    "requested_start": _fmt(start_eff),
+                    "gap_days": _trading_gap_days(start_eff, cache_start),
+                }
+            )
 
     summary: dict[str, Any] = {
         "version": DATASET_VERSION,
@@ -1615,11 +1741,16 @@ def _merge_unfetchable(
     merged: dict[str, dict[str, Any]] = {
         code: dict(record) for code, record in _carry_unfetchable(meta, adj).items()
     }
+    # 短历史补抓失败的 code 要把缺口上下文（缓存起点/请求起点/缺口天数）带进
+    # unfetchable 记录：当天后续扫描不再重拉，但覆盖度仍能说明「为什么短」。
+    short = _short_history_records(meta)
     for code, error in failed.items():
-        merged[code] = _unfetchable_record(
-            {"last_error": error, "failure_kind": _classify_unfetchable(error)},
-            _file_signature(_cache_paths(code, adj)[0]),
-        )
+        detail: dict[str, Any] = {"last_error": error, "failure_kind": _classify_unfetchable(error)}
+        context = short.get(code) or {}
+        for key in ("cache_start", "requested_start", "gap_days"):
+            if context.get(key) is not None:
+                detail[key] = context[key]
+        merged[code] = _unfetchable_record(detail, _file_signature(_cache_paths(code, adj)[0]))
     return dict(sorted(merged.items()))
 
 
@@ -1655,11 +1786,39 @@ def _finalize_scan(
     meta: dict | None,
     *,
     from_dataset: bool,
+    short_history: Mapping[str, Mapping[str, Any]] | None = None,
+    resolved: Collection[str] | None = None,
+    start_eff: pd.Timestamp | None = None,
 ) -> pd.DataFrame:
-    """统一排序/去重/契约校验，并写复权标注（不把 hfq 当不复权）。"""
+    """统一排序/去重/契约校验，并写复权标注（不把 hfq 当不复权）。
+
+    ``short_history`` 是 ``scan_daily`` 本次汇总的短历史诊断（含补抓失败的
+    上下文）；``resolved`` 是当天已补抓成功、不再算缺口的代码；``start_eff``
+    用来过滤「请求窗口变晚后已不成立」的旧短历史记录。三者都写进
+    ``attrs["short_history"]``，让面板与因子覆盖度能显式看到「哪些股票的历史
+    确实更短」，而不是静默返回短横截面。
+    """
+    resolved_set = {str(code) for code in (resolved or ())}
+    records: dict[str, dict[str, Any]] = {
+        str(code): dict(record)
+        for code, record in (short_history or {}).items()
+        if isinstance(record, Mapping) and str(code) not in resolved_set
+    }
+    for code, record in _short_history_records(meta).items():
+        if code in resolved_set:
+            continue
+        records.setdefault(code, record)
+    records = {
+        code: record
+        for code, record in records.items()
+        if _short_history_applies(record, start_eff)
+    }
+    short = [records[code] for code in sorted(records)]
     if df is None or df.empty:
         empty = pd.DataFrame()
         empty.attrs["adjustment"] = _adjustment_meta(adj, None, None)
+        if short:
+            empty.attrs["short_history"] = short
         return empty
     out = df.copy()
     out["trade_date"] = pd.to_datetime(out["trade_date"])
@@ -1686,6 +1845,8 @@ def _finalize_scan(
     if bases:
         adjust["adj_bases"] = bases
     out.attrs["adjustment"] = adjust
+    if short:
+        out.attrs["short_history"] = short
     return out
 
 
@@ -1693,6 +1854,7 @@ def dataset_status(adj: str | None = "qfq") -> dict[str, Any]:
     """当前分区数据集的状态（审计/排障用；不触发重建、不联网）。"""
     adj = _normalize_adj(adj)
     meta = _read_dataset_meta(adj)
+    short_records = _short_history_records(meta)
     status: dict[str, Any] = {
         "adj": _adj_key(adj),
         "root": str(_dataset_root(adj)),
@@ -1730,6 +1892,10 @@ def dataset_status(adj: str | None = "qfq") -> dict[str, Any]:
             for code, record in (meta.get("excluded") or {}).items()
             if record.get("reason") == UNFETCHABLE_GAP
         },
+        # 短历史（缓存起点晚于请求起点）：degraded=已核实、pending=待补抓、
+        # dropped=补抓失败。排障时不必再猜「为什么只有后半段历史」。
+        "short_history": [short_records[code] for code in sorted(short_records)],
+        "short_history_codes": sorted(short_records),
         "usable": False,
     }
     if status["available"]:
@@ -1809,6 +1975,11 @@ def scan_daily(
     used_dataset = False
     meta: dict = {}
     present: set[str] = set()
+    short_history: dict[str, dict[str, Any]] = {}
+    # 当天补抓后起点已经覆盖请求起点的代码：即使旧 meta 还留着 pending 记录，
+    # 也不能再把它们标成短历史（评审 rev-20261130-004 P2-1）。
+    resolved: set[str] = set()
+    loaded_first: dict[str, pd.Timestamp] = {}
 
     with _DATASET_LOCK:
         meta = _read_dataset_meta(adj)
@@ -1834,6 +2005,9 @@ def scan_daily(
             frames.append(frame)
             used_dataset = True
             present = set(frame["ts_code"].astype(str)) if not frame.empty else set()
+    # 数据集里已核实的短历史（新股/停牌）与等待补抓的 short_history 缺口先带出来；
+    # 补抓结果在下面按 code 更新为 resolved/degraded/dropped。
+    short_history.update(_short_history_records(meta))
     # 只有「重拉也修不好」的缺口才抑制重拉；stale_end 必须补抓一次，否则一只
     # 昨日缓存的活跃股会永久缺席横截面（ADR-007 只容忍真的没有行）。补抓失败的
     # code 记成 unfetchable（attempted_at=当天），当天的后续扫描不再重复失败；
@@ -1879,6 +2053,7 @@ def scan_daily(
             if part is not None and not part.empty:
                 frames.append(part)
                 loaded.append(code)
+                loaded_first[code] = pd.Timestamp(part["trade_date"].min()).normalize()
             else:
                 failed[code] = "load_daily 返回空帧（扫描无数据）"
         if loaded or failed:
@@ -1894,8 +2069,41 @@ def scan_daily(
             # （review rev-20261129-003 r2，iss-mx1zqr0u-0a298f）。
             for code in loaded:
                 known_failed.pop(code, None)
-            with contextlib.suppress(Exception), _DATASET_LOCK:
-                build_daily_dataset(scope, start=_fmt(start_eff), end=end, adj=adj, unfetchable=known_failed)
+            try:
+                with _DATASET_LOCK:
+                    meta = build_daily_dataset(
+                        scope, start=_fmt(start_eff), end=end, adj=adj, unfetchable=known_failed
+                    )
+            except Exception as exc:  # noqa: BLE001 - 重建失败不能悄悄拿旧 meta 冒充结果
+                # 旧 meta 会把本次已补抓成功的代码继续标成缺口（setdefault 复活），
+                # 也可能让后续横截面读到过期 build：显式写诊断，由覆盖度暴露。
+                if diagnostics is not None:
+                    diagnostics.append(
+                        {"code": "", "error": f"数据集重建失败：{type(exc).__name__}: {exc}"}
+                    )
+            else:
+                # 重建后的 meta 才是最新缺口全集（含本次失败/已核实短历史）。
+                short_history.update(_short_history_records(meta))
+            # 本次补抓已解决的不再算短历史：起点覆盖请求起点 → 完整窗口。
+            for code in list(short_history):
+                if code in failed:
+                    short_history[code] = {**short_history[code], "status": "dropped", "reason": failed[code]}
+                    continue
+                first = loaded_first.get(code)
+                if first is None:
+                    continue
+                if first <= start_eff:
+                    short_history.pop(code)
+                    resolved.add(code)
+                else:
+                    short_history[code] = {
+                        **short_history[code],
+                        "status": "degraded",
+                        "cache_start": _fmt(first),
+                        "requested_start": _fmt(start_eff),
+                        "gap_days": _trading_gap_days(start_eff, first),
+                        "first_date": _fmt(first),
+                    }
 
     if gaps is not None:
         # 本次补抓失败的代码同样没有进入横截面：把真实错误填进 gaps，覆盖度就不必
@@ -1914,10 +2122,26 @@ def scan_daily(
     if not frames:
         if diagnostics:
             raise TushareError(f"扫描日线失败：{diagnostics[0].get('error')}")
-        return _finalize_scan(pd.DataFrame(), adj, meta, from_dataset=used_dataset)
+        return _finalize_scan(
+            pd.DataFrame(),
+            adj,
+            meta,
+            from_dataset=used_dataset,
+            short_history=short_history,
+            resolved=resolved,
+            start_eff=start_eff,
+        )
 
     out = pd.concat(frames, ignore_index=True)
-    out = _finalize_scan(out, adj, meta, from_dataset=used_dataset and not loaded)
+    out = _finalize_scan(
+        out,
+        adj,
+        meta,
+        from_dataset=used_dataset and not loaded,
+        short_history=short_history,
+        resolved=resolved,
+        start_eff=start_eff,
+    )
     if columns is not None and not out.empty:
         # 空结果没有列可校验：窗口内没有行 ≠ 请求了未知列，直接返回空帧。
         requested_columns = [str(c) for c in columns]
@@ -1936,23 +2160,33 @@ def _panel_coverage(
     loaded: Mapping[str, Any],
     diagnostics: list[dict[str, Any]] | None,
     gaps: Mapping[str, Mapping[str, Any]] | None = None,
+    short_history: Iterable[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """横截面面板覆盖度：请求/加载/丢弃代码数与逐只丢弃原因。
 
     ``gaps`` 是 ``scan_daily`` 回填的「当天被抑制的缺口」记录：这些代码不会重抓，
     因而没有 diagnostics；原因优先取记录里的 ``last_error``，否则按缺口类型给出
     稳定文案（``no_rows_in_window`` 等），避免退化成笼统的「扫描无数据」。
+
+    ``short_history`` 是短历史诊断（degraded/pending/dropped）：原样放进覆盖度，
+    补抓失败时用记录里的原因填充丢弃明细，不让短面板看起来像完整横截面。
     """
     errors = {
         str(item.get("code")): str(item.get("error") or "")
         for item in (diagnostics or [])
         if isinstance(item, Mapping) and item.get("code")
     }
+    short_list = [dict(item) for item in (short_history or []) if isinstance(item, Mapping)]
+    short_reasons = {
+        str(item.get("code")): str(item.get("reason"))
+        for item in short_list
+        if item.get("code") and item.get("reason")
+    }
     dropped: list[dict[str, str]] = []
     for code in requested:
         if code in loaded:
             continue
-        reason = errors.get(code)
+        reason = errors.get(code) or short_reasons.get(code)
         if not reason:
             record = (gaps or {}).get(code) or {}
             if record.get("reason") == UNFETCHABLE_GAP:
@@ -1966,6 +2200,7 @@ def _panel_coverage(
         "loaded_codes": len(loaded),
         "dropped_codes": len(dropped),
         "dropped": dropped,
+        "short_history": short_list,
     }
 
 
@@ -2028,11 +2263,12 @@ def load_daily_panel(
         diagnostics=diagnostics,
         gaps=gaps,
     )
+    short_history = list(frame.attrs.get("short_history") or [])
     result: dict[str, pd.DataFrame] = {}
     if frame.empty:
         if coverage is not None:
             coverage.clear()
-            coverage.update(_panel_coverage(code_list, result, diagnostics, gaps))
+            coverage.update(_panel_coverage(code_list, result, diagnostics, gaps, short_history))
         return result
     for code, chunk in frame.groupby("ts_code", sort=False):
         code = str(code)
@@ -2042,7 +2278,7 @@ def load_daily_panel(
         result[code] = enrich(item) if enrich_frames else item
     if coverage is not None:
         coverage.clear()
-        coverage.update(_panel_coverage(code_list, result, diagnostics, gaps))
+        coverage.update(_panel_coverage(code_list, result, diagnostics, gaps, short_history))
     if progress is not None:
         with contextlib.suppress(TypeError):
             progress(0.6, desc=f"日线面板 {len(result)}/{len(code_list)} 只就绪")
