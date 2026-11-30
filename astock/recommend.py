@@ -1770,6 +1770,8 @@ def _index_returns(as_of: str, lookback: int) -> pd.Series | None:
         end = pd.Timestamp(as_of)
         start = end - pd.Timedelta(days=int(max(lookback, 20) * 2) + 30)
         frame = load_index_daily("000300.SH", start=start, end=end)
+    except ContractError:
+        raise
     except Exception:  # noqa: BLE001 - 基准缺失时 beta 与基准净值降级，不阻断组合生成
         return None
     return _close_returns(frame, int(lookback))
@@ -1780,6 +1782,8 @@ def _market_caps(as_of: str) -> tuple[dict[str, float], str]:
         from .pit import _caps_on
 
         caps = _caps_on(as_of)
+    except ContractError:
+        raise
     except Exception:  # noqa: BLE001 - 市值缓存/数据源不可用时按 unknown 处理，不阻断推荐
         return {}, "unavailable"
     out: dict[str, float] = {}

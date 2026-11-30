@@ -2221,7 +2221,26 @@ class PortfolioLayerTests(unittest.TestCase):
             unavailable["turnover"]["basis_error"], "RuntimeError: db locked"
         )
 
-    def _generate(self, *, fail_portfolio: bool):
+    def test_index_and_caps_contract_errors_are_not_swallowed(self):
+        with (
+            patch.object(
+                recommend,
+                "load_index_daily",
+                side_effect=contracts.ContractError("IndexDaily", "缺少 close"),
+            ),
+            self.assertRaises(contracts.ContractError),
+        ):
+            recommend._index_returns("2026-11-06", 60)
+        with (
+            patch(
+                "astock.pit._caps_on",
+                side_effect=contracts.ContractError("MarketCap", "缺少 total_mv"),
+            ),
+            self.assertRaises(contracts.ContractError),
+        ):
+            recommend._market_caps("2026-11-06")
+
+    def _generate(self, *, fail_portfolio: bool, caps_contract_error: bool = False):
         """跑一次真实 generate_recommendation：组合层成功/失败两条路径。"""
         codes = ["000001.SZ", "000002.SZ", "000003.SZ"]
         closes = [10.0 + 0.1 * step for step in range(80)]
@@ -2304,7 +2323,18 @@ class PortfolioLayerTests(unittest.TestCase):
                     side_effect=lambda rows, n, max_per_industry=2: rows[:n],
                 )
             )
-            stack.enter_context(patch.object(recommend, "_market_caps", return_value=({}, "unavailable")))
+            if caps_contract_error:
+                stack.enter_context(
+                    patch.object(
+                        recommend,
+                        "_market_caps",
+                        side_effect=contracts.ContractError("MarketCap", "缺少 total_mv"),
+                    )
+                )
+            else:
+                stack.enter_context(
+                    patch.object(recommend, "_market_caps", return_value=({}, "unavailable"))
+                )
             stack.enter_context(patch.object(recommend, "_index_returns", return_value=None))
             stack.enter_context(patch.object(recommend, "next_open_date", return_value=pd.Timestamp("2026-12-01")))
             stack.enter_context(patch.object(recommend, "_report_markdown", return_value=""))
@@ -2351,6 +2381,18 @@ class PortfolioLayerTests(unittest.TestCase):
         )
         self.assertIn("生成失败", view)
         self.assertIn("RuntimeError: boom", view)
+
+    def test_generate_records_market_cap_contract_error(self):
+        result, payload, view = self._generate(
+            fail_portfolio=False, caps_contract_error=True
+        )
+        self.assertEqual(len(result.table), 3)
+        self.assertNotIn("portfolio", payload)
+        diagnostics = payload["diagnostics"]["portfolio"]
+        self.assertEqual(diagnostics["status"], "failed")
+        self.assertIn("ContractError", diagnostics["error"])
+        self.assertIn("MarketCap", diagnostics["error"])
+        self.assertIn("生成失败", view)
 
     def test_portfolio_view_reports_generation_failure(self):
         with (
