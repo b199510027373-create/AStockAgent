@@ -37,7 +37,7 @@ from .events import (
     sentiment,
     stock_basic,
 )
-from .ledger import make_evidence_id, normalize_pub_time
+from .ledger import make_evidence_id, normalize_pub_time, transaction
 from .scoring import event_scoring_params
 from .tushare_client import TushareClient
 from .utils import is_code, normalize_code
@@ -1361,6 +1361,8 @@ def _turnover_stats(
     forced: bool,
     previous_run_id: str | None = None,
     previous_data_as_of: str | None = None,
+    basis_source: str | None = None,
+    basis_error: str | None = None,
 ) -> dict:
     """按最终权重结算换手与成本（换手上限被硬约束推翻时如实记为 relaxed）。"""
     previous = _previous_map(previous_weights)
@@ -1398,6 +1400,8 @@ def _turnover_stats(
         "dropped_codes": sorted(code for code in previous if code not in target),
         "status": status,
         "basis": "previous_run" if previous else "cash",
+        "basis_source": basis_source or ("ledger" if previous else "cash"),
+        "basis_error": basis_error,
     }
 
 
@@ -1466,12 +1470,15 @@ def build_portfolio(
     previous_weights: dict[str, float] | None = None,
     previous_run_id: str | None = None,
     previous_data_as_of: str | None = None,
+    basis_source: str | None = None,
+    basis_error: str | None = None,
 ) -> dict:
     """约束型组合：输入 TopN 有序列表，输出可复算的权重与约束证据。
 
     holdings 每项：{code, name, industry, total_mv, vol, beta, rank?}；
     cov 为年化协方差矩阵（缺失时退化为对角波动率）；previous_weights 为上一批组合权重，
-    previous_run_id/previous_data_as_of 记录换手基准来自哪一批，便于追溯与复算。
+    previous_run_id/previous_data_as_of 记录换手基准来自哪一批，便于追溯与复算；
+    basis_source/basis_error 记录基准来源（ledger/missing/unavailable）与台账错误。
     """
     resolved = resolve_portfolio_params(params)
     items = [item for item in holdings if isinstance(item, dict) and item.get("code")]
@@ -1524,6 +1531,8 @@ def build_portfolio(
         forced=forced,
         previous_run_id=previous_run_id,
         previous_data_as_of=previous_data_as_of,
+        basis_source=basis_source,
+        basis_error=basis_error,
     )
     exposures_after = _exposures(final, resolved, betas, vols, cov, industry_of, bucket_of)
 
@@ -1602,6 +1611,11 @@ def build_portfolio(
         vol_status = "partial"
     else:
         vol_status = "ok"
+    # 波动率目标缩放同样是约束：触发时必须在 binding/status 里可见，
+    # 否则报告会出现「未触发」与「留现金 33%」自相矛盾。
+    binding["vol_target"] = bool(vol_state["scale"] < 1.0 - 1e-12)
+    if binding["vol_target"] and vol_status == "ok":
+        vol_status = "binding"
     unknown_buckets = [code for code in codes if bucket_of[code] == "unknown"]
     if not unknown_buckets:
         cap_status = "ok"
@@ -1756,6 +1770,8 @@ def _index_returns(as_of: str, lookback: int) -> pd.Series | None:
         end = pd.Timestamp(as_of)
         start = end - pd.Timedelta(days=int(max(lookback, 20) * 2) + 30)
         frame = load_index_daily("000300.SH", start=start, end=end)
+    except ContractError:
+        raise
     except Exception:  # noqa: BLE001 - 基准缺失时 beta 与基准净值降级，不阻断组合生成
         return None
     return _close_returns(frame, int(lookback))
@@ -1766,6 +1782,8 @@ def _market_caps(as_of: str) -> tuple[dict[str, float], str]:
         from .pit import _caps_on
 
         caps = _caps_on(as_of)
+    except ContractError:
+        raise
     except Exception:  # noqa: BLE001 - 市值缓存/数据源不可用时按 unknown 处理，不阻断推荐
         return {}, "unavailable"
     out: dict[str, float] = {}
@@ -1776,32 +1794,56 @@ def _market_caps(as_of: str) -> tuple[dict[str, float], str]:
     return (out, "ok") if out else ({}, "unavailable")
 
 
-def _previous_weights(
+def _previous_weights_detail(
     run_id: str,
-) -> tuple[dict[str, float] | None, str | None, str | None]:
-    """上一批组合权重（换手基准）：返回 (weights, previous_run_id, previous_data_as_of)。
+) -> tuple[dict[str, float] | None, str | None, str | None, str, str | None]:
+    """上一批组合权重及来源状态：ledger / missing / unavailable。
 
-    排序基准只有 payload 里的 run_id（rec_YYYYMMDDTHHMMSS_xxx，字典序即批次先后）：
-    文件 mtime 会被复制/恢复/备份改掉，文件名里的 stamp 是落盘时钟而非 run 语义时间，
-    两者都会让换手基准漂移。只取 run_id 严格早于当前批次的最大者：
-    回填的历史批次、未来时间的批次都不允许成为换手基准。
+    基准来源是台账 runs 表（LEDGER-01），不是推荐目录里的 JSON 文件：
+    只有同一次 _save 成功登记过 json_path 的批次才可能成为上一批。孤儿 JSON、
+    mtime 被复制/恢复改掉的文件、文件名 stamp 与 run 语义时间不一致的历史批次，
+    都不会再让换手基准漂移。只取 run_id 严格早于当前批次的最大者，并显式排除
+    回填批次（source=backfill_technical 或 run_id 以 backfill_ 开头）。
+
+    返回 (weights, previous_run_id, previous_data_as_of, source, error)：
+    source=ledger 表示找到可用基准；missing 表示台账里没有更早的组合批次；
+    unavailable 表示台账查询/归档读取失败，error 保留异常文本供报告与诊断。
     """
     try:
-        files = sorted(REC_DIR.glob("recommend_*.json"), key=lambda path: path.name)
-    except OSError:
-        return None, None, None
-    candidates: list[tuple[str, str | None, dict[str, float]]] = []
-    for path in files:
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(payload, dict):
-            continue
-        candidate_id = str(payload.get("run_id") or "")
+        with transaction() as conn:
+            rows = conn.execute(
+                """SELECT run_id, data_as_of, source, json_path
+                   FROM runs
+                   WHERE json_path IS NOT NULL AND run_id < ?
+                   ORDER BY run_id DESC
+                   LIMIT 50""",
+                (run_id,),
+            ).fetchall()
+    except Exception as exc:  # noqa: BLE001 - 台账不可用时退化为从现金建仓，不阻断推荐
+        return None, None, None, "unavailable", f"{type(exc).__name__}: {exc}"
+    if not rows:
+        return None, None, None, "missing", None
+    read_error: str | None = None
+    for row in rows:
+        candidate_id = str(row["run_id"] or "")
         if not candidate_id or candidate_id == run_id:
             continue
-        if run_id and candidate_id >= run_id:
+        source = str(row["source"] or "")
+        if candidate_id.startswith("backfill_") or source.startswith("backfill"):
+            continue
+        try:
+            payload = json.loads(
+                Path(str(row["json_path"])).read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError) as exc:
+            read_error = f"{type(exc).__name__}: {exc}"
+            continue
+        if not isinstance(payload, dict):
+            read_error = "归档内容不是 JSON 对象"
+            continue
+        # 台账 json_path 必须指向同 run 的归档，防止复制/错配的文件被当成基准。
+        if str(payload.get("run_id") or "") != candidate_id:
+            read_error = f"归档 run_id 与台账不一致：{payload.get('run_id')}"
             continue
         block = payload.get("portfolio") or {}
         weights = {
@@ -1811,13 +1853,21 @@ def _previous_weights(
         }
         weights = {code: number for code, number in weights.items() if number > 0}
         if weights:
-            candidates.append(
-                (candidate_id, str(payload.get("data_as_of") or "") or None, weights)
-            )
-    if not candidates:
-        return None, None, None
-    previous_id, previous_as_of, weights = max(candidates, key=lambda item: item[0])
-    return weights, previous_id, previous_as_of
+            previous_as_of = str(payload.get("data_as_of") or "") or None
+            return weights, candidate_id, previous_as_of, "ledger", None
+    if read_error:
+        return None, None, None, "unavailable", read_error
+    return None, None, None, "missing", None
+
+
+def _previous_weights(
+    run_id: str,
+) -> tuple[dict[str, float] | None, str | None, str | None]:
+    """兼容入口：只返回权重/批次/日期；来源状态由 _previous_weights_detail 提供。"""
+    weights, previous_run_id, previous_data_as_of, _source, _error = (
+        _previous_weights_detail(run_id)
+    )
+    return weights, previous_run_id, previous_data_as_of
 
 
 def portfolio_nav(
@@ -1909,7 +1959,9 @@ def build_run_portfolio(
             }
         )
     cov = _covariance(series_map, resolved.vol_lookback)
-    previous, previous_run_id, previous_data_as_of = _previous_weights(run_id)
+    previous, previous_run_id, previous_data_as_of, basis_source, basis_error = (
+        _previous_weights_detail(run_id)
+    )
     portfolio = build_portfolio(
         holdings,
         params=resolved.as_dict(),
@@ -1917,6 +1969,8 @@ def build_run_portfolio(
         previous_weights=previous,
         previous_run_id=previous_run_id,
         previous_data_as_of=previous_data_as_of,
+        basis_source=basis_source,
+        basis_error=basis_error,
     )
     portfolio["run_id"] = run_id
     portfolio["data_as_of"] = data_as_of
@@ -1968,11 +2022,12 @@ def _portfolio_markdown(block: dict | None, *, level: int = 2) -> str:
             ("industry", "行业上限"),
             ("market_cap", "小市值上限"),
             ("beta", "beta 区间"),
+            ("vol_target", "波动率目标"),
         )
         if binding.get(key)
     ]
     lines.append(
-        "**约束状态**：" + ("触发 " + "、".join(active) if active else "未触发（等权组合本身满足全部上限）")
+        "**约束状态**：" + ("触发 " + "、".join(active) if active else "未触发（等权组合本身满足全部上限与波动率目标）")
     )
     if status.get("market_cap") == "unavailable":
         lines.append("- 市值档：上游市值缓存不可用，本次全部按 unknown 处理，未施加小市值上限。")
@@ -2057,10 +2112,22 @@ def _portfolio_markdown(block: dict | None, *, level: int = 2) -> str:
             previous_text += (
                 f"：{turnover.get('previous_run_id')}"
                 f" · data_as_of {turnover.get('previous_data_as_of') or '—'}"
+                f" · 来源 {turnover.get('basis_source') or 'ledger'}"
             )
         previous_text += "）"
     else:
-        previous_text = "- 上一批次权重：不可用（按从现金建仓计换手，不施加换手上限）"
+        basis_source = str(turnover.get("basis_source") or "cash")
+        if basis_source == "missing":
+            previous_text = "- 上一批次权重：无（台账中没有更早的组合批次，按从现金建仓计换手）"
+        elif basis_source == "unavailable":
+            basis_error = turnover.get("basis_error")
+            detail = f"；{basis_error}" if basis_error else ""
+            previous_text = (
+                "- 上一批次权重：台账不可用（按从现金建仓计换手，不施加上限"
+                f"{detail}）"
+            )
+        else:
+            previous_text = "- 上一批次权重：不可用（按从现金建仓计换手，不施加上限）"
     lines.extend(
         [
             "**换手与成本**",
@@ -2386,6 +2453,8 @@ def generate_recommendation(
             "status": "ok",
             "digest": portfolio.get("digest"),
             "weights_sum": sum(item["weight"] for item in portfolio.get("weights") or []),
+            "turnover_basis_source": (portfolio.get("turnover") or {}).get("basis_source"),
+            "turnover_basis_error": (portfolio.get("turnover") or {}).get("basis_error"),
         }
     except Exception as exc:  # noqa: BLE001 - 组合层失败不能阻断推荐主产物，只记诊断
         portfolio = None
