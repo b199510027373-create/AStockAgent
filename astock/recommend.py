@@ -37,7 +37,7 @@ from .events import (
     sentiment,
     stock_basic,
 )
-from .ledger import make_evidence_id, normalize_pub_time
+from .ledger import make_evidence_id, normalize_pub_time, transaction
 from .scoring import event_scoring_params
 from .tushare_client import TushareClient
 from .utils import is_code, normalize_code
@@ -1361,6 +1361,7 @@ def _turnover_stats(
     forced: bool,
     previous_run_id: str | None = None,
     previous_data_as_of: str | None = None,
+    basis_source: str | None = None,
 ) -> dict:
     """按最终权重结算换手与成本（换手上限被硬约束推翻时如实记为 relaxed）。"""
     previous = _previous_map(previous_weights)
@@ -1398,6 +1399,7 @@ def _turnover_stats(
         "dropped_codes": sorted(code for code in previous if code not in target),
         "status": status,
         "basis": "previous_run" if previous else "cash",
+        "basis_source": basis_source or ("ledger" if previous else "cash"),
     }
 
 
@@ -1602,6 +1604,11 @@ def build_portfolio(
         vol_status = "partial"
     else:
         vol_status = "ok"
+    # 波动率目标缩放同样是约束：触发时必须在 binding/status 里可见，
+    # 否则报告会出现「未触发」与「留现金 33%」自相矛盾。
+    binding["vol_target"] = bool(vol_state["scale"] < 1.0 - 1e-12)
+    if binding["vol_target"] and vol_status == "ok":
+        vol_status = "binding"
     unknown_buckets = [code for code in codes if bucket_of[code] == "unknown"]
     if not unknown_buckets:
         cap_status = "ok"
@@ -1781,27 +1788,41 @@ def _previous_weights(
 ) -> tuple[dict[str, float] | None, str | None, str | None]:
     """上一批组合权重（换手基准）：返回 (weights, previous_run_id, previous_data_as_of)。
 
-    排序基准只有 payload 里的 run_id（rec_YYYYMMDDTHHMMSS_xxx，字典序即批次先后）：
-    文件 mtime 会被复制/恢复/备份改掉，文件名里的 stamp 是落盘时钟而非 run 语义时间，
-    两者都会让换手基准漂移。只取 run_id 严格早于当前批次的最大者：
-    回填的历史批次、未来时间的批次都不允许成为换手基准。
+    基准来源是台账 runs 表（LEDGER-01），不是推荐目录里的 JSON 文件：
+    只有同一次 _save 成功登记过 json_path 的批次才可能成为上一批。孤儿 JSON、
+    mtime 被复制/恢复改掉的文件、文件名 stamp 与 run 语义时间不一致的历史批次，
+    都不会再让换手基准漂移。只取 run_id 严格早于当前批次的最大者，并显式排除
+    回填批次（source=backfill_technical 或 run_id 以 backfill_ 开头）。
     """
     try:
-        files = sorted(REC_DIR.glob("recommend_*.json"), key=lambda path: path.name)
-    except OSError:
+        with transaction() as conn:
+            rows = conn.execute(
+                """SELECT run_id, data_as_of, source, json_path
+                   FROM runs
+                   WHERE json_path IS NOT NULL AND run_id < ?
+                   ORDER BY run_id DESC
+                   LIMIT 50""",
+                (run_id,),
+            ).fetchall()
+    except Exception:  # noqa: BLE001 - 台账不可用时退化为从现金建仓，不阻断推荐
         return None, None, None
-    candidates: list[tuple[str, str | None, dict[str, float]]] = []
-    for path in files:
+    for row in rows:
+        candidate_id = str(row["run_id"] or "")
+        if not candidate_id or candidate_id == run_id:
+            continue
+        source = str(row["source"] or "")
+        if candidate_id.startswith("backfill_") or source.startswith("backfill"):
+            continue
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
+            payload = json.loads(
+                Path(str(row["json_path"])).read_text(encoding="utf-8")
+            )
         except (OSError, ValueError):
             continue
         if not isinstance(payload, dict):
             continue
-        candidate_id = str(payload.get("run_id") or "")
-        if not candidate_id or candidate_id == run_id:
-            continue
-        if run_id and candidate_id >= run_id:
+        # 台账 json_path 必须指向同 run 的归档，防止复制/错配的文件被当成基准。
+        if str(payload.get("run_id") or "") != candidate_id:
             continue
         block = payload.get("portfolio") or {}
         weights = {
@@ -1811,13 +1832,9 @@ def _previous_weights(
         }
         weights = {code: number for code, number in weights.items() if number > 0}
         if weights:
-            candidates.append(
-                (candidate_id, str(payload.get("data_as_of") or "") or None, weights)
-            )
-    if not candidates:
-        return None, None, None
-    previous_id, previous_as_of, weights = max(candidates, key=lambda item: item[0])
-    return weights, previous_id, previous_as_of
+            previous_as_of = str(payload.get("data_as_of") or "") or None
+            return weights, candidate_id, previous_as_of
+    return None, None, None
 
 
 def portfolio_nav(
@@ -1968,11 +1985,12 @@ def _portfolio_markdown(block: dict | None, *, level: int = 2) -> str:
             ("industry", "行业上限"),
             ("market_cap", "小市值上限"),
             ("beta", "beta 区间"),
+            ("vol_target", "波动率目标"),
         )
         if binding.get(key)
     ]
     lines.append(
-        "**约束状态**：" + ("触发 " + "、".join(active) if active else "未触发（等权组合本身满足全部上限）")
+        "**约束状态**：" + ("触发 " + "、".join(active) if active else "未触发（等权组合本身满足全部上限与波动率目标）")
     )
     if status.get("market_cap") == "unavailable":
         lines.append("- 市值档：上游市值缓存不可用，本次全部按 unknown 处理，未施加小市值上限。")
@@ -2057,6 +2075,7 @@ def _portfolio_markdown(block: dict | None, *, level: int = 2) -> str:
             previous_text += (
                 f"：{turnover.get('previous_run_id')}"
                 f" · data_as_of {turnover.get('previous_data_as_of') or '—'}"
+                f" · 来源 {turnover.get('basis_source') or 'ledger'}"
             )
         previous_text += "）"
     else:

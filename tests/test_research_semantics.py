@@ -8,7 +8,8 @@ import os
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import ExitStack, redirect_stdout
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -27,6 +28,16 @@ from astock import (
 from astock.track import AlphaBanner
 
 ROOT = Path(recommend.__file__).resolve().parents[1]
+
+
+class _FixedDatetime(datetime):
+    """让 generate_recommendation 的 15:00 分支可被确定性测试。"""
+
+    current: datetime = datetime(2026, 11, 30, 16, 0)
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls.current
 
 
 class ActionVocabularyTests(unittest.TestCase):
@@ -1512,6 +1523,11 @@ class PortfolioLayerTests(unittest.TestCase):
         self.assertAlmostEqual(sum(weights), 1.0, places=6)
         self.assertAlmostEqual(max(weights), 0.1, places=6)
         self.assertFalse(any(block["constraints"]["binding"].values()))
+        self.assertFalse(block["constraints"]["binding"]["vol_target"])
+        self.assertIn(
+            "未触发（等权组合本身满足全部上限与波动率目标）",
+            recommend._portfolio_markdown(block),
+        )
 
     def test_industry_cap_binds(self):
         block = recommend.build_portfolio(self._holdings(4, industries=["银行"] * 4))
@@ -1549,7 +1565,11 @@ class PortfolioLayerTests(unittest.TestCase):
         self.assertAlmostEqual(after["vol"], 0.15, places=6)
         self.assertAlmostEqual(after["gross"], 0.670820, places=6)
         self.assertAlmostEqual(after["cash"], 0.329180, places=5)
-        self.assertEqual(block["constraints"]["status"]["vol_target"], "ok")
+        self.assertTrue(block["constraints"]["binding"]["vol_target"])
+        self.assertEqual(block["constraints"]["status"]["vol_target"], "binding")
+        markdown = recommend._portfolio_markdown(block)
+        self.assertIn("触发", markdown)
+        self.assertIn("波动率目标", markdown)
 
     def test_turnover_cap_hits_but_hard_caps_win(self):
         previous = {"000000.SZ": 0.5, "000001.SZ": 0.5}
@@ -1584,6 +1604,7 @@ class PortfolioLayerTests(unittest.TestCase):
         block = recommend.build_portfolio(self._holdings(5))
         turnover = block["turnover"]
         self.assertEqual(turnover["basis"], "cash")
+        self.assertEqual(turnover["basis_source"], "cash")
         self.assertFalse(turnover["capped"])
         self.assertAlmostEqual(turnover["one_way"], 0.5, places=6)
         self.assertEqual(turnover["status"], "ok")
@@ -1951,6 +1972,7 @@ class PortfolioLayerTests(unittest.TestCase):
         self.assertTrue(turnover["previous_available"])
         self.assertEqual(turnover["previous_run_id"], "rec_prev")
         self.assertEqual(turnover["previous_data_as_of"], "2026-11-05")
+        self.assertEqual(turnover["basis_source"], "ledger")
         self.assertEqual(block["inputs"]["previous_run_id"], "rec_prev")
         self.assertEqual(block["inputs"]["previous_data_as_of"], "2026-11-05")
         replayed = recommend.replay_portfolio(block)
@@ -2043,21 +2065,22 @@ class PortfolioLayerTests(unittest.TestCase):
         }
         with (
             tempfile.TemporaryDirectory() as tmp, patch.object(recommend, "REC_DIR", Path(tmp)),
+            patch.object(ledger, "DB_PATH", Path(tmp) / "ledger.db"),
         ):
             for index, run_id in run_ids.items():
+                path = Path(tmp) / f"recommend_{index:04d}.json"
                 payload = {
                     "run_id": run_id,
                     "data_as_of": f"2026-01{index:02d}",
                     "portfolio": {"weights": [{"code": "000001.SZ", "weight": index / 100}]},
                 }
-                # 文件名与 run_id 先后无关（模拟回填/恢复的历史批次）。
-                (Path(tmp) / f"recommend_{index:04d}.json").write_text(
-                    json.dumps(payload, ensure_ascii=False), encoding="utf-8"
-                )
-            (Path(tmp) / "recommend_9999.json").write_text(
+                path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+                ledger.save_run(payload, json_path=str(path))
+            # 未来批次：JSON 存在但没有台账行，不得成为基准。
+            (Path(tmp) / "recommend_orphan.json").write_text(
                 json.dumps(
                     {
-                        "run_id": "rec_99999999T000000_ffffffff",
+                        "run_id": "rec_20991231T000000_orphan",
                         "data_as_of": "2099-12-31",
                         "portfolio": {"weights": [{"code": "000001.SZ", "weight": 0.9}]},
                     },
@@ -2065,12 +2088,203 @@ class PortfolioLayerTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
+            # 回填批次：run_id 比当前批次大，但 source 明确是 backfill，必须跳过。
+            backfill_id = "rec_20990101T000000_backfill"
+            backfill_path = Path(tmp) / "recommend_backfill.json"
+            backfill_payload = {
+                "run_id": backfill_id,
+                "data_as_of": "2099-01-01",
+                "source": "backfill_technical",
+                "portfolio": {"weights": [{"code": "000001.SZ", "weight": 0.95}]},
+            }
+            backfill_path.write_text(
+                json.dumps(backfill_payload, ensure_ascii=False), encoding="utf-8"
+            )
+            ledger.save_run(backfill_payload, json_path=str(backfill_path))
             weights, previous_run_id, previous_data_as_of = recommend._previous_weights(
                 "rec_20260199T000000_current0"
             )
         self.assertEqual(previous_run_id, run_ids[1])
         self.assertEqual(previous_data_as_of, "2026-0101")
         self.assertAlmostEqual(weights["000001.SZ"], 0.01, places=9)
+
+    def test_previous_weights_reads_ledger_path_not_recommend_dir(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp, patch.object(recommend, "REC_DIR", Path(tmp)),
+            patch.object(ledger, "DB_PATH", Path(tmp) / "ledger.db"),
+        ):
+            archive = Path(tmp) / "archive"
+            archive.mkdir()
+            old_id = "rec_20261101T000000_aaaaaaaa"
+            archived = archive / "archived.json"
+            archived.write_text(
+                json.dumps(
+                    {
+                        "run_id": old_id,
+                        "data_as_of": "2026-11-01",
+                        "portfolio": {"weights": [{"code": "000001.SZ", "weight": 0.4}]},
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            ledger.save_run(
+                {
+                    "run_id": old_id,
+                    "data_as_of": "2026-11-01",
+                    "portfolio": {"weights": [{"code": "000001.SZ", "weight": 0.4}]},
+                },
+                json_path=str(archived),
+            )
+            # 推荐目录里的孤儿 JSON 权重更“新”，旧实现会误选它。
+            (Path(tmp) / "recommend_orphan.json").write_text(
+                json.dumps(
+                    {
+                        "run_id": "rec_20261102T000000_orphan",
+                        "data_as_of": "2026-11-02",
+                        "portfolio": {"weights": [{"code": "000001.SZ", "weight": 0.9}]},
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            weights, previous_run_id, previous_data_as_of = recommend._previous_weights(
+                "rec_20261103T000000_current0"
+            )
+        self.assertEqual(previous_run_id, old_id)
+        self.assertEqual(previous_data_as_of, "2026-11-01")
+        self.assertAlmostEqual(weights["000001.SZ"], 0.4, places=9)
+
+    def _generate(self, *, fail_portfolio: bool):
+        """跑一次真实 generate_recommendation：组合层成功/失败两条路径。"""
+        codes = ["000001.SZ", "000002.SZ", "000003.SZ"]
+        closes = [10.0 + 0.1 * step for step in range(80)]
+        frame = pd.DataFrame(
+            {
+                "trade_date": pd.bdate_range(end="2026-11-27", periods=80),
+                "open": closes,
+                "high": [value + 0.5 for value in closes],
+                "low": [value - 0.5 for value in closes],
+                "close": closes,
+                "vol": [1000] * 80,
+                "amount": [10000] * 80,
+            }
+        )
+        daily_map = dict.fromkeys(codes, frame)
+        basic = pd.DataFrame(
+            {
+                "ts_code": codes,
+                "name": ["股票一", "股票二", "股票三"],
+                "industry": ["行业一", "行业二", "行业三"],
+            }
+        )
+        cal = pd.DataFrame(
+            {
+                "cal_date": pd.bdate_range("2026-09-01", "2026-12-01"),
+                "is_open": [1] * len(pd.bdate_range("2026-09-01", "2026-12-01")),
+            }
+        )
+        score = {
+            "technical_score": 80.0,
+            "close": 10.2,
+            "ret20": 0.1,
+            "ret60": 0.2,
+            "rsi": 50.0,
+            "vol_ratio": 1.0,
+            "atr_pct": 0.02,
+            "drawdown": -0.05,
+            "trend": "up",
+        }
+        empty = pd.DataFrame()
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            stack.enter_context(patch.object(recommend, "REC_DIR", Path(tmp)))
+            stack.enter_context(patch.object(ledger, "DB_PATH", Path(tmp) / "ledger.db"))
+            stack.enter_context(
+                patch.object(
+                    recommend,
+                    "datetime",
+                    type("FixedDatetime", (_FixedDatetime,), {"current": datetime(2026, 11, 30, 16, 0)}),
+                )
+            )
+            stack.enter_context(patch.object(recommend, "parse_universe", return_value=codes))
+            stack.enter_context(patch.object(recommend, "stock_basic", return_value=basic))
+            stack.enter_context(
+                patch.object(
+                    recommend,
+                    "load_many",
+                    side_effect=lambda codes, progress=None, diagnostics=None, quality=None: daily_map,
+                )
+            )
+            stack.enter_context(
+                patch.object(recommend, "last_completed_trade_date", return_value=None)
+            )
+            stack.enter_context(patch.object(recommend, "load_trade_cal", return_value=cal))
+            stack.enter_context(patch.object(recommend, "technical_score", return_value=score))
+            stack.enter_context(patch.object(recommend, "fetch_announcements", return_value=empty))
+            stack.enter_context(patch.object(recommend, "fetch_reports", return_value=empty))
+            stack.enter_context(patch.object(recommend, "fetch_news", return_value=empty))
+            stack.enter_context(patch.object(recommend, "fetch_major_news", return_value=empty))
+            stack.enter_context(patch.object(recommend, "fetch_policy", return_value=empty))
+            stack.enter_context(patch.object(recommend, "evidence_for_stock", return_value=[]))
+            stack.enter_context(patch.object(recommend, "score_events", return_value=(50.0, {})))
+            stack.enter_context(
+                patch.object(recommend, "_fallback_reason", return_value=("测试理由", [], [], "观望", 0.5))
+            )
+            stack.enter_context(patch.object(recommend, "_market_snapshot", return_value={}))
+            stack.enter_context(
+                patch.object(
+                    recommend,
+                    "_pick_diverse",
+                    side_effect=lambda rows, n, max_per_industry=2: rows[:n],
+                )
+            )
+            stack.enter_context(patch.object(recommend, "_market_caps", return_value=({}, "unavailable")))
+            stack.enter_context(patch.object(recommend, "_index_returns", return_value=None))
+            stack.enter_context(patch.object(recommend, "next_open_date", return_value=pd.Timestamp("2026-12-01")))
+            stack.enter_context(patch.object(recommend, "_report_markdown", return_value=""))
+            stack.enter_context(patch.object(recommend, "_evidence_markdown", return_value=""))
+            if fail_portfolio:
+                stack.enter_context(
+                    patch.object(recommend, "build_run_portfolio", side_effect=RuntimeError("boom"))
+                )
+            result = recommend.generate_recommendation(
+                universe_text=",".join(codes), top_n=3, candidate_n=3, use_llm=False
+            )
+            payload = json.loads((Path(tmp) / "latest.json").read_text(encoding="utf-8"))
+            view = recommend.portfolio_view_markdown(payload["run_id"])
+        return result, payload, view
+
+    def test_generate_persists_portfolio_for_same_run_and_replays(self):
+        result, payload, view = self._generate(fail_portfolio=False)
+        self.assertEqual(len(result.table), 3)
+        block = payload["portfolio"]
+        self.assertEqual(payload["diagnostics"]["portfolio"]["status"], "ok")
+        self.assertEqual(payload["diagnostics"]["portfolio"]["digest"], block["digest"])
+        self.assertAlmostEqual(
+            payload["diagnostics"]["portfolio"]["weights_sum"],
+            sum(row["weight"] for row in block["weights"]),
+            places=9,
+        )
+        self.assertEqual([row["code"] for row in block["weights"]],
+                         [row["code"] for row in result.items])
+        replayed = recommend.replay_portfolio(block)
+        self.assertEqual(replayed["digest"], block["digest"])
+        self.assertEqual(
+            {row["code"]: row["weight"] for row in replayed["weights"]},
+            {row["code"]: row["weight"] for row in block["weights"]},
+        )
+        self.assertIn(block["digest"], view)
+
+    def test_generate_portfolio_failure_is_isolated_from_recommendation(self):
+        result, payload, view = self._generate(fail_portfolio=True)
+        self.assertEqual(len(result.table), 3)
+        self.assertNotIn("portfolio", payload)
+        self.assertEqual(
+            payload["diagnostics"]["portfolio"],
+            {"status": "failed", "error": "RuntimeError: boom"},
+        )
+        self.assertIn("生成失败", view)
+        self.assertIn("RuntimeError: boom", view)
 
     def test_portfolio_view_reports_generation_failure(self):
         with (
