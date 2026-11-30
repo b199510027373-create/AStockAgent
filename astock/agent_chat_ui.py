@@ -129,15 +129,28 @@ def _normalise_history(value: Any) -> list[dict[str, str]]:
 
 #: 与 ``render_citations_html`` 默认 ``limit=20`` 对齐：只有前 20 条有详情卡锚点。
 _CITATION_LINK_LIMIT = 20
+#: 引用详情卡保留最近 8 轮；更早的轮次被裁掉后其锚点失效，避免无限增长。
+_CITATION_TURNS_KEPT = 8
 
 
-def link_answer_citations(answer: str, citations: Sequence[Citation]) -> str:
+def _citation_prefix(turn: int | None) -> str:
+    """引用锚点前缀：``cite``（单轮）或 ``cite-<轮次>``（多轮隔离）。"""
+    return "cite" if turn is None else f"cite-{turn}"
+
+
+def link_answer_citations(
+    answer: str, citations: Sequence[Citation], *, turn: int | None = None
+) -> str:
     """把回答正文里的引用标签换成指向详情卡的可点击链接。
 
-    ``render_citations_html`` 按引用顺序生成 ``#cite-1``… 锚点；这里用同一顺序
-    把「《文件名》第 N 页 / 工作表「名」」包成 Markdown 链接，读者在回答里
+    ``render_citations_html`` 按引用顺序生成锚点；这里用同一顺序把
+    「《文件名》第 N 页 / 工作表「名」」包成 Markdown 链接，读者在回答里
     直接点引用就能跳到下方详情卡（验收 1：回答带可点击来源）。已经是链接的
     文本不重复包裹；没有精确出现在正文里的引用不改写回答。
+
+    ``turn`` 为当前轮次时锚点带轮次前缀（``cite-2-1``）：多轮对话里每轮都从
+    ``cite-1`` 重新编号，不加前缀会让第一轮回答的链接指到第三轮的卡片
+    （评审 iss-mx3hm0he）。
     """
     if not answer or not citations:
         return answer
@@ -147,6 +160,7 @@ def link_answer_citations(answer: str, citations: Sequence[Citation]) -> str:
             anchors.setdefault(citation.label, position)
     if not anchors:
         return answer
+    prefix = _citation_prefix(turn)
     labels = sorted(anchors, key=len, reverse=True)
     pattern = re.compile("|".join(re.escape(label) for label in labels))
 
@@ -155,9 +169,43 @@ def link_answer_citations(answer: str, citations: Sequence[Citation]) -> str:
         start, end = match.span()
         if start > 0 and answer[start - 1] == "[" and answer[end : end + 2] == "](":
             return label
-        return f"[{label}](#cite-{anchors[label]})"
+        return f"[{label}](#{prefix}-{anchors[label]})"
 
     return pattern.sub(_replace, answer)
+
+
+def _namespaced_citations_html(
+    citations: Sequence[Citation],
+    *,
+    turn: int,
+    memo: dict[tuple[Any, ...], Any] | None = None,
+) -> str:
+    """渲染本轮引用卡，并把 ``cite-N`` 锚点改写成 ``cite-<turn>-N``。"""
+    if not citations:
+        return ""
+    html = render_citations_html(citations, memo=memo)
+    prefix = f"cite-{turn}-"
+    html = html.replace('href="#cite-', f'href="#{prefix}')
+    html = html.replace('id="cite-', f'id="{prefix}')
+    return f'<div class="astock-cite-turn" data-turn="{turn}">{html}</div>'
+
+
+def _normalise_cite_turns(value: Any) -> list[tuple[int, str]]:
+    """还原 ``gr.State`` 里保存的历史引用块；坏数据直接丢弃而不是白屏。"""
+    if not isinstance(value, (list, tuple)):
+        return []
+    turns: list[tuple[int, str]] = []
+    for item in value:
+        if not isinstance(item, (list, tuple)) or len(item) != 2:
+            continue
+        try:
+            turn = int(item[0])
+        except (TypeError, ValueError):
+            continue
+        html = str(item[1] or "")
+        if html:
+            turns.append((turn, html))
+    return turns[-_CITATION_TURNS_KEPT:]
 
 
 def build_agent_chat_tab(
@@ -219,6 +267,8 @@ def build_agent_chat_tab(
 
     attachments_state = gr.State(value=[])
     figures_state = gr.State(value=[])
+    #: 已结束轮次的引用块（轮次, HTML）；保留最近 8 轮，旧回答的锚点才不会断。
+    cite_turns_state = gr.State(value=[])
 
     def handle_uploads(files: Any) -> tuple[list[Attachment], str]:
         paths = _paths(files)
@@ -232,6 +282,7 @@ def build_agent_chat_tab(
         history: Any,
         attachments: Sequence[Attachment] | None,
         files: Any,
+        cite_turns: Any = None,
     ) -> Iterator[tuple[Any, ...]]:
         chat = _normalise_history(history)
         text = str(message or "").strip()
@@ -246,10 +297,14 @@ def build_agent_chat_tab(
                 gr.skip(),
                 gr.skip(),
                 gr.skip(),
+                cite_turns,
             )
             return
         chat.append({"role": "user", "content": text})
         chat.append({"role": "assistant", "content": ""})
+        # 轮次从 1 开始；引用锚点带轮次前缀，旧回答的链接不会指到新卡片。
+        turn_no = sum(1 for item in chat if item["role"] == "user")
+        turns = _normalise_cite_turns(cite_turns)
         steps: list[StepRecord] = []
         figures: list[Figure] = []
         issues: list[ChartIssue] = []
@@ -257,18 +312,28 @@ def build_agent_chat_tab(
         citations: list[Citation] = []
         # 引用定位要读盘/扫目录，只在引用集合变化时重算（评审 iss-mwmtt39d）。
         cite_key: tuple[tuple[Any, ...], ...] | None = None
-        cite_html = _EMPTY_CITATIONS
+        cite_html = ""
         cite_memo: dict[tuple[Any, ...], Any] = {}
 
-        def citations_block() -> str:
+        def current_citations_html() -> str:
             nonlocal cite_key, cite_html
             key = tuple(
                 (item.label, item.page, item.sheet, item.file_id) for item in citations
             )
             if key != cite_key:
                 cite_key = key
-                cite_html = render_citations_html(citations, memo=cite_memo)
+                cite_html = _namespaced_citations_html(
+                    citations, turn=turn_no, memo=cite_memo
+                )
             return cite_html
+
+        def citations_block() -> str:
+            # 当前轮单独渲染；已落进 turns 的旧轮次不再重复。
+            blocks = [html for number, html in turns if number != turn_no]
+            live = current_citations_html()
+            if live:
+                blocks.append(live)
+            return "".join(blocks) or _EMPTY_CITATIONS
 
         yield (
             chat,
@@ -280,6 +345,7 @@ def build_agent_chat_tab(
             [],
             _EMPTY_ISSUES,
             [],
+            turns,
         )
         try:
             for event in controller.ask(
@@ -305,12 +371,20 @@ def build_agent_chat_tab(
                         figures = collect_figures(result.steps)
                         issues = collect_chart_issues(result.steps)
                         citations = collect_citations(result.steps, result.answer)
+                        if citations:
+                            # 把本轮引用卡按轮次存进 State，下一轮重新渲染面板时
+                            # 旧回答里的 #cite-<轮次>-N 仍然指向正确卡片。
+                            current = current_citations_html()
+                            turns = [item for item in turns if item[0] != turn_no]
+                            if current:
+                                turns.append((turn_no, current))
+                            turns = turns[-_CITATION_TURNS_KEPT:]
                         if result.answer and not event.stopped:
                             # 流式阶段点过「停止输出」时，界面保留已产出的片段，
                             # 不用完整回答覆盖，避免与状态栏文案矛盾（iss-mwn7nzfl）。
                             # 引用标签链接到下方详情卡，回答本身即带可点击来源。
                             chat[-1]["content"] = link_answer_citations(
-                                result.answer, citations
+                                result.answer, citations, turn=turn_no
                             )
                     timeline = render_steps_html(steps)
                     status_text = event.text
@@ -336,6 +410,7 @@ def build_agent_chat_tab(
                     exports_list,
                     render_chart_issues_html(issues),
                     figures,
+                    turns,
                 )
         except Exception as exc:  # noqa: BLE001 - 页面不能因为一轮对话而白屏
             yield (
@@ -348,6 +423,7 @@ def build_agent_chat_tab(
                 exports_list,
                 render_chart_issues_html(issues),
                 figures,
+                turns,
             )
 
     outputs = [
@@ -360,6 +436,7 @@ def build_agent_chat_tab(
         export_files,
         chart_issues_html,
         figures_state,
+        cite_turns_state,
     ]
 
     def replay_last(
@@ -395,8 +472,16 @@ def build_agent_chat_tab(
         merged = list(result.paths) + [p for p in old_exports if p not in result.paths]
         return render_figures_html(replayed), merged, result.status, replayed
 
-    send.click(respond, [message, chatbot, attachments_state, uploader], outputs)
-    message.submit(respond, [message, chatbot, attachments_state, uploader], outputs)
+    send.click(
+        respond,
+        [message, chatbot, attachments_state, uploader, cite_turns_state],
+        outputs,
+    )
+    message.submit(
+        respond,
+        [message, chatbot, attachments_state, uploader, cite_turns_state],
+        outputs,
+    )
     stop.click(
         lambda: controller.interrupt(),
         None,
@@ -423,6 +508,7 @@ def build_agent_chat_tab(
             [],
             _EMPTY_ISSUES,
             [],
+            [],
         ),
         None,
         outputs,
@@ -442,6 +528,7 @@ def build_agent_chat_tab(
         "upload_status": upload_status,
         "attachments_state": attachments_state,
         "figures_state": figures_state,
+        "cite_turns_state": cite_turns_state,
         "steps_html": steps_html,
         "figures_html": figures_html,
         "chart_issues_html": chart_issues_html,

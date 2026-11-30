@@ -30,6 +30,7 @@ from astock.agent import (
     StopReason,
     ToolCall,
     ToolResult,
+    chart_render,
 )
 from astock.agent import files as F
 from astock.agent.chat import AgentChatController, ChatEvent
@@ -65,24 +66,35 @@ class _ScriptedController:
 
     db_path = None
 
-    def __init__(self, steps: list[StepRecord], answer: str) -> None:
-        self._steps = steps
-        self._answer = answer
+    def __init__(
+        self,
+        steps: list[StepRecord] | None = None,
+        answer: str = "",
+        *,
+        scripts: list[tuple[list[StepRecord], str]] | None = None,
+    ) -> None:
+        self._scripts = (
+            list(scripts) if scripts is not None else [(list(steps or []), answer)]
+        )
+        self._asked = 0
 
     def model_banner(self) -> str:
         return "离线桩"
 
     def ask(self, text: str, attachments: Any = (), files: Any = ()):
-        for step in self._steps:
+        index = min(self._asked, len(self._scripts) - 1)
+        self._asked += 1
+        steps, answer = self._scripts[index]
+        for step in steps:
             yield ChatEvent(kind="step", step=step, text="")
-        yield ChatEvent(kind="answer", text=self._answer)
+        yield ChatEvent(kind="answer", text=answer)
         yield ChatEvent(
             kind="done",
             text="已完成。",
             result=AgentRunResult(
-                answer=self._answer,
+                answer=answer,
                 stop_reason=StopReason.COMPLETED,
-                steps=list(self._steps),
+                steps=list(steps),
                 tokens_used=1,
                 elapsed_seconds=0.1,
                 session_id="s",
@@ -129,10 +141,10 @@ def test_answer_citation_is_clickable_and_links_to_detail_card() -> None:
     final = list(components["respond"]("营收增速如何？", [], [], []))[-1]
 
     shown = final[0][-1]["content"]
-    assert f"[{label}](#cite-1)" in shown
+    assert f"[{label}](#cite-1-1)" in shown
     assert "营业收入同比增长 12%" in shown
-    assert 'id="cite-1"' in final[4]
-    assert 'href="#cite-1"' in final[4]
+    assert 'id="cite-1-1"' in final[4]
+    assert 'href="#cite-1-1"' in final[4]
 
 
 def test_answer_without_citation_text_gets_no_phantom_link() -> None:
@@ -152,11 +164,11 @@ def test_answer_without_citation_text_gets_no_phantom_link() -> None:
     final = list(components["respond"]("总结一下", [], [], []))[-1]
 
     assert final[0][-1]["content"] == answer
-    assert "cite-1" in final[4]  # 详情卡仍可点，但回答正文没有被篡改
+    assert 'id="cite-1-1"' in final[4]  # 详情卡仍可点，但回答正文没有被篡改
 
 
-def test_real_table_chart_returns_figure_export_and_replay(tmp_path: Path) -> None:
-    """验收 2/3：真实 table_chart → 可渲染 figure → HTML 导出 → 按记录重放。"""
+def _real_table_components(tmp_path: Path) -> tuple[Any, str]:
+    """真实 xlsx → 文件注册表 → 运行时 → 对话 Tab；返回组件与固定引用标签。"""
     store = tmp_path / "store"
     index_db = tmp_path / "index.db"
     audit_db = tmp_path / "audit.db"
@@ -196,10 +208,18 @@ def test_real_table_chart_returns_figure_export_and_replay(tmp_path: Path) -> No
         db_path=audit_db,
         chunk_chars=200,
     )
+    with mock.patch.dict(
+        os.environ, {"ASTOCK_AGENT_EXPORT_DIR": str(tmp_path / "exports")}
+    ), gr.Blocks():
+        components = build_agent_chat_tab(controller=controller, artifact_root=artifacts)
+    return components, citation
+
+
+def test_real_table_chart_returns_figure_export_and_replay(tmp_path: Path) -> None:
+    """验收 2/3：真实 table_chart → 可渲染 figure → HTML 导出 → 按记录重放。"""
+    components, citation = _real_table_components(tmp_path)
     export_root = tmp_path / "exports"
     with mock.patch.dict(os.environ, {"ASTOCK_AGENT_EXPORT_DIR": str(export_root)}):
-        with gr.Blocks():
-            components = build_agent_chat_tab(controller=controller, artifact_root=artifacts)
         frames = list(
             components["respond"]("把月度销售按月份汇总，画成柱状图", [], [], [])
         )
@@ -216,11 +236,15 @@ def test_real_table_chart_returns_figure_export_and_replay(tmp_path: Path) -> No
     assert final[8][0].artifact_id
     assert final[8][0].artifact_version >= 1
     # 引用链接与导出文件都到 UI。
-    assert f"[{citation}](#cite-1)" in final[0][-1]["content"]
-    assert 'id="cite-1"' in final[4]
+    assert f"[{citation}](#cite-1-1)" in final[0][-1]["content"]
+    assert 'id="cite-1-1"' in final[4]
     html_files = [Path(item) for item in final[6] if str(item).endswith(".html")]
     assert html_files and html_files[0].is_file()
-    assert not final[7] or "PNG 未导出" in final[7]
+    # 评审 ccd623：PNG 是否导出要看真实产物或状态栏降级说明，不能读空的图表问题面板。
+    png_files = [Path(item) for item in final[6] if str(item).lower().endswith(".png")]
+    assert png_files or "未生成 PNG" in final[5], final[5]
+    for png in png_files:
+        assert png.is_file()
 
     # 验收 3：一次重放按审计记录还原，不改写原记录。
     assert "已按记录重放" in replay_status
@@ -228,6 +252,29 @@ def test_real_table_chart_returns_figure_export_and_replay(tmp_path: Path) -> No
     assert any(str(item).endswith(".replay.html") for item in replay_files)
     assert replay_figures[-1].artifact_id == final[8][0].artifact_id
     assert replay_figures[-1].artifact_version == final[8][0].artifact_version
+
+
+def test_table_chart_without_png_reports_degradation_in_status(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """验收 3：kaleido/Chrome 不可用时只降级 PNG，状态栏写明原因而不是静默。"""
+    monkeypatch.setattr(
+        chart_render,
+        "_try_png",
+        lambda figure, *, width, height: (None, "kaleido not installed"),
+    )
+    components, _ = _real_table_components(tmp_path)
+    with mock.patch.dict(
+        os.environ, {"ASTOCK_AGENT_EXPORT_DIR": str(tmp_path / "exports")}
+    ):
+        final = list(
+            components["respond"]("把月度销售按月份汇总，画成柱状图", [], [], [])
+        )[-1]
+
+    assert not [item for item in final[6] if str(item).lower().endswith(".png")]
+    assert "未生成 PNG" in final[5]
+    assert "kaleido" in final[5]
+    assert "<iframe" in final[3]  # 图仍然生成，只降级 PNG
 
 
 def test_table_chart_failure_explains_reason_and_missing_inputs() -> None:
@@ -255,3 +302,53 @@ def test_table_chart_failure_explains_reason_and_missing_inputs() -> None:
     # 回答本身仍然完整收尾，不因图表失败而白屏。
     assert final[0][-1]["content"].startswith("这轮没有生成图表")
     assert "已完成" in final[5]
+
+
+def test_multi_turn_citations_keep_previous_links_alive() -> None:
+    """评审 iss-mx3hm0he：第二轮重新编号后，第一轮回答的引用链接仍指向原卡片。"""
+    label_a = "《年报.pdf》第 2 页"
+    label_b = "《季报.pdf》工作表「收入」A1:B9"
+    step_a = _step(
+        tool="file_search",
+        arguments={},
+        result=ToolResult(text="年报命中", metadata={"citations": [label_a]}),
+    )
+    step_b = _step(
+        tool="table_query",
+        arguments={},
+        result=ToolResult(text="季报命中", metadata={"citations": [label_b]}),
+    )
+    step_c = _step(
+        tool="lookup_price",
+        arguments={"code": "600519.SH"},
+        result=ToolResult(text="收盘价 1680.00", metadata={}),
+    )
+    controller = _ScriptedController(
+        scripts=[
+            ([step_a], f"第一轮见{label_a}。"),
+            ([step_b], f"第二轮见{label_b}。"),
+            ([step_c], "第三轮没有文件引用。"),
+        ]
+    )
+    with gr.Blocks():
+        components = build_agent_chat_tab(controller=controller)
+
+    first = list(components["respond"]("第一问", [], [], []))[-1]
+    assert f"[{label_a}](#cite-1-1)" in first[0][-1]["content"]
+    assert 'id="cite-1-1"' in first[4]
+
+    second = list(components["respond"]("第二问", first[0], [], [], first[9]))[-1]
+    assert f"[{label_b}](#cite-2-1)" in second[0][-1]["content"]
+    # 第一轮回答没有被改写，详情卡也还在；第二轮卡片另起锚点。
+    assert f"[{label_a}](#cite-1-1)" in second[0][1]["content"]
+    assert 'id="cite-1-1"' in second[4]
+    assert 'id="cite-2-1"' in second[4]
+    assert 'href="#cite-1-1"' in second[4]
+    assert 'href="#cite-2-1"' in second[4]
+
+    # 第三轮无引用：不能清空旧卡片，也不能给回答硬造链接。
+    third = list(components["respond"]("第三问", second[0], [], [], second[9]))[-1]
+    assert "](#cite-" not in third[0][-1]["content"]
+    assert 'id="cite-1-1"' in third[4]
+    assert 'id="cite-2-1"' in third[4]
+    assert [turn for turn, _ in third[9]] == [1, 2]

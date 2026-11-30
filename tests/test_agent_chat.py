@@ -1388,7 +1388,7 @@ class UiBuilderTests(unittest.TestCase):
         self.assertIn("plotly-ui-table", final[3])
         self.assertIn("查看图表 spec / 来源", final[3])
         self.assertIn("PNG：art_ui_table.png", final[3])
-        self.assertEqual(len(final), 9)
+        self.assertEqual(len(final), 10)
         self.assertEqual(final[7], "")  # 正常图表没有降级说明
         self.assertEqual(len(final[8]), 1)
         self.assertEqual(final[8][0].artifact_id, "art_ui_table")
