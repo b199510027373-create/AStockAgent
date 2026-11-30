@@ -562,6 +562,64 @@ def test_compute_ic_matches_legacy_per_factor_implementation(neutralize: bool) -
         assert quantile_table.loc[label, "样本日数"] == len(records)
 
 
+@pytest.mark.parametrize("neutralize", [True, False])
+def test_compute_ic_daily_quantile_means_match_legacy_at_raw_precision(neutralize: bool) -> None:
+    """原始精度对照：逐日分位均值与 IC（未 round）必须与旧实现在 1e-9 内一致。
+
+    分位表只保留 2 位小数（分辨率 1e-4），因此表值对照不能证明验收 #2 的 1e-9；
+    这里直接调用 ``_daily_ic_quantiles`` 取回旧实现同样粒度的逐日 5 桶均值，
+    逐日期、逐桶、逐因子比对，同时复核 t/p 的原始值（非表内 round 值）。
+    """
+    panel = _mixed_missing_panel().dropna(subset=["fwd"]).copy()
+    active, legacy_ics, legacy_quantile = _legacy_cells(panel, neutralize)
+    overlap = max(1, math.ceil(5 / 5))
+    daily_ics, daily_quantiles = F._daily_ic_quantiles(panel, active, neutralize)
+
+    for factor in active:
+        new_entries = daily_ics[factor]
+        old_entries = legacy_ics[factor]
+        assert [date for date, _ in new_entries] == [date for date, _ in old_entries], factor
+        new_ic = np.asarray([value for _, value in new_entries], dtype=float)
+        old_ic = np.asarray([value for _, value in old_entries], dtype=float)
+        np.testing.assert_allclose(new_ic, old_ic, rtol=0, atol=1e-9, err_msg=f"{factor}.IC 原始值")
+
+        new_mean, new_std = float(new_ic.mean()), float(new_ic.std(ddof=1))
+        old_mean, old_std = float(old_ic.mean()), float(old_ic.std(ddof=1))
+        new_t = new_mean / (new_std / math.sqrt(len(new_ic)))
+        old_t = old_mean / (old_std / math.sqrt(len(old_ic)))
+        new_p = F.student_t_p(new_t, max(1.0, F.effective_n(len(new_ic), overlap) - 1))
+        old_p = F.student_t_p(old_t, max(1.0, F.effective_n(len(old_ic), overlap) - 1))
+        assert new_t == pytest.approx(old_t, abs=1e-9, rel=0), f"{factor}.t 原始值"
+        assert new_p == pytest.approx(old_p, abs=1e-9, rel=0), f"{factor}.p 原始值"
+
+        new_q = daily_quantiles[factor]
+        old_q = legacy_quantile[factor]
+        assert len(new_q) == len(old_q), factor
+        for index, (means, legacy_series) in enumerate(zip(new_q, old_q, strict=True)):
+            expected = legacy_series.to_numpy(dtype=float)
+            assert np.isnan(means).tolist() == np.isnan(expected).tolist(), f"{factor} 第 {index} 日空桶位置"
+            valid = ~np.isnan(expected)
+            np.testing.assert_allclose(
+                means[valid], expected[valid], rtol=0, atol=1e-9, err_msg=f"{factor} 第 {index} 日分位均值"
+            )
+
+
+def test_compute_ic_neutralize_false_skips_neutralization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """neutralize=False 快路径不得调用中性化（也不应构造行业/市值输入）。"""
+    calls: list[int] = []
+
+    def _forbidden(*args: Any, **kwargs: Any) -> np.ndarray:
+        calls.append(1)
+        raise AssertionError("neutralize=False 不应触发中性化")
+
+    monkeypatch.setattr(F, "_neutralize_matrix", _forbidden)
+    result = F.compute_ic(_mixed_missing_panel(), horizon=5, neutralize=False, rebalance=5)
+    assert calls == []
+    assert not result.quantile_table.empty
+
+
 def test_compute_ic_does_not_share_samples_between_missing_patterns() -> None:
     """不同缺失模式的因子不得共用样本：移除别的因子必须不改变本因子任何数字。"""
     panel = _mixed_missing_panel()

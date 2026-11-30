@@ -297,6 +297,46 @@ def _neutralize_matrix(
     return out
 
 
+def _daily_ic_quantiles(
+    panel: pd.DataFrame,
+    active: list[str],
+    neutralize: bool,
+) -> tuple[dict[str, list[tuple[Any, float]]], dict[str, list[np.ndarray]]]:
+    """逐日计算各因子 RankIC 与 5 分位桶均值（原始精度，不做表格取整）。
+
+    返回 ``(daily_ics, daily_quantiles)``：前者为 ``因子 -> [(date, ic), ...]``，
+    后者为 ``因子 -> [np.ndarray(5), ...]``，只保留至少 3 个非空桶的日期。
+    ``neutralize=False`` 时不构造行业编码/市值数组，保持快路径。
+    """
+    # 一次装配矩阵 + 单次日期 groupby：11 个因子共用同一份日期分组与缺失掩码
+    matrix = np.column_stack([pd.to_numeric(panel[f], errors="coerce").to_numpy(dtype=float) for f in active])
+    fwd = pd.to_numeric(panel["fwd"], errors="coerce").to_numpy(dtype=float)
+    industry_codes: np.ndarray | None = None
+    log_size = np.full(len(panel), np.nan, dtype=float)
+    if neutralize:
+        if "industry" in panel.columns:
+            industry_codes = pd.factorize(panel["industry"].fillna("其他").astype(str), sort=True)[0].astype(np.intp)
+        if "size" in panel.columns:
+            sizes = pd.to_numeric(panel["size"], errors="coerce").clip(lower=1).to_numpy(dtype=float)
+            log_size = np.log(sizes)
+    daily_ics: dict[str, list[tuple[Any, float]]] = {factor: [] for factor in active}
+    daily_quantiles: dict[str, list[np.ndarray]] = {factor: [] for factor in active}
+    for date, positions in panel.groupby("date").indices.items():
+        values = matrix[positions]
+        if neutralize:
+            group_industry = industry_codes[positions] if industry_codes is not None else None
+            values = _neutralize_matrix(values, log_size[positions], group_industry)
+        day_fwd = fwd[positions]
+        for column, factor in enumerate(active):
+            ic, means = _ic_and_quantile_means(values[:, column], day_fwd)
+            if ic is None:
+                continue
+            daily_ics[factor].append((date, ic))
+            if means is not None and int(np.count_nonzero(~np.isnan(means))) >= 3:
+                daily_quantiles[factor].append(means)
+    return daily_ics, daily_quantiles
+
+
 def compute_ic(
     panel: pd.DataFrame,
     horizon: int = 5,
@@ -342,35 +382,9 @@ def compute_ic(
         monthly=monthly,
     )
     ic_series = pd.DataFrame(index=sorted(panel["date"].unique()))
-    quantile_records: dict[str, list[np.ndarray]] = {f: [] for f in active}
     rows = []
     overlap = max(1, math.ceil(horizon / max(1, int(rebalance))))
-
-    # 一次装配矩阵 + 单次日期 groupby：11 个因子共用同一份日期分组与缺失掩码
-    matrix = np.column_stack([pd.to_numeric(panel[f], errors="coerce").to_numpy(dtype=float) for f in active])
-    fwd = pd.to_numeric(panel["fwd"], errors="coerce").to_numpy(dtype=float)
-    industry_codes: np.ndarray | None = None
-    if "industry" in panel.columns:
-        industry_codes = pd.factorize(panel["industry"].fillna("其他").astype(str), sort=True)[0].astype(np.intp)
-    if "size" in panel.columns:
-        sizes = pd.to_numeric(panel["size"], errors="coerce").clip(lower=1).to_numpy(dtype=float)
-        log_size = np.log(sizes)
-    else:
-        log_size = np.full(len(panel), np.nan, dtype=float)
-    daily_ics: dict[str, list[tuple[Any, float]]] = {factor: [] for factor in active}
-    for date, positions in panel.groupby("date").indices.items():
-        values = matrix[positions]
-        if neutralize:
-            group_industry = industry_codes[positions] if industry_codes is not None else None
-            values = _neutralize_matrix(values, log_size[positions], group_industry)
-        day_fwd = fwd[positions]
-        for column, factor in enumerate(active):
-            ic, means = _ic_and_quantile_means(values[:, column], day_fwd)
-            if ic is None:
-                continue
-            daily_ics[factor].append((date, ic))
-            if means is not None and int(np.count_nonzero(~np.isnan(means))) >= 3:
-                quantile_records[factor].append(means)
+    daily_ics, quantile_records = _daily_ic_quantiles(panel, active, neutralize)
 
     for factor in active:
         ics = daily_ics[factor]
