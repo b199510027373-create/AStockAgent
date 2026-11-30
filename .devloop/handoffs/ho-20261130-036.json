@@ -1,0 +1,129 @@
+{
+  "id": "ho-20261130-036",
+  "role": "developer",
+  "kind": "initial",
+  "planItemId": "plan-20261130-003",
+  "threadId": null,
+  "sessionId": "",
+  "title": "compute_ic 批量中性化与 numpy 分位/单次 groupby（plan-20261130-003）",
+  "summary": "compute_ic 改为单次按日期遍历 + 按 (date,row-mask) 分块批量中性化（多列 RHS 一次 lstsq，不共用共同样本），分位改 numpy（stable rank/quantile/searchsorted/bincount），保留 Q1–Q5、Q5-Q1%、单调性、样本日数与列序，neutralize=False 快路径保留。性能（133 日期×49 代码×11 因子=1463 单元格，min of 3）：neutralize=True 12.569s→0.767s、False 8.517s→0.657s，远优于 5.5–7s 目标；混合缺失面板上与改前逐因子实现 1e-9 逐值等价（IC 序列/统计/分位/t/p）。新增 3 组测试；mypy 47 文件 Success、ruff 绿、目标 12 passed、相关 90 passed。注意：提交 50c31b2 被并发 rebase 丢弃，已从备份分支恢复并合并 main 薄横截面防护，最终提交 a8f89bd。",
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "按 (date,row-mask) 分组；同一掩码共享行业/规模设计矩阵，多列 RHS 一次 lstsq；禁止 11 因子共用共同样本（会改变逐因子样本）",
+      "source": "plan-20261130-003 描述 + 验收1"
+    },
+    {
+      "id": "R2",
+      "text": "与当前逐因子实现在 IC、分位均值（Q1–Q5、Q5-Q1）、t/p 上 1e-9 等价（缺失模式不同的测试面板）",
+      "source": "plan-20261130-003 验收2"
+    },
+    {
+      "id": "R3",
+      "text": "默认 neutralize=True 从 11–13s 降到约 5.5–7s（记录命令/前后数值）",
+      "source": "plan-20261130-003 验收3"
+    },
+    {
+      "id": "R4",
+      "text": "分位/桶均值输出列与顺序不变；neutralize=False 快路径保留",
+      "source": "plan-20261130-003 验收4"
+    },
+    {
+      "id": "R5",
+      "text": "目标测试 + 相关全量测试 + mypy/ruff 全绿",
+      "source": "plan-20261130-003 验收5"
+    },
+    {
+      "id": "R6",
+      "text": "p 值/显著性只走 astock/stats.py，IC 按日期聚合（effective_n/student_t_p/benjamini_hochberg 用法不变）",
+      "source": "ADR-006 / STAT-01 契约"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/factors.py",
+      "summary": "重写 compute_ic 的逐日期计算：新增 _QUANTILE_GRID/_stable_ranks/_average_ranks/_ic_and_quantile_means/_neutralize_matrix；单次 groupby('date')，按 row-mask 分块共享「常数列+行业哑变量+log(市值)」设计矩阵，多列 RHS 一次 lstsq（不同缺失模式仍各自求解，不共用共同样本）；分位用 stable rank → np.quantile 内边界 → searchsorted → np.bincount；分位聚合改 numpy 的 stacked/count_nonzero/nansum；neutralize=False 仅跳过中性化矩阵；合并 main 的薄横截面防护（ICIR 列缺失时不按 ICIR 排序、usable==0 追加状态文案）",
+      "commit": "a8f89bd"
+    },
+    {
+      "path": "tests/test_factors_panel.py",
+      "summary": "以 main 版本为基底补回：QUANTILE_COLUMNS/IC_COLUMNS 断言常量、_mixed_missing_panel（11 因子各自不同缺失模式 + rsi_14 重并列 + size/industry/fwd 缺失）、旧实现 oracle（_legacy_rank_corr/_legacy_rank_ic/_legacy_neutralize/_legacy_cells）、以及 1e-9 等价（True/False）、缺失模式不共用样本（1e-12）、输出列与顺序不变三组测试（含 _reference_panel 的 mypy assert）",
+      "commit": "a8f89bd"
+    }
+  ],
+  "tests": [
+    {
+      "command": "python -m pytest tests/test_factors_panel.py -q",
+      "result": "12 passed",
+      "passed": true,
+      "evidence": "主工作树 @a8f89bd 实测；含 main 的 test_compute_ic_with_thin_cross_section_keeps_coverage_visible 与本任务 3 组新测试（参数化后共 12 项）"
+    },
+    {
+      "command": "python -m pytest tests/test_factors_panel.py tests/test_optimize.py tests/test_agent_chart_render.py -q",
+      "result": "90 passed",
+      "passed": true,
+      "evidence": "相关模块回归：因子面板 + 优化 + 图表渲染"
+    },
+    {
+      "command": "python -m pytest tests -q --deselect \"tests/test_ci_quality_gates.py::test_mypy_exclude_matches_frozen_ui_whitelist\"",
+      "result": "2 failed, 1205 passed, 3 skipped, 1 deselected in 273.79s",
+      "passed": false,
+      "evidence": "失败项为 test_ci_quality_gates.py::test_docs_baseline_matches_measured_numbers 与 ::test_docs_baseline_guard_goes_red_on_wrong_numbers（文档基线写 45、实测 46）加上被 deselect 的 frozen whitelist；在父提交 d88b1ef（无本任务改动）的干净 worktree 上同样 3 failed/14 passed，属分支既有问题"
+    },
+    {
+      "command": "python -m ruff check astock tests/test_factors_panel.py",
+      "result": "All checks passed",
+      "passed": true,
+      "evidence": "ruff.toml（line-length 120、py313、E/F/I/B/C4/SIM/UP/RUF 等）全通过；ruff format --diff 仅剩分支既有的格式漂移（active 列表、BH 列表推导、max_eff、rows=、dates=、reason=）"
+    },
+    {
+      "command": "python -m mypy astock tests/test_factors_panel.py",
+      "result": "Success: no issues found in 47 source files",
+      "passed": true,
+      "evidence": "含本任务两个文件与全包；此前因他人在途 data.py 报 dict-item 2 处，现已在共享分支修复"
+    },
+    {
+      "command": "python .bench_tmp_quick.py（临时基准，跑完已删）",
+      "result": "neutralize=True 0.767s（改前 12.569s）、neutralize=False 0.657s（改前 8.517s）",
+      "passed": true,
+      "evidence": "同机同面板（133 日期×49 代码×11 因子=1463 单元格，seed 20261130，min of 3）；改前数值取自改前代码的 oracle 运行（12.569s/8.517s，含 profile 报告口径）"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "共享工作树写入",
+      "reason": "仓库被多个 DevLoop 会话并发使用；本任务只提交 astock/factors.py 与 tests/test_factors_panel.py，未回退他人在途改动",
+      "status": "granted"
+    },
+    {
+      "name": "git 历史改写风险",
+      "reason": "并发会话在 09:07–09:12 对分支做 rebase，曾把本任务提交丢弃（已从备份分支 50c31b2 恢复并合并 main 薄横截面防护为 a8f89bd）；后续如再 rebase，请保留该提交的 factors.py 改动",
+      "status": "needed"
+    },
+    {
+      "name": "GitHub CLI 推送/PR",
+      "reason": "本任务无独立 PR 需求；如需单独 PR 需用户指定目标分支",
+      "status": "needed"
+    }
+  ],
+  "delivery": {
+    "branch": "feat/plan-20261128-005-agent-experience",
+    "commit": "a8f89bd",
+    "pr": "无（随 plan-20261128-005 统一交付）",
+    "ci": "未触发（无 PR）；分支上 mypy/ruff/目标测试均经本地验证通过，CI 级全量受分支既有 3 个 test_ci_quality_gates 失败影响",
+    "merge": "未合并（分支较 origin 超前 29，落后 2）",
+    "status": "branch-ready"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": null,
+  "next": "1) 评审在分支 feat/plan-20261128-005-agent-experience 看提交 a8f89bd；当前 HEAD 已由并发会话推进到 fe62c19（data/calendar 修复），本任务两个文件无后续改动；2) 分支既有 3 个 test_ci_quality_gates 失败（docs baseline 数字 46 vs 45、frozen whitelist 计数）需由对应计划修文档/白名单，与本任务无关（已在父提交 d88b1ef 复现）；3) 若需单独 PR，请指定目标分支，我可再开；4) 合并后建议在干净分支复跑 tests/test_factors_panel.py + mypy astock 各一次。",
+  "createdAt": "2026-11-30T02:14:00.885Z",
+  "markdownPath": ".devloop/handoffs/ho-20261130-036.md"
+}

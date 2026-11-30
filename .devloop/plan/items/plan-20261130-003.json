@@ -39,16 +39,16 @@
     ],
     "report": "docs/reports/daily_cache_compute_ic_profile_20261130.md",
     "test": [
-      "python -m pytest tests/test_factors_panel.py -q => 12 passed, 1 warning in 22.81s（含 rebase 后 main 新增的薄横截面用例 + 本任务 3 组新测试）",
-      "python -m pytest tests/test_factors_panel.py tests/test_optimize.py tests/test_agent_chart_render.py -q => 90 passed",
-      "python -m pytest tests -q --deselect tests/test_ci_quality_gates.py::test_mypy_exclude_matches_frozen_ui_whitelist => 1108 passed, 3 skipped, 1 deselected（全绿）",
-      "python -m ruff check astock tests/test_factors_panel.py => All checks passed",
-      "python -m mypy astock tests/test_factors_panel.py => Success: no issues found in 47 source files",
-      "python .bench_tmp_quick.py（133 日期×49 代码×11 因子，min of 3）=> neutralize=True 0.767s（改前 12.569s）、False 0.657s（改前 8.517s）",
-      "等价性：混合缺失面板逐值对照（IC 序列/IC 均值与标准差/t/p/有效独立样本/Q1–Q5/Q5-Q1%/单调性/样本日数）由 test_compute_ic_matches_legacy_per_factor_implementation[True/False] 以 1e-9 守卫"
+      "目标：python -m pytest tests/test_factors_panel.py -q => 12 passed（含 main 的薄横截面用例 + 本任务 3 组新测试）",
+      "相关：python -m pytest tests/test_factors_panel.py tests/test_optimize.py tests/test_agent_chart_render.py -q => 90 passed",
+      "全量：python -m pytest tests -q --deselect tests/test_ci_quality_gates.py::test_mypy_exclude_matches_frozen_ui_whitelist => 2 failed, 1205 passed, 3 skipped, 1 deselected；3 个失败均在 test_ci_quality_gates.py（docs baseline/frozen whitelist），在父提交 d88b1ef（无本任务改动）上同样失败，属分支既有问题",
+      "ruff：python -m ruff check astock tests/test_factors_panel.py => All checks passed",
+      "mypy：python -m mypy astock tests/test_factors_panel.py => Success: no issues found in 47 source files",
+      "性能：python .bench_tmp_quick.py（133 日期×49 代码×11 因子，min of 3）=> neutralize=True 0.767s（改前 12.569s）、False 0.657s（改前 8.517s）",
+      "等价性：test_compute_ic_matches_legacy_per_factor_implementation[True/False] 在混合缺失面板上对 IC 序列/均值/标准差/t/p/有效独立样本/Q1–Q5/Q5-Q1%/单调性/样本日数以 1e-9 逐值对照；test_compute_ic_does_not_share_samples_between_missing_patterns 验证不同缺失模式不共用样本；test_compute_ic_output_columns_and_order_unchanged 验证列与顺序"
     ]
   },
   "createdAt": "2026-11-29T17:43:41.726Z",
-  "updatedAt": "2026-11-30T01:20:25.638Z",
+  "updatedAt": "2026-11-30T02:13:49.027Z",
   "devSessionId": "session-c6a885d9-e811-4225-9f2b-35dcd552bc93"
 }
