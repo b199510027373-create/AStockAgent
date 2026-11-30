@@ -1,0 +1,133 @@
+{
+  "id": "ho-20261130-043",
+  "role": "developer",
+  "kind": "update",
+  "planItemId": "plan-20261130-002",
+  "threadId": null,
+  "sessionId": "",
+  "title": "plan-20261130-002 CI 复核：PR #65 于 head d62dfc0 全绿",
+  "summary": "补充交付记录：推送 d62dfc0（devloop 计划项/calendar/worklog 更新）后，PR #65 触发新一轮 CI（run 46408562863，head d62dfc0），test pass 3m11s、png-export pass 1m1s；前一轮 run 46407863446（f185be1）同样全绿。至此前端证据链完整：代码提交 6d34dca → 本地 207 passed + ruff/mypy 绿 → 分支推送 → PR #65 → 远端 CI 两次通过。\n\n相对 ho-20261130-042 的修改痕迹：无代码改动；仅 .devloop 记录（plan links.ci 增加 run 46408562863、worklog delivery 记录 log-1796037894759-c77124）；交付状态由 ci-passed@f185be1 更新为 ci-passed@d62dfc0，计划项保持 in_review/95，等待评审关闭 rev-20261130-004 三条 issue 后置 done。",
+  "requirements": [
+    {
+      "id": "A4",
+      "text": "完整缓存路径行为与性能不回退；目标测试 + 相关全量测试 + mypy/ruff 全绿",
+      "source": "plan-20261130-002 acceptance"
+    },
+    {
+      "id": "R1",
+      "text": "short_history 诊断（代码/缓存 min/请求 start/缺口天数），按策略补抓或显式降级",
+      "source": "plan-20261130-002 description"
+    },
+    {
+      "id": "R2",
+      "text": "run_factor_ic 覆盖度暴露 short_history",
+      "source": "plan-20261130-002 description"
+    },
+    {
+      "id": "P1-1",
+      "text": "verified/degraded 入集分支回归测试",
+      "source": "rev-20261130-004 iss-mx2jsima-b76087"
+    },
+    {
+      "id": "P2-1",
+      "text": "resolved 过滤旧 meta + 重建异常写 diagnostics",
+      "source": "rev-20261130-004 iss-mx2jsinq-2a7786"
+    },
+    {
+      "id": "P2-2",
+      "text": "补抓失败上下文跨扫描保留",
+      "source": "rev-20261130-004 iss-mx2jsip4-d82183"
+    },
+    {
+      "id": "OBS-1",
+      "text": "按当前 start_eff 过滤过时短历史",
+      "source": "rev-20261130-004 round1"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/data.py",
+      "summary": "short_history 三态诊断（pending/degraded/dropped）与 build 起点校验（详 ho-20261130-041）",
+      "commit": "6d34dca"
+    },
+    {
+      "path": "tests/test_data_pit_events.py",
+      "summary": "truncate_cache/mark_cache_start_verified helper + 7 个回归测试",
+      "commit": "6d34dca"
+    },
+    {
+      "path": ".devloop/plan/items/plan-20261130-002.json",
+      "summary": "links 记录 PR #65 与两次 CI run；进度 95",
+      "commit": "d62dfc0"
+    }
+  ],
+  "tests": [
+    {
+      "command": "gh pr checks 65",
+      "result": "test pass 3m11s; png-export pass 1m1s",
+      "passed": true,
+      "evidence": "run 46408562863 on d62dfc0"
+    },
+    {
+      "command": "python -m pytest tests/test_data_pit_events.py -k \"short_history or truncated or later_request\" -x -q",
+      "result": "7 passed, 110 deselected (9.44s)",
+      "passed": true,
+      "evidence": "6d34dca"
+    },
+    {
+      "command": "python -m pytest tests/test_data_pit_events.py tests/test_data_time_semantics.py tests/test_data_adj_caliber.py tests/test_factors_panel.py -q",
+      "result": "207 passed, 22 subtests passed (112.83s)",
+      "passed": true,
+      "evidence": "6d34dca"
+    },
+    {
+      "command": "python -m ruff check astock tests",
+      "result": "All checks passed!",
+      "passed": true,
+      "evidence": "6d34dca"
+    },
+    {
+      "command": "python -m mypy astock app.py",
+      "result": "Success: no issues found in 47 source files",
+      "passed": true,
+      "evidence": "6d34dca"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "git push",
+      "reason": "分支与 origin 收敛，6d34dca/f185be1/d62dfc0 已推送",
+      "status": "granted"
+    },
+    {
+      "name": "PR / CI",
+      "reason": "PR #65 两次 run 均全绿",
+      "status": "granted"
+    },
+    {
+      "name": "评审闭环确认",
+      "reason": "rev-20261130-004 三条 issue 仍 open，需 reviewer 关闭",
+      "status": "needed"
+    }
+  ],
+  "delivery": {
+    "branch": "feat/plan-20261128-005-agent-experience",
+    "commit": "6d34dca（代码+测试）、f185be1、d62dfc0（devloop 记录）",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/65",
+    "ci": "PR #65 run 46408562863（head d62dfc0）：test pass 3m11s、png-export pass 1m1s；前一 run 46407863446（f185be1）全绿",
+    "merge": "未合并；等待评审复核后由分支所有者合并",
+    "status": "ci-passed"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261130-042",
+  "next": "1) reviewer 在 d62dfc0/6d34dca 上复核 rev-20261130-004，关闭三条 issue（iss-mx2jsima-b76087、iss-mx2jsinq-2a7786、iss-mx2jsip4-d82183）与窗口变晚观察项。2) 复核通过后置 plan-20261130-002 done；分支所有者按 PR #65 合并。3) 合并前若 main 有新提交，保持 end_eff/end_confirmed 与 SHORT_HISTORY_GAP 三态诊断共存，冲突时以 6d34dca 的 build/scan 段落为准重放。",
+  "createdAt": "2026-11-30T11:25:03.432Z",
+  "markdownPath": ".devloop/handoffs/ho-20261130-043.md"
+}

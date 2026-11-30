@@ -1,0 +1,16 @@
+{
+  "id": "iss-mx2jsima-b76087",
+  "threadId": "rev-20261130-004",
+  "roundNo": 1,
+  "severity": "P1",
+  "category": "test",
+  "file": "tests/test_data_pit_events.py",
+  "lines": "750-766, 1492-1574",
+  "title": "已核实的短历史（新股/停牌）degraded 入集分支没有任何回归测试",
+  "evidence": "本轮新增 4 个用例只覆盖 pending、dataset_status、补抓成功、补抓失败四条路径（tests/test_data_pit_events.py:1492-1574）。helper truncate_cache（:750-766）把 meta[\"start\"] 改成缓存首日 20250107，因此 build_daily_dataset 里的 verified_start（astock/data.py:1164-1169：`requested_start = pd.Timestamp(meta[\"start\"]).normalize()`、`short = bool(cache_start > start_eff)`、`verified_start = bool(short and requested_start is not None and requested_start <= start_eff)`）在这 4 个用例中恒为 False。没有任何用例构造 cache_start > start_eff 且 meta[\"start\"] <= start_eff 的新股/停牌场景，astock/data.py:1195-1205 的 `if short: record.update({\"short_history\": True, \"cache_start\": ..., \"requested_start\": ..., \"gap_days\": ...})` 与 load_daily_panel 中该 code 不再补抓、以 degraded 状态进入面板并在 coverage 中显示的分支从未执行。这条分支是唯一允许短窗口进入面板/IC 的路径，也是 DESC 声称「显式降级」的核心，一旦回归就会重新变成静默短历史，而现有测试无法发现。",
+  "suggestion": "在 tests/test_data_pit_events.py 增加一例（可复用 seed 后直接改逐股 meta）：seed 后把 000001.SZ 的 meta[\"start\"] 改回 \"20250102\"（parquet 仍从 20250107 开始，模拟数据源确认该股从 20250107 才有行情），然后 (a) 调 build_daily_dataset(start=START, end=END) 断言 summary[\"codes\"][\"000001.SZ\"][\"short_history\"] is True、cache_start == \"20250107\"、requested_start == \"20250102\"、gap_days == 3；(b) 调 load_daily_panel([\"000001.SZ\"], start=START, end=END, coverage=cov) 断言返回该 code 的 6 行、cov[\"short_history\"][0][\"status\"] == \"degraded\"、cov[\"dropped\"] 不含该 code、client 未被再次调用补抓。若认为该分支不应入集，则应改为 build 阶段也标 dropped 并同步调整 DESC——二者选一，但必须有用例锁住。",
+  "confidence": 0.9,
+  "status": "open",
+  "feedback": null,
+  "createdAt": "2026-11-30T00:46:42.754Z"
+}

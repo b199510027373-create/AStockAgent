@@ -1,0 +1,128 @@
+{
+  "id": "ho-20261130-044",
+  "role": "developer",
+  "kind": "update",
+  "planItemId": "plan-20261130-002",
+  "threadId": null,
+  "sessionId": "",
+  "title": "plan-20261130-002 最终交付：PR #65 三次 CI 全绿（head c84211f）",
+  "summary": "最终交付记录：PR #65 head c84211f（run 46409264632）test pass 3m52s、png-export pass 1m10s。代码自 6d34dca 起未变，后续提交仅 .devloop 记录；三次 CI run（46407863446 / 46408562863 / 46409264632）全绿。\n\n需求对标不变（详 ho-20261130-041/042）：A1 起点校验诊断、A2 补抓/显式降级与 coverage 可见、A3 build+panel 回归测试、A4 本地 207 passed + ruff/mypy 绿；P1-1/P2-1/P2-2/OBS-1 均有测试锁住。\n\n相对 ho-20261130-043 的修改痕迹：无代码改动；links.ci 更新为 c84211f 的 run；worklog 追加 delivery 记录；交付状态 ci-passed@c84211f，plan 保持 in_review/95。",
+  "requirements": [
+    {
+      "id": "A1",
+      "text": "缓存 min > start_eff 产生 short_history 诊断（代码/缓存起点/请求起点）",
+      "source": "plan-20261130-002 acceptance"
+    },
+    {
+      "id": "A2",
+      "text": "补抓成功返回完整窗口；失败显式降级并在 coverage 可见",
+      "source": "plan-20261130-002 acceptance"
+    },
+    {
+      "id": "A3",
+      "text": "截断缓存回归覆盖 build_daily_dataset + load_daily_panel/run_factor_ic",
+      "source": "plan-20261130-002 acceptance"
+    },
+    {
+      "id": "A4",
+      "text": "完整缓存路径不回退；目标 + 相关全量 + mypy/ruff 全绿",
+      "source": "plan-20261130-002 acceptance"
+    },
+    {
+      "id": "R1",
+      "text": "short_history 诊断与补抓/显式降级策略",
+      "source": "plan-20261130-002 description"
+    },
+    {
+      "id": "R2",
+      "text": "run_factor_ic 覆盖度暴露 short_history",
+      "source": "plan-20261130-002 description"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/data.py",
+      "summary": "short_history 三态诊断与 build 起点校验",
+      "commit": "6d34dca"
+    },
+    {
+      "path": "tests/test_data_pit_events.py",
+      "summary": "7 个 truncate/verified/resolved/二次扫描回归测试",
+      "commit": "6d34dca"
+    },
+    {
+      "path": ".devloop/plan/items/plan-20261130-002.json",
+      "summary": "记录 PR #65 与三次 CI run",
+      "commit": "c84211f"
+    }
+  ],
+  "tests": [
+    {
+      "command": "gh pr checks 65",
+      "result": "test pass 3m52s; png-export pass 1m10s",
+      "passed": true,
+      "evidence": "run 46409264632 on c84211f"
+    },
+    {
+      "command": "python -m pytest tests/test_data_pit_events.py -k \"short_history or truncated or later_request\" -x -q",
+      "result": "7 passed, 110 deselected (9.44s)",
+      "passed": true,
+      "evidence": "6d34dca"
+    },
+    {
+      "command": "python -m pytest tests/test_data_pit_events.py tests/test_data_time_semantics.py tests/test_data_adj_caliber.py tests/test_factors_panel.py -q",
+      "result": "207 passed, 22 subtests passed (112.83s)",
+      "passed": true,
+      "evidence": "6d34dca"
+    },
+    {
+      "command": "python -m ruff check astock tests",
+      "result": "All checks passed!",
+      "passed": true,
+      "evidence": "6d34dca"
+    },
+    {
+      "command": "python -m mypy astock app.py",
+      "result": "Success: no issues found in 47 source files",
+      "passed": true,
+      "evidence": "6d34dca"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "git push",
+      "reason": "已推送 c84211f",
+      "status": "granted"
+    },
+    {
+      "name": "PR / CI",
+      "reason": "PR #65 三次 run 全绿",
+      "status": "granted"
+    },
+    {
+      "name": "评审闭环确认",
+      "reason": "rev-20261130-004 三条 issue 待 reviewer 关闭",
+      "status": "needed"
+    }
+  ],
+  "delivery": {
+    "branch": "feat/plan-20261128-005-agent-experience",
+    "commit": "6d34dca（代码+测试）+ devloop 记录 f185be1/d62dfc0/c84211f",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/65",
+    "ci": "PR #65 head c84211f：test pass 3m52s、png-export pass 1m10s（run 46409264632）",
+    "merge": "未合并，等评审复核后合并",
+    "status": "ci-passed"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261130-043",
+  "next": "1) reviewer 在 6d34dca 上复核 rev-20261130-004 并关闭三条 issue。2) 分支所有者合并 PR #65；若合并前 main 前进，保持 end_eff/end_confirmed 与 SHORT_HISTORY_GAP 共存。3) 后续 devloop-only 提交（如 c84211f 后）不会改变已验证代码 revision，排障时以 6d34dca 为代码基线。",
+  "createdAt": "2026-11-30T11:30:03.992Z",
+  "markdownPath": ".devloop/handoffs/ho-20261130-044.md"
+}

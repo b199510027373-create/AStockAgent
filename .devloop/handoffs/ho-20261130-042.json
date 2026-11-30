@@ -1,0 +1,153 @@
+{
+  "id": "ho-20261130-042",
+  "role": "developer",
+  "kind": "update",
+  "planItemId": "plan-20261130-002",
+  "threadId": null,
+  "sessionId": "",
+  "title": "plan-20261130-002 交付更新：分支已推送、PR #65 本地/远端 CI 全绿",
+  "summary": "交付状态更新：ho-20261130-041 之后分支与 origin 已收敛（原 behind 13 消失，ahead 3），已推送 6d34dca（short_history 重放实现）与 f185be1（devloop 记录），并连带并行 session 的 983916d。PR #65「fix(data): rebase plan-005 agent experience and cross-day cache fixes」已存在，CI run 46407863446：test pass（2m30s）、png-export pass（1m15s）。\n\n需求对标、改动与本地测试证据不变，仍见 ho-20261130-041：\n- R1/A1：build_daily_dataset 对 cache_start > start_eff 写 skipped/excluded（reason=short_history，含代码/缓存起点/请求起点/缺口天数）。\n- R2/A2：补抓成功恢复完整窗口；verified 短历史标 degraded 入集且不重复补抓；补抓失败保留上下文并在 coverage short_history/dropped 中可见（连续两次扫描）。\n- R3/A3：7 个回归测试覆盖 build_daily_dataset + load_daily_panel；factors.py 既有「短历史」覆盖度行继续展示。\n- A4：目标 7 passed；四文件相关全量 207 passed, 22 subtests；ruff/mypy 全绿；完整缓存路径无改动（只新增起点校验分支，版本升级触发一次重建）。\n\n相对 ho-20261130-041 的修改痕迹：无代码改动；新增链接 links.pr/links.ci，plan 进度 90→95，worklog 增加 delivery 记录（log-1796037662303-b1e364），delivery 由 blocked 变为 pr-open/ci-passed。计划项保持 in_review，等待评审在 6d34dca 上复核 rev-20261130-004 并关闭三条 issue。",
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "在 dataset 构建/面板覆盖层增加 short_history 诊断（代码、缓存 min、请求 start、缺口天数），按策略补抓或显式降级",
+      "source": "plan-20261130-002 description"
+    },
+    {
+      "id": "R2",
+      "text": "run_factor_ic 覆盖度中暴露 short_history",
+      "source": "plan-20261130-002 description"
+    },
+    {
+      "id": "R3",
+      "text": "补截断缓存回归测试，断言不静默返回短面板",
+      "source": "plan-20261130-002 description"
+    },
+    {
+      "id": "A1",
+      "text": "某只缓存 min > start_eff 时产生 short_history 诊断（含代码/缓存起点/请求起点）",
+      "source": "plan-20261130-002 acceptance"
+    },
+    {
+      "id": "A2",
+      "text": "按策略补抓成功则返回完整窗口；补抓失败则显式降级并在 coverage 中可见，不静默当完整横截面",
+      "source": "plan-20261130-002 acceptance"
+    },
+    {
+      "id": "A3",
+      "text": "截断缓存回归测试覆盖 build_daily_dataset + load_daily_panel/run_factor_ic",
+      "source": "plan-20261130-002 acceptance"
+    },
+    {
+      "id": "A4",
+      "text": "完整缓存路径行为与性能不回退；目标测试 + 相关全量测试 + mypy/ruff 全绿",
+      "source": "plan-20261130-002 acceptance"
+    },
+    {
+      "id": "P1-1",
+      "text": "已核实的短历史（新股/停牌）degraded 入集分支回归测试",
+      "source": "rev-20261130-004 iss-mx2jsima-b76087"
+    },
+    {
+      "id": "P2-1",
+      "text": "补抓成功但重建失败时 resolved 过滤旧 meta + 重建异常写 diagnostics",
+      "source": "rev-20261130-004 iss-mx2jsinq-2a7786"
+    },
+    {
+      "id": "P2-2",
+      "text": "补抓失败保留 cache_start/requested_start/gap_days，第二次扫描 coverage 仍可见",
+      "source": "rev-20261130-004 iss-mx2jsip4-d82183"
+    },
+    {
+      "id": "OBS-1",
+      "text": "按当前 start_eff 过滤过时短历史，窗口变晚不得出现假短历史",
+      "source": "rev-20261130-004 round1"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/data.py",
+      "summary": "short_history 三态诊断与 build 起点校验（详 ho-20261130-041）",
+      "commit": "6d34dca"
+    },
+    {
+      "path": "tests/test_data_pit_events.py",
+      "summary": "truncate_cache/mark_cache_start_verified helper + 7 个回归测试",
+      "commit": "6d34dca"
+    },
+    {
+      "path": ".devloop/plan/items/plan-20261130-002.json",
+      "summary": "恢复计划项，状态 in_review/进度 95，links 含 commit/pr/ci 与 6d34dca 证据",
+      "commit": "f185be1"
+    }
+  ],
+  "tests": [
+    {
+      "command": "python -m pytest tests/test_data_pit_events.py -k \"short_history or truncated or later_request\" -x -q",
+      "result": "7 passed, 110 deselected, 1 warning in 9.44s",
+      "passed": true,
+      "evidence": "6d34dca"
+    },
+    {
+      "command": "python -m pytest tests/test_data_pit_events.py tests/test_data_time_semantics.py tests/test_data_adj_caliber.py tests/test_factors_panel.py -q",
+      "result": "207 passed, 22 subtests passed in 112.83s",
+      "passed": true,
+      "evidence": "6d34dca"
+    },
+    {
+      "command": "python -m ruff check astock tests",
+      "result": "All checks passed!",
+      "passed": true,
+      "evidence": "6d34dca"
+    },
+    {
+      "command": "python -m mypy astock app.py",
+      "result": "Success: no issues found in 47 source files",
+      "passed": true,
+      "evidence": "6d34dca"
+    },
+    {
+      "command": "gh pr checks 65",
+      "result": "test pass 2m30s; png-export pass 1m15s",
+      "passed": true,
+      "evidence": "run 46407863446 on f185be1"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "git push",
+      "reason": "分支已与 origin 收敛（ahead 3/behind 0），已推送 6d34dca、f185be1 与并行的 983916d",
+      "status": "granted"
+    },
+    {
+      "name": "PR / CI",
+      "reason": "PR #65 已存在并触发 CI，test 2m30s、png-export 1m15s 均 pass",
+      "status": "granted"
+    },
+    {
+      "name": "评审闭环确认",
+      "reason": "rev-20261130-004 三条 issue 仍为 open，需 reviewer 在 6d34dca 复核关闭",
+      "status": "needed"
+    }
+  ],
+  "delivery": {
+    "branch": "feat/plan-20261128-005-agent-experience",
+    "commit": "6d34dca (+ f185be1 devloop records)",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/65",
+    "ci": "PR #65 checks passed（test 2m30s、png-export 1m15s，run 46407863446）",
+    "merge": "未合并；等待评审复核后由分支所有者合并",
+    "status": "ci-passed"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261130-041",
+  "next": "1) reviewer 在 6d34dca 上复核 rev-20261130-004：关闭 iss-mx2jsima-b76087、iss-mx2jsinq-2a7786、iss-mx2jsip4-d82183，并确认窗口变晚观察项。2) 复核通过后评审方置 plan-20261130-002 done；生成 png 快照如涉及报告需另行更新。3) 若 CI 在合并队列重跑失败，先查 tests/test_factors_panel.py 与 data 套件，避免把短历史行断言误判为回归。",
+  "createdAt": "2026-11-30T11:21:13.217Z",
+  "markdownPath": ".devloop/handoffs/ho-20261130-042.md"
+}

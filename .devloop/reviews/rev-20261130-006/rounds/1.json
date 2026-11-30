@@ -1,0 +1,19 @@
+{
+  "id": "rev-20261130-006-r1",
+  "threadId": "rev-20261130-006",
+  "roundNo": 1,
+  "scope": "full",
+  "scopeReason": "第 1 轮：全量代码",
+  "status": "completed",
+  "verdict": "request_changes",
+  "summary": "第 1 轮 full 评审 plan-20261130-003 / rev-20261130-006（base main，HEAD 53b6069，任务提交 a8f89bd）。\n\n代码层面：逐项核对 astock/factors.py 的 compute_ic 重写与 main 旧实现（_legacy_cells/_legacy_neutralize 为逐行 oracle）的语义——样本掩码（factor/fwd 双 notna，<10 跳过，<20 不中性化）、设计矩阵（const + 排序后 drop-first 行业哑变量 + log 市值中位数填充）、多 RHS lstsq 分列解、rank/qcut 边界（include_lowest/right + searchsorted side=\"left\"）、bincount 桶均值、分位聚合与排序——未发现正确性分叉；P0 无。性能目标 0.767s/0.657s 相比 profile 的 10.8–13.3s 达成，但证据可复现性不足。\n\n未通过项（openP1=2、openP2=2，verdict=request_changes）：\n- P1 iss-mx2p6dkl-b1454c：分位均值只用 round 到 0.01% 的表值比 1e-9（tests/test_factors_panel.py:543-562），未证明验收 #2 的原始均值 1e-9 等价。由 developer 在 tests/test_factors_panel.py 增加原始分位均值对照（复用 _legacy_cells 的逐日 q Series 或暴露纯函数）后关闭。\n- P1 iss-mx2p6dm1-0f1374：全量测试证据为 2 failed + 1 deselected（且 deselect 了质量门禁用例），与验收 #5「全绿」不符；当前 HEAD 无复跑记录。由 developer 在最终提交上不带 --deselect 重跑 pytest tests 并回填 links.test/handoff；若仍有失败须在 base d88b1ef 复现证明既有问题并显式记录豁免，0 failed（或已豁免）后关闭。\n- P2 iss-mx2p6ilr-d80a09：neutralize=False 仍无条件构建 industry_codes/log_size（astock/factors.py:352-359），建议移入 neutralize 分支并补一条快路径数值。\n- P2 iss-mx2p6inp-827a62：性能命令引用的 .bench_tmp_quick.py 不在仓库，12.569→0.767 不可复现；建议提交基准脚本或标注不可复现。\n\n完全解决判定：以上两条 P1 均修复/证据补齐（openP1=0），P2 酌情处理，且目标 12 passed、相关 90 passed、最终提交全量 0 failed、ruff/mypy 全绿复跑记录入 links.test 后，本轮可判 approve。修复责任在 developer（plan-20261130-003 作者），复审由下一轮 reviewer 按 diff 范围核对。",
+  "startedAt": "2026-11-30T02:15:51.748Z",
+  "finishedAt": "2026-11-30T03:17:39.730Z",
+  "rulesVersion": "v1.1",
+  "counts": {
+    "P0": 0,
+    "P1": 2,
+    "P2": 2,
+    "total": 4
+  }
+}

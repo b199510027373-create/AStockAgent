@@ -1,0 +1,142 @@
+{
+  "id": "ho-20261130-032",
+  "role": "developer",
+  "kind": "initial",
+  "planItemId": "plan-20261130-001",
+  "threadId": null,
+  "sessionId": "",
+  "title": "plan-20261130-001 跨日缓存新鲜度：end_eff 夹取与复用门禁",
+  "summary": "实现跨日缓存复用：请求到今天/未来时 end_eff 夹到 last_completed_trade_date；load_daily 不再要求 fetched_at==today，改为缓存覆盖最近完成日 + end_confirmed（有末行或收盘后确认无行）+ 复权基准有效；dataset 去掉 built_day/fetched_at==today，要求 meta.end >= end_eff 或 end_confirmed，并逐只校验 last_bar、end_confirmed、base_factor/adj_base 与文件签名；保留 refresh、显式历史区间、known gap 语义，补抓仍串行。新增盘前零网络零写盘、15:05→16:00 重建、base_factor 失效、refresh 绕过 4 个回归测试。目标 99 passed、相关 144 passed，mypy/ruff 全绿。已本地提交 de83a06；GitHub 代理不可达，推送/PR 暂缓。",
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "end_eff 夹到 last_completed_trade_date（仅请求到今天/未来时）；显式历史区间不变",
+      "source": "plan-20261130-001 description #1 / acceptance #4"
+    },
+    {
+      "id": "R2",
+      "text": "load_daily 复用改为“缓存覆盖最近完成日 + 复权基准有效 + 文件签名未变”，去掉 fetched_at==today",
+      "source": "plan-20261130-001 description #2"
+    },
+    {
+      "id": "R3",
+      "text": "dataset 复用要求 meta[\"end\"] >= end_eff 且逐只 last_bar 校验，去掉 built_day/fetched_at==today",
+      "source": "plan-20261130-001 description #3"
+    },
+    {
+      "id": "R4",
+      "text": "保留 refresh、显式历史区间、已知缺口语义；refresh=True 必须绕过复用",
+      "source": "plan-20261130-001 description #4 / acceptance #3"
+    },
+    {
+      "id": "R5",
+      "text": "补抓保持串行；并行补抓/限速/原子写并发不在本项范围",
+      "source": "plan-20261130-001 description #5"
+    },
+    {
+      "id": "A1",
+      "text": "盘前/周末/节假日首次扫描：缓存已覆盖 end_eff 时零网络、零写盘",
+      "source": "acceptance #1"
+    },
+    {
+      "id": "A2",
+      "text": "15:05 构建（meta end=昨日、end_eff=今日）→16:00 扫描必须重建/补抓，最终帧含当日新 bar",
+      "source": "acceptance #2"
+    },
+    {
+      "id": "A3",
+      "text": "收盘后新 K 线出现时必须补抓；base_factor/文件签名/refresh=True 变化必须绕过复用",
+      "source": "acceptance #3"
+    },
+    {
+      "id": "A4",
+      "text": "停牌等 known gap 不重复请求；显式历史区间不被 end_eff 夹取改变",
+      "source": "acceptance #4"
+    },
+    {
+      "id": "A5",
+      "text": "目标测试 + 相关全量测试 + mypy/ruff 全绿，并在 links.test 记录命令与结果",
+      "source": "acceptance #5"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/data.py",
+      "summary": "新增 _daily_settle_clock/_daily_settle_at/_effective_end/_fetched_after_settle/_end_confirmed；DATASET_VERSION=2；load_daily 去掉 fetched_at==today，改 end_confirmed+base valid，写 fetched_at_ts 且仅确认后入内存缓存；build_daily_dataset 记录 end_confirmed；_dataset_usable 去掉 built_day/逐股 fetched_at，校验 meta.end/end_confirmed/last_bar/base_factor/adj_base/签名；scan_daily/refresh 强制重拉；更新相关注释。",
+      "commit": "de83a06"
+    },
+    {
+      "path": "tests/test_data_pit_events.py",
+      "summary": "fixture 固定 _now=17:00、last_completed=_today；新增盘前零网络零写盘、15:05→16:00 重建、base_factor 失效、refresh 绕过 4 个回归测试。",
+      "commit": "de83a06"
+    },
+    {
+      "path": "tests/test_data_time_semantics.py",
+      "summary": "fixture 固定 _now=17:00、last_completed=_today；跨日测试改为同一 end_eff 跨日可复用、请求新交易日才重建补抓。文件同时含工作区中 plan-20261103-011 的数据集测试块。",
+      "commit": "de83a06"
+    },
+    {
+      "path": "astock/factors.py",
+      "summary": "ruff SIM102：合并 _rank_ic 嵌套 if（仅格式/等价条件），未纳入本次提交，避免带走并行 plan-20261130-002/003 的 factors 改动。",
+      "commit": ""
+    }
+  ],
+  "tests": [
+    {
+      "command": ".\\.venv\\Scripts\\python.exe -m pytest tests/test_data_pit_events.py tests/test_data_time_semantics.py -q --basetemp=.tmp-test/cachefresh5",
+      "result": "99 passed, 2 subtests passed in 17.30s",
+      "passed": true,
+      "evidence": "目标测试：含新增 4 个回归测试，盘前零网络/15:05→16:00/base_factor/refresh 全部通过。"
+    },
+    {
+      "command": ".\\.venv\\Scripts\\python.exe -m pytest tests/test_data_adj_caliber.py tests/test_factors_panel.py tests/test_data_pit_events.py tests/test_data_time_semantics.py -q --basetemp=.tmp-test/cachefresh7",
+      "result": "144 passed, 18 subtests passed in 54.83s",
+      "passed": true,
+      "evidence": "相关全量测试（数据口径、因子面板、PIT/时间语义）在最终代码与 docstring/ruff 修正后全绿。"
+    },
+    {
+      "command": ".\\.venv\\Scripts\\python.exe -m mypy astock/data.py astock/factors.py",
+      "result": "Success: no issues found in 2 source files",
+      "passed": true,
+      "evidence": "类型检查全绿。"
+    },
+    {
+      "command": ".\\.venv\\Scripts\\python.exe -m ruff check astock/data.py astock/factors.py",
+      "result": "All checks passed!",
+      "passed": true,
+      "evidence": "ruff 全绿；factors.py 的 SIM102 等价条件合并已在工作区完成。"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "git-push",
+      "reason": "git fetch/push 失败：Failed to connect to github.com:443 over proxy 127.0.0.1 after 2093 ms；本地提交已完成，推送需网络恢复。",
+      "status": "blocked"
+    },
+    {
+      "name": "github-cli",
+      "reason": "gh auth status 已确认登录 b199510027373-create（repo/workflow scope）。",
+      "status": "granted"
+    }
+  ],
+  "delivery": {
+    "branch": "feat/plan-20261128-005-agent-experience",
+    "commit": "de83a06",
+    "pr": "未创建（分支为多 Agent 共用；当前无对应 PR）",
+    "ci": "未运行（无 PR；本地测试与 mypy/ruff 已通过）",
+    "merge": "未合并",
+    "status": "branch-ready"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": null,
+  "next": "1) 网络恢复后 git push origin feat/plan-20261128-005-agent-experience；2) 若该共用分支需要 PR，创建/更新 PR 并触发 CI；3) PR/CI 或 main 状态变化后补一份 update developer handoff；4) 等待 reviewer 评审 plan-20261130-001。",
+  "createdAt": "2026-11-30T00:46:47.378Z",
+  "markdownPath": ".devloop/handoffs/ho-20261130-032.md"
+}

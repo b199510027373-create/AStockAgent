@@ -21,11 +21,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import re
 import shutil
 import sys
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -64,8 +62,6 @@ VALID_DIRECTIONS = frozenset({-1.0, 1.0})
 _SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-#: 计划项 id 形如 ``plan-20261123-005``；拼错（少一位、多空格）必须报错而不是跳过。
-_PLAN_ID = re.compile(r"^plan-\d{8}-\d{3}$")
 
 
 class ThesisSyncError(RuntimeError):
@@ -118,6 +114,11 @@ def load_manifest(path: Path | None = None) -> dict[str, Any]:
     return payload
 
 
+def _role_ids(manifest: dict[str, Any]) -> set[str]:
+    roles = manifest.get("roles")
+    return set(roles) if isinstance(roles, dict) else set()
+
+
 def validate_manifest(manifest: dict[str, Any]) -> tuple[str, ...]:
     """校验 manifest 结构与内部一致性，返回错误列表（空表示通过）。"""
 
@@ -130,9 +131,6 @@ def validate_manifest(manifest: dict[str, Any]) -> tuple[str, ...]:
         errors.append(f"version 必须是 x.y.z：{version!r}")
     if manifest.get("status") not in {"draft", "v1-frozen"}:
         errors.append(f"status 必须是 draft / v1-frozen：{manifest.get('status')!r}")
-    revisions = manifest.get("revisions")
-    if revisions is not None:
-        errors.extend(_validate_revisions(revisions, version=version))
 
     conflict = manifest.get("conflict_rule")
     if not isinstance(conflict, dict):
@@ -164,25 +162,6 @@ def validate_manifest(manifest: dict[str, Any]) -> tuple[str, ...]:
     if not isinstance(patch, dict) or not isinstance(patch.get("note"), str):
         errors.append("thesis_link_patch 缺失或缺少 note")
     return tuple(errors)
-
-
-def _validate_revisions(items: Any, *, version: Any) -> list[str]:
-    if not isinstance(items, list) or not items:
-        return ["revisions 必须是非空列表"]
-    errors: list[str] = []
-    for idx, item in enumerate(items):
-        if not isinstance(item, dict):
-            errors.append(f"revisions[{idx}] 必须是对象")
-            continue
-        for key in ("version", "at", "change"):
-            if not isinstance(item.get(key), str) or not item[key]:
-                errors.append(f"revisions[{idx}].{key} 必须是非空字符串")
-        if isinstance(item.get("at"), str) and not _DATE.match(item["at"]):
-            errors.append(f"revisions[{idx}].at 必须是 YYYY-MM-DD")
-    last = items[-1] if isinstance(items[-1], dict) else {}
-    if last.get("version") != version:
-        errors.append(f"revisions 最后一条的 version {last.get('version')!r} 必须等于 manifest {version!r}")
-    return errors
 
 
 def _validate_panel(panel: Any) -> list[str]:
@@ -350,26 +329,12 @@ def _validate_citations(
 
 
 def direction_map(manifest: dict[str, Any]) -> dict[str, float]:
-    """返回合并后的 40 行模型方向表（base 12 + derived 28）。
-
-    面板补充字段 ``amount_m`` / ``ret_std_d`` / ``free_float_mv`` 不在此表内
-    （它们不是模型特征），方向见 :func:`supplement_directions`。
-    """
+    """返回合并后的 40 行方向表（base + derived + supplement）。"""
 
     table = manifest.get("direction_table")
     if not isinstance(table, dict):
         raise ThesisSyncError("manifest 缺少 direction_table")
     return _direction_map(table)
-
-
-def supplement_directions(manifest: dict[str, Any]) -> dict[str, float]:
-    """返回 3 个面板补充字段的方向（不属于 40 行模型表）。"""
-
-    table = manifest.get("direction_table")
-    block = table.get("supplement") if isinstance(table, dict) else None
-    if not isinstance(block, dict):
-        raise ThesisSyncError("manifest 缺少 direction_table.supplement")
-    return {str(name): float(value) for name, value in block.items()}
 
 
 def citation(manifest: dict[str, Any], key: str, *, audience: str = "product") -> dict[str, Any]:
@@ -432,8 +397,9 @@ def _compare_directions(
     *,
     source: str,
     errors: list[str],
+    only_expected: bool = False,
 ) -> None:
-    names = set(expected) | set(actual)
+    names = set(expected) if only_expected else set(expected) | set(actual)
     for name in sorted(names):
         want = expected.get(name)
         got = actual.get(name)
@@ -504,7 +470,6 @@ def check_source(
     """
 
     payload = load_manifest() if manifest is None else manifest
-    source_path = manifest_path() if manifest is None else None
     errors = list(validate_manifest(payload))
     warnings: list[str] = []
     facts: dict[str, Any] = {}
@@ -514,15 +479,7 @@ def check_source(
     panel = payload["panel"]
     root = Path(data_root) if data_root is not None else Path(str(panel["root"]))
     panel_path = root / str(panel["file"])
-    facts.update(
-        {
-            "manifest_version": payload.get("version"),
-            "manifest_generated_at": payload.get("generated_at"),
-            "panel_root": str(root),
-        }
-    )
-    if source_path is not None:
-        facts["manifest_sha256"] = sha256_file(source_path)
+    facts.update({"manifest_version": payload.get("version"), "panel_root": str(root)})
     if not panel_path.exists():
         return CheckResult(
             "unavailable",
@@ -650,12 +607,7 @@ def apply_plan_links(
     for plan_id in sorted(patch):
         spec = patch[plan_id]
         path = items_dir / f"{plan_id}.json"
-        if plan_id == "note":
-            continue
-        if not _PLAN_ID.match(plan_id) or not isinstance(spec, dict):
-            results.append(
-                PlanPatch(plan_id, path, (), (f"thesis_link_patch 出现未知键：{plan_id}",), False, None)
-            )
+        if not plan_id.startswith("plan-") or not isinstance(spec, dict):
             continue
         wanted = spec.get("links")
         if not isinstance(wanted, dict) or not wanted:
@@ -689,117 +641,12 @@ def apply_plan_links(
                 if not backup.exists():
                     shutil.copy2(path, backup)
                 current["links"] = merged
-                # 同目录临时文件 + os.replace：写到一半失败时不留下半截 JSON。
-                with tempfile.NamedTemporaryFile(
-                    "w",
-                    encoding="utf-8",
-                    dir=path.parent,
-                    prefix=f".{path.name}.",
-                    suffix=".tmp",
-                    delete=False,
-                ) as handle:
-                    handle.write(json.dumps(current, ensure_ascii=False, indent=2) + "\n")
-                    tmp_path = Path(handle.name)
-                os.replace(tmp_path, path)
+                path.write_text(json.dumps(current, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             except OSError as exc:
                 results.append(PlanPatch(plan_id, path, (), (f"写入失败：{exc}",), False, None))
                 continue
         results.append(PlanPatch(plan_id, path, tuple(added.items()), (), True, backup))
     return tuple(results)
-
-
-@dataclass(frozen=True)
-class PlanLinkCheck:
-    """只读核对结果：论文侧计划项 links 是否仍与 manifest 一致。"""
-
-    plan_id: str
-    path: Path
-    missing: tuple[str, ...] = ()
-    mismatched: tuple[str, ...] = ()
-    error: str | None = None
-
-    @property
-    def ok(self) -> bool:
-        return not (self.missing or self.mismatched or self.error)
-
-
-def verify_plan_links(
-    root: Path | str,
-    *,
-    manifest: dict[str, Any] | None = None,
-) -> tuple[PlanLinkCheck, ...]:
-    """只读核对论文侧计划项 links 与 manifest 的 ``thesis_link_patch`` 是否一致。
-
-    不一致的典型来源：论文侧删了键、改了绝对路径、计划 id 拼错。用于
-    ``gate-thesis-plan-links`` 的关闭证据复验，不写任何文件。
-    """
-
-    payload = load_manifest() if manifest is None else manifest
-    patch = payload.get("thesis_link_patch")
-    if not isinstance(patch, dict):
-        raise ThesisSyncError("manifest 缺少 thesis_link_patch 段落")
-    items_dir = Path(root) / PLAN_ITEMS_RELATIVE
-    results: list[PlanLinkCheck] = []
-    for plan_id in sorted(patch):
-        spec = patch[plan_id]
-        if plan_id == "note":
-            continue
-        path = items_dir / f"{plan_id}.json"
-        if not _PLAN_ID.match(plan_id) or not isinstance(spec, dict):
-            results.append(PlanLinkCheck(plan_id, path, error=f"thesis_link_patch 出现未知键：{plan_id}"))
-            continue
-        wanted = spec.get("links")
-        if not isinstance(wanted, dict) or not wanted:
-            results.append(PlanLinkCheck(plan_id, path, error="thesis_link_patch 的 links 必须是非空对象"))
-            continue
-        if not path.is_file():
-            results.append(PlanLinkCheck(plan_id, path, error=f"计划项文件不存在：{path}"))
-            continue
-        try:
-            current = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            results.append(PlanLinkCheck(plan_id, path, error=f"计划项无法解析：{exc}"))
-            continue
-        links = current.get("links") if isinstance(current, dict) else None
-        if links is None:
-            links = {}
-        if not isinstance(links, dict):
-            results.append(PlanLinkCheck(plan_id, path, error="links 必须是 JSON 对象"))
-            continue
-        missing = tuple(sorted(key for key in wanted if key not in links))
-        mismatched = tuple(sorted(key for key, value in wanted.items() if key in links and links[key] != value))
-        results.append(PlanLinkCheck(plan_id, path, missing, mismatched))
-    return tuple(results)
-
-
-def _render_plan_checks(checks: tuple[PlanLinkCheck, ...], *, as_json: bool) -> str:
-    if as_json:
-        payload = [
-            {
-                "plan_id": check.plan_id,
-                "path": str(check.path),
-                "ok": check.ok,
-                "missing": list(check.missing),
-                "mismatched": list(check.mismatched),
-                "error": check.error,
-            }
-            for check in checks
-        ]
-        return json.dumps(payload, ensure_ascii=False, indent=2)
-    lines: list[str] = []
-    for check in checks:
-        if check.ok:
-            lines.append(f"OK {check.plan_id}: 事实源 links 与 manifest 一致")
-        elif check.error:
-            lines.append(f"ERROR {check.plan_id}: {check.error}")
-        else:
-            detail = []
-            if check.missing:
-                detail.append("缺少 " + ", ".join(check.missing))
-            if check.mismatched:
-                detail.append("值不同 " + ", ".join(check.mismatched))
-            lines.append(f"ERROR {check.plan_id}: " + "；".join(detail))
-    return "\n".join(lines)
 
 
 def _render_plan_patches(patches: tuple[PlanPatch, ...], *, as_json: bool, dry_run: bool) -> str:
@@ -833,24 +680,18 @@ def _render_plan_patches(patches: tuple[PlanPatch, ...], *, as_json: bool, dry_r
 def main_plan_links(argv: list[str] | None = None) -> int:
     """CLI 入口：``tools/apply_thesis_plan_links.py``。
 
-    退出码：0=全部写入/已是最新/``--check`` 全部一致，1=冲突/缺失/写入失败/``--check`` 不一致。
+    退出码：0=全部写入或已是最新，1=冲突/缺失/写入失败。
     """
 
     parser = argparse.ArgumentParser(description="把事实源 links 合并进论文侧计划项（只增不改，先备份）")
     parser.add_argument("--root", type=Path, required=True, help="论文仓库根目录（含 .devloop/plan/items）")
     parser.add_argument("--manifest", type=Path, default=None, help="manifest 路径，默认仓库内 docs/")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--dry-run", action="store_true", help="只计算差异，不写文件、不备份")
-    mode.add_argument("--check", action="store_true", help="只读核对论文侧 links 是否与 manifest 一致，不写文件")
+    parser.add_argument("--dry-run", action="store_true", help="只计算差异，不写文件、不备份")
     parser.add_argument("--json", action="store_true", help="输出机器可读 JSON")
     args = parser.parse_args(argv)
 
     try:
         payload = load_manifest(args.manifest)
-        if args.check:
-            checks = verify_plan_links(args.root, manifest=payload)
-            print(_render_plan_checks(checks, as_json=args.json))
-            return 0 if all(check.ok for check in checks) else 1
         patches = apply_plan_links(args.root, manifest=payload, dry_run=args.dry_run)
     except ThesisSyncError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -873,15 +714,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        if args.manifest is None:
-            # 走磁盘 manifest，facts 里才带 manifest_sha256（引用时可核对事实源版本）。
-            result = check_source(data_root=args.data_root)
-        else:
-            payload = load_manifest(args.manifest)
-            result = check_source(payload, data_root=args.data_root)
+        payload = load_manifest(args.manifest)
     except ThesisSyncError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
+    result = check_source(payload, data_root=args.data_root)
     print(_render(result, as_json=args.json))
     if result.status == "invalid":
         return 1

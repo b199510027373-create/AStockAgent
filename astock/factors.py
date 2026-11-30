@@ -192,42 +192,149 @@ def _rank_corr(x, y) -> float | None:
     return float(value) if pd.notna(value) else None
 
 
-def _rank_ic(values: pd.Series, fwd: pd.Series) -> float | None:
-    x = pd.to_numeric(values, errors="coerce")
-    y = pd.to_numeric(fwd, errors="coerce")
-    mask = x.notna() & y.notna()
-    if mask.sum() < 10:
-        return None
-    x = x[mask].rank(method="average")
-    y = y[mask].rank(method="average")
-    if x.std(ddof=0) == 0 or y.std(ddof=0) == 0:
-        return None
-    return float(x.corr(y))
+_QUANTILE_GRID = np.linspace(0.0, 1.0, 6)
 
 
-def _neutralize(sub: pd.DataFrame, factor: str) -> pd.Series:
-    """横截面残差：对行业哑变量 + log(市值) 回归，取残差。"""
-    y = pd.to_numeric(sub[factor], errors="coerce")
-    mask = y.notna() & sub["fwd"].notna()
-    if mask.sum() < 20 or "industry" not in sub.columns:
-        return y
-    industry = sub.loc[mask, "industry"].fillna("其他").astype(str)
-    dummies = pd.get_dummies(industry, drop_first=True, dtype=float)
-    size = pd.to_numeric(sub.loc[mask, "size"], errors="coerce").clip(lower=1)
-    log_size = np.log(size)
-    med = log_size.median()
-    log_size = log_size.fillna(med if pd.notna(med) else 0.0)
-    X = pd.concat([dummies, log_size.rename("log_size")], axis=1)
-    X.insert(0, "const", 1.0)
-    X = X.fillna(0.0)
-    try:
-        beta = np.linalg.lstsq(X.to_numpy(dtype=float), y[mask].to_numpy(dtype=float), rcond=None)[0]
-        resid = y[mask].to_numpy(dtype=float) - X.to_numpy(dtype=float) @ beta
-        out = pd.Series(np.nan, index=sub.index)
-        out.loc[mask] = resid
+def _stable_ranks(values: np.ndarray) -> np.ndarray:
+    """1..n 秩，并列按出现顺序——等价于 ``pd.Series.rank(method="first")``。"""
+    order = np.argsort(values, kind="stable")
+    ranks = np.empty(values.size, dtype=float)
+    ranks[order] = np.arange(1, values.size + 1, dtype=float)
+    return ranks
+
+
+def _average_ranks(values: np.ndarray) -> np.ndarray:
+    """并列取平均秩——等价于 ``pd.Series.rank(method="average")``（Spearman 用）。"""
+    order = np.argsort(values, kind="stable")
+    ordered = values[order]
+    size = values.size
+    starts = np.flatnonzero(np.r_[True, ordered[1:] != ordered[:-1]])
+    ends = np.r_[starts[1:], size]
+    means = (starts + ends + 1) / 2.0  # 1-based 位次 s+1..e 的均值
+    ranks = np.empty(size, dtype=float)
+    ranks[order] = np.repeat(means, ends - starts)
+    return ranks
+
+
+def _ic_and_quantile_means(values: np.ndarray, fwd: np.ndarray) -> tuple[float | None, np.ndarray | None]:
+    """单期（一个交易日）的 RankIC 与 5 分位桶均值，全部用 numpy 计算。
+
+    ``values`` 为中性化后的因子值（NaN = 该因子在该行缺失），``fwd`` 为前向收益。
+    分位桶复刻 ``pd.qcut(rank, 5, labels=False, duplicates="drop")``：先取
+    ``rank(method="first")``，再按 ``np.quantile`` 的 20/40/60/80% 内边界切分；
+    桶均值按 ``bincount`` 求，空桶为 NaN，与 ``groupby(...).mean().reindex(range(5))`` 一致。
+    """
+    valid = ~np.isnan(values)
+    if int(valid.sum()) < 10:
+        return None, None
+    x = values[valid]
+    y = fwd[valid]
+    ranks_x = _stable_ranks(x)  # qcut 口径：并列按出现顺序
+    ic: float | None = None
+    if not np.isnan(y).any():
+        spearman_x = _average_ranks(x)
+        spearman_y = _average_ranks(y)
+        if spearman_x.std() != 0 and spearman_y.std() != 0:
+            value = float(np.corrcoef(spearman_x, spearman_y)[0, 1])
+            if math.isfinite(value):
+                ic = value
+    if ic is None:  # 旧实现在 _rank_ic 失败时 `continue`，分位也一并跳过
+        return None, None
+    internal_edges = np.unique(np.quantile(ranks_x, _QUANTILE_GRID)[1:-1])
+    if internal_edges.size:
+        buckets = np.searchsorted(internal_edges, ranks_x, side="left")
+    else:  # 边界全部重复（实际不会发生：rank 唯一）：qcut 只剩一个桶
+        buckets = np.zeros(ranks_x.size, dtype=np.intp)
+    counts = np.bincount(buckets, minlength=5)[:5]
+    sums = np.bincount(buckets, weights=y, minlength=5)[:5]
+    means = np.full(5, np.nan, dtype=float)
+    filled = counts > 0
+    means[filled] = sums[filled] / counts[filled]
+    return ic, means
+
+
+def _neutralize_matrix(
+    values: np.ndarray,
+    log_size: np.ndarray,
+    industry_codes: np.ndarray | None,
+) -> np.ndarray:
+    """单日横截面批量中性化：对行业哑变量 + log(市值) 回归，返回残差矩阵。
+
+    ``values`` 形状为 (行, 因子)。先按 **行缺失掩码** 分组：掩码完全相同的因子共享
+    同一份设计矩阵，并以多列 RHS 一次 ``lstsq`` 求解；掩码不同的因子各自成组，
+    绝不共用样本（与原逐因子回归的样本口径逐行一致）。样本 < 20 或无 industry 列时
+    保留原始因子值（与旧实现相同）。
+    """
+    out = values.copy()
+    if industry_codes is None:
         return out
-    except (np.linalg.LinAlgError, ValueError, TypeError):  # 回归退化（共线/样本不足）时返回原始 y
-        return y
+    groups: dict[bytes, list[int]] = {}
+    for column in range(values.shape[1]):
+        mask = ~np.isnan(values[:, column])
+        groups.setdefault(mask.tobytes(), []).append(column)
+    for key, columns in groups.items():
+        mask = np.frombuffer(key, dtype=bool)
+        rows = np.flatnonzero(mask)
+        if rows.size < 20:
+            continue
+        categories = np.unique(industry_codes[rows])
+        design = np.zeros((rows.size, categories.size + 1), dtype=float)
+        design[:, 0] = 1.0
+        if categories.size > 1:
+            local = np.searchsorted(categories, industry_codes[rows])
+            dummy_rows = np.flatnonzero(local > 0)
+            design[dummy_rows, local[dummy_rows]] = 1.0
+        sizes = log_size[rows]
+        fill = 0.0 if np.isnan(sizes).all() else float(np.nanmedian(sizes))
+        design[:, -1] = np.where(np.isnan(sizes), fill, sizes)
+        picked = np.asarray(columns, dtype=np.intp)
+        block = values[np.ix_(rows, picked)]
+        try:
+            beta = np.linalg.lstsq(design, block, rcond=None)[0]
+            out[np.ix_(rows, picked)] = block - design @ beta
+        except (np.linalg.LinAlgError, ValueError, TypeError):  # 回归退化时返回原始因子值
+            continue
+    return out
+
+
+def _daily_ic_quantiles(
+    panel: pd.DataFrame,
+    active: list[str],
+    neutralize: bool,
+) -> tuple[dict[str, list[tuple[Any, float]]], dict[str, list[np.ndarray]]]:
+    """逐日计算各因子 RankIC 与 5 分位桶均值（原始精度，不做表格取整）。
+
+    返回 ``(daily_ics, daily_quantiles)``：前者为 ``因子 -> [(date, ic), ...]``，
+    后者为 ``因子 -> [np.ndarray(5), ...]``，只保留至少 3 个非空桶的日期。
+    ``neutralize=False`` 时不构造行业编码/市值数组，保持快路径。
+    """
+    # 一次装配矩阵 + 单次日期 groupby：11 个因子共用同一份日期分组与缺失掩码
+    matrix = np.column_stack([pd.to_numeric(panel[f], errors="coerce").to_numpy(dtype=float) for f in active])
+    fwd = pd.to_numeric(panel["fwd"], errors="coerce").to_numpy(dtype=float)
+    industry_codes: np.ndarray | None = None
+    log_size = np.full(len(panel), np.nan, dtype=float)
+    if neutralize:
+        if "industry" in panel.columns:
+            industry_codes = pd.factorize(panel["industry"].fillna("其他").astype(str), sort=True)[0].astype(np.intp)
+        if "size" in panel.columns:
+            sizes = pd.to_numeric(panel["size"], errors="coerce").clip(lower=1).to_numpy(dtype=float)
+            log_size = np.log(sizes)
+    daily_ics: dict[str, list[tuple[Any, float]]] = {factor: [] for factor in active}
+    daily_quantiles: dict[str, list[np.ndarray]] = {factor: [] for factor in active}
+    for date, positions in panel.groupby("date").indices.items():
+        values = matrix[positions]
+        if neutralize:
+            group_industry = industry_codes[positions] if industry_codes is not None else None
+            values = _neutralize_matrix(values, log_size[positions], group_industry)
+        day_fwd = fwd[positions]
+        for column, factor in enumerate(active):
+            ic, means = _ic_and_quantile_means(values[:, column], day_fwd)
+            if ic is None:
+                continue
+            daily_ics[factor].append((date, ic))
+            if means is not None and int(np.count_nonzero(~np.isnan(means))) >= 3:
+                daily_quantiles[factor].append(means)
+    return daily_ics, daily_quantiles
 
 
 def compute_ic(
@@ -275,31 +382,13 @@ def compute_ic(
         monthly=monthly,
     )
     ic_series = pd.DataFrame(index=sorted(panel["date"].unique()))
-    quantile_records: dict[str, list[pd.Series]] = {f: [] for f in active}
     rows = []
     overlap = max(1, math.ceil(horizon / max(1, int(rebalance))))
+    daily_ics, quantile_records = _daily_ic_quantiles(panel, active, neutralize)
 
     for factor in active:
-        ics = []
+        ics = daily_ics[factor]
         valid = int(panel[factor].notna().sum())
-        for date, sub in panel.groupby("date"):
-            sub = sub.dropna(subset=[factor, "fwd"])
-            if len(sub) < 10:
-                continue
-            values = _neutralize(sub, factor) if neutralize else sub[factor]
-            ic = _rank_ic(values, sub["fwd"])
-            if ic is None or not math.isfinite(ic):
-                continue
-            ics.append((date, ic))
-            rank = values.rank(method="first")
-            try:
-                buckets = pd.qcut(rank, 5, labels=False, duplicates="drop")
-            except (ValueError, TypeError):  # 分位切分退化（样本过少/重复值）时跳过该期
-                continue
-            q = sub.groupby(buckets)["fwd"].mean().reindex(range(5))
-            if q.notna().sum() >= 3:
-                quantile_records[factor].append(q)
-
         if ics:
             series = pd.Series(dict(ics))
             ic_series[factor] = series
@@ -356,18 +445,22 @@ def compute_ic(
     for factor, records in quantile_records.items():
         if not records:
             continue
-        qdf = pd.concat(records, axis=1)
-        means = qdf.mean(axis=1)
-        long_short = means.get(4, np.nan) - means.get(0, np.nan)
-        mono = _rank_corr(means.values, np.arange(len(means)))
+        stacked = np.vstack(records)
+        counts = np.count_nonzero(~np.isnan(stacked), axis=0)
+        sums = np.nansum(stacked, axis=0)
+        means = np.full(5, np.nan, dtype=float)
+        filled = counts > 0
+        means[filled] = sums[filled] / counts[filled]
+        long_short = means[4] - means[0]
+        mono = _rank_corr(means, np.arange(means.size))
         qrows.append(
             {
                 "因子": FACTORS[factor],
-                "Q1(低)": round(float(means.get(0, np.nan)) * 100, 2),
-                "Q2": round(float(means.get(1, np.nan)) * 100, 2),
-                "Q3": round(float(means.get(2, np.nan)) * 100, 2),
-                "Q4": round(float(means.get(3, np.nan)) * 100, 2),
-                "Q5(高)": round(float(means.get(4, np.nan)) * 100, 2),
+                "Q1(低)": round(float(means[0]) * 100, 2),
+                "Q2": round(float(means[1]) * 100, 2),
+                "Q3": round(float(means[2]) * 100, 2),
+                "Q4": round(float(means[3]) * 100, 2),
+                "Q5(高)": round(float(means[4]) * 100, 2),
                 "Q5-Q1%": round(float(long_short) * 100, 2),
                 "单调性": round(float(mono), 3) if mono is not None and math.isfinite(float(mono)) else None,
                 "样本日数": len(records),
@@ -438,6 +531,19 @@ def coverage_frames(coverage: dict[str, Any] | None) -> tuple[pd.DataFrame, pd.D
         if len(dropped) > 10:
             detail += f"；另 {len(dropped) - 10} 只"
         rows.append({"指标": "丢弃明细", "数值": detail})
+    # 短历史：缓存起点晚于请求起点的股票。degraded=已核实行情确实从更晚开始，
+    # dropped=补抓失败，pending=尚未验证——都不再是静默的短窗口。
+    short = coverage.get("short_history") or []
+    if short:
+        detail = "；".join(
+            f"{item.get('code')}({item.get('status')}，缓存起点 {item.get('cache_start') or '?'}"
+            f" / 请求起点 {item.get('requested_start') or '?'})"
+            for item in short[:10]
+            if isinstance(item, dict)
+        )
+        if len(short) > 10:
+            detail += f"；另 {len(short) - 10} 只"
+        rows.append({"指标": "短历史", "数值": detail})
     monthly = pd.DataFrame(coverage.get("monthly") or [])
     if not monthly.empty:
         monthly = monthly[["月份", "样本数", "有效因子样本"]]

@@ -1,0 +1,16 @@
+{
+  "id": "iss-mx2k1usq-c0169f",
+  "threadId": "rev-20261130-005",
+  "roundNo": 1,
+  "severity": "P1",
+  "category": "correctness",
+  "file": "astock/data.py",
+  "lines": "444-458, 941, 986-995, 1137, 1287, 1318",
+  "title": "落定后无当日 bar 被永久视为停牌，收盘后迟到的 K 线不会补抓",
+  "evidence": "`_end_confirmed` 在 `last_bar < end_eff` 时只要求 `meta.end >= end_eff` 且 `_fetched_after_settle` 为真；`_fetched_after_settle` 对 `fetched_at_ts >= settle`（默认 16:40）直接返回 True。于是 17:00 抓取但数据源尚未发布当日 bar 的缓存会被判定为“当天就是没有 bar”，`build_daily_dataset` 以 `end_confirmed=True` 入集，`_dataset_usable` 第 1287/1318 行继续信任该标记；次日盘前 `end_eff` 仍是同一交易日，不会重拉，直到下一次 15:00 后 `end_eff` 前进才可能补抓。`tests/test_data_pit_events.py:910-921` 的 `test_stale_last_bar_from_fresh_cache_is_included` 甚至在 17:00 场景断言“不该联网重拉”，把该行为固定下来。若 Tushare 在 16:40 之后才发布当日日线，验收 #3“收盘后新 K 线出现时必须补抓”不成立，面板会缺当日 bar 一整天。",
+  "suggestion": "请二选一并在代码/验收中明确：(a) 对“落定后仍无 bar”的代码在下一交易日首次扫描强制复核一次（仍保持同一天停牌不重复请求），或接入停牌/退市日历把 known gap 与迟到数据区分开，并新增“17:00 无 bar、次日 08:00 数据到达必须补抓”的回归测试；(b) 若产品接受 16:40 后到达的数据要等到下一交易日 15:00 后才入集，则修改验收 #3 的措辞并在文档写明该 SLA。当前实现不能直接声称满足 #3。",
+  "confidence": 0.72,
+  "status": "open",
+  "feedback": null,
+  "createdAt": "2026-11-30T00:53:58.442Z"
+}

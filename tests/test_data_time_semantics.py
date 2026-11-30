@@ -973,6 +973,12 @@ def dataset_env(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(
         market, "last_open_date", lambda x: min(pd.Timestamp(x).normalize(), pd.Timestamp("2024-01-03"))
     )
+    monkeypatch.setattr(
+        market, "_now", lambda: market._today().normalize() + pd.Timedelta(hours=17)
+    )
+    monkeypatch.setattr(
+        market, "last_completed_trade_date", lambda now=None: market._today().normalize()
+    )
     return tmp_path
 
 
@@ -993,7 +999,7 @@ def test_dataset_end_beyond_last_bar_stops_at_last_open_date(dataset_env: Any) -
 
 
 def test_dataset_expires_across_days_and_refetches(dataset_env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """跨日后旧数据集必须失效（ADR-011 fetched_at 语义），并重新拉取当日行情。"""
+    """跨日后同一 end_eff 的已落定数据集仍可复用；请求新交易日才重建并补抓。"""
     seed = _DatasetClient(_daily_frame(DATES), _factors_for(DATES))
     market.load_daily(CODE, start="2024-01-02", end="2024-01-03", adj="qfq", client=seed)
     market.scan_daily([CODE], start="2024-01-02", end="2024-01-03", adj="qfq")
@@ -1002,7 +1008,8 @@ def test_dataset_expires_across_days_and_refetches(dataset_env: Any, monkeypatch
     monkeypatch.setattr(market, "_today", lambda: pd.Timestamp("2024-01-04"))
     monkeypatch.setattr(market, "last_open_date", lambda x: pd.Timestamp(x).normalize())
     monkeypatch.setattr(market, "_DAILY_MEM", {})  # 新进程：内存缓存不掩盖失效
-    assert market.dataset_status("qfq")["usable"] is False
+    # 旧请求的 end_eff 不变，缓存已确认到 01-03，不应仅因跨日而失效。
+    assert market.dataset_status("qfq")["usable"] is True
 
     days = [*DATES, "2024-01-04"]
     fresh = _DatasetClient(_daily_frame(days), _factors_for(days))

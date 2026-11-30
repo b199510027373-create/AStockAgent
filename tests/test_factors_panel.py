@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
@@ -92,6 +93,7 @@ def _reference_panel(
         date = pd.Timestamp(date)
         allowed = None
         if membership_dates:
+            assert universe_by_date is not None
             past = [d for d in membership_dates if d <= date]
             if not past:
                 continue
@@ -358,3 +360,303 @@ def test_factor_ui_returns_coverage_tables(monkeypatch: pytest.MonkeyPatch) -> N
     assert "请求股票数" in list(summary["指标"])
     assert monthly.iloc[0]["样本数"] == 3
     assert figure is None
+
+
+QUANTILE_COLUMNS = ["因子", "Q1(低)", "Q2", "Q3", "Q4", "Q5(高)", "Q5-Q1%", "单调性", "样本日数"]
+IC_COLUMNS = [
+    "因子",
+    "IC均值",
+    "IC标准差",
+    "ICIR",
+    "IC>0占比%",
+    "t值",
+    "p值",
+    "样本日数",
+    "有效独立样本",
+    "有效样本",
+    "缺失率%",
+    "p值(BH)",
+]
+
+
+def _mixed_missing_panel(n_dates: int = 60, n_codes: int = 30) -> pd.DataFrame:
+    """每个因子缺失模式都不同的面板：覆盖共用样本、中性化退化、重并列分位等分支。"""
+    rng = np.random.default_rng(20261130)
+    industries = ["银行", "券商", "半导体", "医药", "白酒"]
+    dates = pd.bdate_range("2024-01-02", periods=n_dates)
+    rows: list[dict[str, Any]] = []
+    for date in dates:
+        inds = rng.integers(0, len(industries), size=n_codes)
+        for index in range(n_codes):
+            row: dict[str, Any] = {
+                "date": date,
+                "code": f"{index:06d}.SZ",
+                "fwd": float(rng.normal(0, 0.02)),
+                "industry": industries[inds[index]],
+                "size": float(np.exp(rng.normal(22.0, 1.0))),
+            }
+            row.update({name: float(rng.normal()) for name in FACTORS})
+            rows.append(row)
+    panel = pd.DataFrame(rows)
+    codes = sorted(panel["code"].unique())
+    # momentum_20：每 3 只挖 1 只 → 与其它因子掩码不同
+    panel.loc[panel["code"].isin(codes[::3]), "momentum_20"] = np.nan
+    # momentum_60：后半段整段缺失
+    panel.loc[panel["date"] >= dates[n_dates // 2], "momentum_60"] = np.nan
+    # reversal_5：随机 8%
+    panel.loc[rng.random(len(panel)) < 0.08, "reversal_5"] = np.nan
+    # volume_ratio：某些日期只剩 12 只（>=10 但 <20：走「样本不足 20 不中性化」分支）
+    panel.loc[(panel["date"] == dates[-1]) & panel["code"].isin(codes[12:]), "volume_ratio"] = np.nan
+    panel.loc[(panel["date"] == dates[-2]) & panel["code"].isin(codes[2:]), "volume_ratio"] = np.nan
+    # amount_ratio：随机 3%
+    panel.loc[rng.random(len(panel)) < 0.03, "amount_ratio"] = np.nan
+    # amihud_20：前 3 个交易日整段缺失（有效样本 < 10：该期直接跳过）
+    panel.loc[panel["date"] < dates[3], "amihud_20"] = np.nan
+    # rsi_14：重度并列（分位边界大量重复）
+    panel["rsi_14"] = (panel["rsi_14"].round(0) * 10).astype(float)
+    # size / industry 也有缺失：log 市值中位数填充与「其他」行业
+    panel.loc[rng.random(len(panel)) < 0.1, "size"] = np.nan
+    panel.loc[rng.random(len(panel)) < 0.05, "industry"] = np.nan
+    # fwd 缺失会被 dropna 掉
+    panel.loc[rng.random(len(panel)) < 0.02, "fwd"] = np.nan
+    return panel
+
+
+def _legacy_rank_corr(x: Any, y: Any) -> float | None:
+    xs = pd.Series(x, dtype=float).rank(method="average")
+    ys = pd.Series(y, dtype=float).rank(method="average")
+    if xs.std(ddof=0) == 0 or ys.std(ddof=0) == 0:
+        return None
+    value = xs.corr(ys)
+    return float(value) if pd.notna(value) else None
+
+
+def _legacy_rank_ic(values: pd.Series, fwd: pd.Series) -> float | None:
+    x = pd.to_numeric(values, errors="coerce")
+    y = pd.to_numeric(fwd, errors="coerce")
+    mask = x.notna() & y.notna()
+    if mask.sum() < 10:
+        return None
+    x = x[mask].rank(method="average")
+    y = y[mask].rank(method="average")
+    if x.std(ddof=0) == 0 or y.std(ddof=0) == 0:
+        return None
+    return float(x.corr(y))
+
+
+def _legacy_neutralize(sub: pd.DataFrame, factor: str) -> pd.Series:
+    """优化前的逐因子横截面回归实现（作为 1e-9 等价性的对照）。"""
+    y = pd.to_numeric(sub[factor], errors="coerce")
+    mask = y.notna() & sub["fwd"].notna()
+    if mask.sum() < 20 or "industry" not in sub.columns:
+        return y
+    industry = sub.loc[mask, "industry"].fillna("其他").astype(str)
+    dummies = pd.get_dummies(industry, drop_first=True, dtype=float)
+    size = pd.to_numeric(sub.loc[mask, "size"], errors="coerce").clip(lower=1)
+    log_size = np.log(size)
+    med = log_size.median()
+    log_size = log_size.fillna(med if pd.notna(med) else 0.0)
+    X = pd.concat([dummies, log_size.rename("log_size")], axis=1)
+    X.insert(0, "const", 1.0)
+    X = X.fillna(0.0)
+    try:
+        beta = np.linalg.lstsq(X.to_numpy(dtype=float), y[mask].to_numpy(dtype=float), rcond=None)[0]
+        resid = y[mask].to_numpy(dtype=float) - X.to_numpy(dtype=float) @ beta
+        out = pd.Series(np.nan, index=sub.index)
+        out.loc[mask] = resid
+        return out
+    except (np.linalg.LinAlgError, ValueError, TypeError):
+        return y
+
+
+def _legacy_cells(
+    panel: pd.DataFrame, neutralize: bool
+) -> tuple[list[str], dict[str, list[tuple[Any, float]]], dict[str, list[pd.Series]]]:
+    """逐因子、逐日期跑旧实现，返回 (active, 逐因子 IC 序列, 逐因子分位桶均值)。"""
+    panel = panel.dropna(subset=["fwd"]).copy()
+    active = [f for f in FACTORS if f in panel.columns and panel[f].notna().sum() >= 10]
+    ics: dict[str, list[tuple[Any, float]]] = {f: [] for f in active}
+    quantile: dict[str, list[pd.Series]] = {f: [] for f in active}
+    for factor in active:
+        for date, sub in panel.groupby("date"):
+            sub = sub.dropna(subset=[factor, "fwd"])
+            if len(sub) < 10:
+                continue
+            values = _legacy_neutralize(sub, factor) if neutralize else sub[factor]
+            ic = _legacy_rank_ic(values, sub["fwd"])
+            if ic is None or not math.isfinite(ic):
+                continue
+            ics[factor].append((date, ic))
+            rank = values.rank(method="first")
+            try:
+                buckets = pd.qcut(rank, 5, labels=False, duplicates="drop")
+            except (ValueError, TypeError):
+                continue
+            q = sub.groupby(buckets)["fwd"].mean().reindex(range(5))
+            if q.notna().sum() >= 3:
+                quantile[factor].append(q)
+    return active, ics, quantile
+
+
+def _close(actual: Any, expected: Any, label: str) -> None:
+    if expected is None:
+        assert actual is None, f"{label}: {actual!r} != None"
+        return
+    if isinstance(expected, float) and math.isnan(expected):
+        assert actual is not None and math.isnan(float(actual)), f"{label}: {actual!r} != NaN"
+        return
+    assert actual == pytest.approx(expected, abs=1e-9), f"{label}: {actual!r} != {expected!r}"
+
+
+@pytest.mark.parametrize("neutralize", [True, False])
+def test_compute_ic_matches_legacy_per_factor_implementation(neutralize: bool) -> None:
+    """优化后必须与「逐因子构建设计矩阵 + 逐因子 qcut」的旧实现在 1e-9 内等价。"""
+    panel = _mixed_missing_panel()
+    result = F.compute_ic(panel, horizon=5, neutralize=neutralize, rebalance=5)
+    active, legacy_ics, legacy_quantile = _legacy_cells(panel, neutralize)
+    overlap = max(1, math.ceil(5 / 5))
+
+    ic_table = result.ic_table.set_index("因子")
+    quantile_table = result.quantile_table.set_index("因子")
+    for factor in active:
+        label = FACTORS[factor]
+        entries = legacy_ics[factor]
+        assert entries, f"{factor} 应当有 IC 样本"
+        series = pd.Series(dict(entries))
+        actual_series = result.ic_series[factor].dropna()
+        assert set(actual_series.index) == set(series.index)
+        pd.testing.assert_series_equal(actual_series, series, check_names=False, check_freq=False, atol=1e-9, rtol=0)
+
+        arr = series.dropna().to_numpy(dtype=float)
+        mean = float(arr.mean())
+        std = float(arr.std(ddof=1)) if len(arr) > 1 else float("nan")
+        t = mean / (std / math.sqrt(len(arr))) if std and math.isfinite(std) else float("nan")
+        eff = F.effective_n(len(arr), overlap)
+        p_value = F.student_t_p(t, max(1.0, eff - 1)) if eff >= 10 and math.isfinite(t) else None
+        _close(ic_table.loc[label, "IC均值"], round(mean, 4), f"{factor}.IC均值")
+        _close(ic_table.loc[label, "IC标准差"], round(std, 4) if math.isfinite(std) else None, f"{factor}.IC标准差")
+        _close(ic_table.loc[label, "t值"], round(t, 2) if math.isfinite(t) else None, f"{factor}.t值")
+        _close(ic_table.loc[label, "p值"], round(p_value, 4) if p_value is not None else None, f"{factor}.p值")
+        assert ic_table.loc[label, "样本日数"] == len(arr)
+        _close(ic_table.loc[label, "有效独立样本"], round(eff, 1), f"{factor}.有效独立样本")
+
+        records = legacy_quantile[factor]
+        if not records:
+            assert label not in quantile_table.index
+            continue
+        means = pd.concat(records, axis=1).mean(axis=1)
+        for column, bucket in zip(["Q1(低)", "Q2", "Q3", "Q4", "Q5(高)"], range(5), strict=True):
+            _close(
+                quantile_table.loc[label, column],
+                round(float(means.get(bucket, np.nan)) * 100, 2),
+                f"{factor}.{column}",
+            )
+        long_short = means.get(4, np.nan) - means.get(0, np.nan)
+        _close(quantile_table.loc[label, "Q5-Q1%"], round(float(long_short) * 100, 2), f"{factor}.Q5-Q1%")
+        mono = _legacy_rank_corr(means.values, np.arange(len(means)))
+        _close(
+            quantile_table.loc[label, "单调性"],
+            round(float(mono), 3) if mono is not None and math.isfinite(float(mono)) else None,
+            f"{factor}.单调性",
+        )
+        assert quantile_table.loc[label, "样本日数"] == len(records)
+
+
+@pytest.mark.parametrize("neutralize", [True, False])
+def test_compute_ic_daily_quantile_means_match_legacy_at_raw_precision(neutralize: bool) -> None:
+    """原始精度对照：逐日分位均值与 IC（未 round）必须与旧实现在 1e-9 内一致。
+
+    分位表只保留 2 位小数（分辨率 1e-4），因此表值对照不能证明验收 #2 的 1e-9；
+    这里直接调用 ``_daily_ic_quantiles`` 取回旧实现同样粒度的逐日 5 桶均值，
+    逐日期、逐桶、逐因子比对，同时复核 t/p 的原始值（非表内 round 值）。
+    """
+    panel = _mixed_missing_panel().dropna(subset=["fwd"]).copy()
+    active, legacy_ics, legacy_quantile = _legacy_cells(panel, neutralize)
+    overlap = max(1, math.ceil(5 / 5))
+    daily_ics, daily_quantiles = F._daily_ic_quantiles(panel, active, neutralize)
+
+    for factor in active:
+        new_entries = daily_ics[factor]
+        old_entries = legacy_ics[factor]
+        assert [date for date, _ in new_entries] == [date for date, _ in old_entries], factor
+        new_ic = np.asarray([value for _, value in new_entries], dtype=float)
+        old_ic = np.asarray([value for _, value in old_entries], dtype=float)
+        np.testing.assert_allclose(new_ic, old_ic, rtol=0, atol=1e-9, err_msg=f"{factor}.IC 原始值")
+
+        new_mean, new_std = float(new_ic.mean()), float(new_ic.std(ddof=1))
+        old_mean, old_std = float(old_ic.mean()), float(old_ic.std(ddof=1))
+        new_t = new_mean / (new_std / math.sqrt(len(new_ic)))
+        old_t = old_mean / (old_std / math.sqrt(len(old_ic)))
+        new_p = F.student_t_p(new_t, max(1.0, F.effective_n(len(new_ic), overlap) - 1))
+        old_p = F.student_t_p(old_t, max(1.0, F.effective_n(len(old_ic), overlap) - 1))
+        assert new_t == pytest.approx(old_t, abs=1e-9, rel=0), f"{factor}.t 原始值"
+        assert new_p == pytest.approx(old_p, abs=1e-9, rel=0), f"{factor}.p 原始值"
+
+        new_q = daily_quantiles[factor]
+        old_q = legacy_quantile[factor]
+        assert len(new_q) == len(old_q), factor
+        for index, (means, legacy_series) in enumerate(zip(new_q, old_q, strict=True)):
+            expected = legacy_series.to_numpy(dtype=float)
+            assert np.isnan(means).tolist() == np.isnan(expected).tolist(), f"{factor} 第 {index} 日空桶位置"
+            valid = ~np.isnan(expected)
+            np.testing.assert_allclose(
+                means[valid], expected[valid], rtol=0, atol=1e-9, err_msg=f"{factor} 第 {index} 日分位均值"
+            )
+
+
+def test_compute_ic_neutralize_false_skips_neutralization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """neutralize=False 快路径不得调用中性化（也不应构造行业/市值输入）。"""
+    calls: list[int] = []
+
+    def _forbidden(*args: Any, **kwargs: Any) -> np.ndarray:
+        calls.append(1)
+        raise AssertionError("neutralize=False 不应触发中性化")
+
+    monkeypatch.setattr(F, "_neutralize_matrix", _forbidden)
+    result = F.compute_ic(_mixed_missing_panel(), horizon=5, neutralize=False, rebalance=5)
+    assert calls == []
+    assert not result.quantile_table.empty
+
+
+def test_compute_ic_does_not_share_samples_between_missing_patterns() -> None:
+    """不同缺失模式的因子不得共用样本：移除别的因子必须不改变本因子任何数字。"""
+    panel = _mixed_missing_panel()
+    full = F.compute_ic(panel, horizon=5, neutralize=True, rebalance=5)
+    dropped = "amihud_20"
+    narrowed = F.compute_ic(panel.drop(columns=[dropped]), horizon=5, neutralize=True, rebalance=5)
+
+    full_quantile = full.quantile_table.set_index("因子")
+    narrowed_quantile = narrowed.quantile_table.set_index("因子")
+    checked = 0
+    for factor in FACTORS:
+        if factor == dropped or factor not in panel.columns:
+            continue
+        label = FACTORS[factor]
+        pd.testing.assert_series_equal(
+            full.ic_series[factor].dropna(),
+            narrowed.ic_series[factor].dropna(),
+            check_names=False,
+            check_freq=False,
+            atol=1e-12,
+            rtol=0,
+        )
+        for column in QUANTILE_COLUMNS[1:]:
+            _close(full_quantile.loc[label, column], narrowed_quantile.loc[label, column], f"{factor}.{column}")
+        checked += 1
+    assert checked == len(FACTORS) - 1
+
+
+def test_compute_ic_output_columns_and_order_unchanged() -> None:
+    """分位/桶均值输出列与顺序不变，中性化开关不影响表结构。"""
+    panel = _mixed_missing_panel()
+    for neutralize in (True, False):
+        result = F.compute_ic(panel, horizon=5, neutralize=neutralize, rebalance=5)
+        assert list(result.quantile_table.columns) == QUANTILE_COLUMNS
+        assert list(result.ic_table.columns) == IC_COLUMNS
+        assert result.ic_table["因子"].is_unique
+        assert result.quantile_table["样本日数"].between(1, panel["date"].nunique()).all()
+        q = result.quantile_table
+        assert q["Q5-Q1%"].is_monotonic_decreasing or q["Q5-Q1%"].isna().any()
+        assert result.status
