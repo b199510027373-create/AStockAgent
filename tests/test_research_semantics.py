@@ -2766,5 +2766,189 @@ class LiveSampleReviewTests(unittest.TestCase):
             self.assertIn("| T+1 | 13 | 0 |", target.read_text(encoding="utf-8"))
 
 
+DOC_CONCLUSIONS = ROOT / "docs" / "AStockAgent_research_conclusions_v1.3.md"
+DOC_REPORT = ROOT / "docs" / "AStockAgent_live_sample_review.md"
+
+
+def _cells(line: str):
+    """把 `| a | b |` 拆成去空白的单元格。"""
+    return [cell.strip() for cell in line.strip().strip("|").split("|")]
+
+
+def _norm(text: str) -> str:
+    """统一正负号与加粗，表格才能逐格比对。"""
+    return text.replace("−", "-").replace("**", "").strip()
+
+
+class LiveSampleReviewSyncTests(unittest.TestCase):
+    """plan-20261103-014：结论页 / 报告 / 推荐页文案不得停在上一次快照。
+
+    断言对象是两份**入库产物**（docs/AStockAgent_live_sample_review.md 与结论页 §1.1），
+    不依赖 data/astock.db，CI 与本机判定一致；台账是否已推进由 auto_review 的用例负责。
+    """
+
+    @staticmethod
+    def _marker(markdown: str):
+        for line in markdown.splitlines():
+            if line.startswith("<!-- research-review"):
+                return line.strip()
+        return None
+
+    @classmethod
+    def _marker_fields(cls, markdown: str):
+        marker = cls._marker(markdown)
+        if marker is None:
+            return {}
+        body = marker.removeprefix("<!--").removesuffix("-->").strip()
+        return dict(part.split("=", 1) for part in body.split() if "=" in part)
+
+    @staticmethod
+    def _report_horizons(markdown: str):
+        """报告 §2 的逐 horizon 行：去掉口径列后的单元格。"""
+        rows = {}
+        for line in markdown.splitlines():
+            if line.startswith("| T+"):
+                cells = [_norm(c) for c in _cells(line)]
+                rows[cells[0]] = cells[1:]
+        return rows
+
+    def _doc_section(self) -> str:
+        text = DOC_CONCLUSIONS.read_text(encoding="utf-8")
+        start = text.index("## 1.1")
+        return text[start : text.index("## 2.", start)]
+
+    def _doc_horizons(self):
+        """§1.1 是转置表（列=horizon），转成 {指标: {horizon: 值}}。"""
+        horizons = None
+        table = {}
+        for line in self._doc_section().splitlines():
+            if not line.startswith("|"):
+                continue
+            cells = [_norm(c) for c in _cells(line)]
+            if horizons is None:
+                if "T+1" in cells:
+                    horizons = cells[1:]
+                continue
+            if cells[0].startswith("---"):
+                continue
+            table[cells[0]] = dict(zip(horizons, cells[1:]))
+        return table
+
+    def _report_rows_for(self, markdown: str, source: str):
+        rows = [
+            [_norm(c) for c in _cells(line)]
+            for line in markdown.splitlines()
+            if line.startswith("|") and source in line
+        ]
+        return rows
+
+    def test_conclusions_section_matches_published_report(self):
+        report = DOC_REPORT.read_text(encoding="utf-8")
+        section = self._doc_section()
+
+        marker = self._marker(report)
+        self.assertIsNotNone(marker, "复核报告缺少 research-review 快照标记")
+        self.assertIn(marker, section, "§1.1 缺少与复核报告一致的快照标记")
+
+        for source in ("source=live", "source=backfill_technical"):
+            report_rows = self._report_rows_for(report, source)
+            self.assertEqual(len(report_rows), 1, f"复核报告缺少 {source} 样本行")
+            doc_rows = self._report_rows_for(section, source)
+            self.assertEqual(len(doc_rows), 1, f"§1.1 应有且仅有一行 {source} 样本")
+            self.assertEqual(
+                doc_rows[0][1:4],
+                report_rows[0][1:4],
+                f"§1.1 {source} 的批次/交易日/记录数与报告不一致",
+            )
+
+        report_horizons = self._report_horizons(report)
+        doc_horizons = self._doc_horizons()
+        for horizon in ("T+1", "T+5", "T+20"):
+            self.assertIn(horizon, report_horizons)
+            # 报告列：已结算 | 待结算 | 独立窗口 | 有效独立样本 | Top2 | 其余 | 差值 | NW p | BH 后 p | 判读
+            settled, pending, _windows, effective, top2, rest, diff, nw, bh, verdict = (
+                report_horizons[horizon]
+            )
+            expected = {
+                "已结算交易日": settled,
+                "待结算 live 交易日": pending,
+                "有效独立样本": effective,
+                "Top2 平均超额": top2,
+                "其余平均超额": rest,
+                "Top2 - 其余": diff,
+                "判读": verdict,
+            }
+            for label, want in expected.items():
+                self.assertIn(label, doc_horizons, f"§1.1 缺少 {label} 行")
+                self.assertEqual(
+                    doc_horizons[label].get(horizon),
+                    want,
+                    f"§1.1 {label} / {horizon} 与报告不一致",
+                )
+            got_p = doc_horizons["NW p（BH 后 p）"].get(horizon)
+            if nw == "—":
+                self.assertEqual(got_p, "—", f"§1.1 {horizon} 应隐藏 p")
+            else:
+                self.assertIn(nw, got_p, f"§1.1 {horizon} NW p 与报告不一致")
+                self.assertIn(bh, got_p, f"§1.1 {horizon} BH 后 p 与报告不一致")
+
+    def test_published_report_is_internally_consistent(self):
+        report = DOC_REPORT.read_text(encoding="utf-8")
+        fields = self._marker_fields(report)
+        self.assertTrue(
+            {"as_of", "gate", "live_days", "latest"}.issubset(fields),
+            f"快照标记字段不全：{fields}",
+        )
+        live_rows = self._report_rows_for(report, "source=live")
+        self.assertEqual(len(live_rows), 1)
+        self.assertEqual(
+            live_rows[0][2], fields["live_days"], "报告样本表的实盘交易日与快照标记不一致"
+        )
+        self.assertIn(f"实盘交易日 {fields['live_days']}/{fields['gate']}", report)
+        self.assertIn(f"复核日期：{fields['as_of']}", report)
+
+    def test_gate_wording_follows_published_report(self):
+        report = DOC_REPORT.read_text(encoding="utf-8")
+        section = self._doc_section()
+        fields = self._marker_fields(report)
+        self.assertIn("gate", fields, "复核报告缺少门槛字段")
+        gate = int(fields["gate"])
+        live_days = int(fields["live_days"])
+        self.assertIn(f"{live_days}/{gate}", section, "§1.1 未写明实盘交易日进度")
+        self.assertIn(
+            f"实盘交易日 {live_days}/{gate}",
+            report,
+            "报告 §4 的结论状态与快照标记不一致",
+        )
+        doc_horizons = self._doc_horizons()
+        if live_days < gate:
+            self.assertIn("复核门槛未达", section)
+            self.assertNotIn("BH 后显著", section, "门槛未达时不得在 §1.1 写出显著性结论")
+            for horizon in ("T+1", "T+5", "T+20"):
+                verdict = doc_horizons["判读"][horizon]
+                self.assertIn(
+                    verdict,
+                    {"不显著", "样本不足，隐藏 p"},
+                    f"门槛未达时 {horizon} 的判读只能是描述性结论，实际是 {verdict}",
+                )
+        else:
+            self.assertNotIn("复核门槛未达", section, "门槛已达标，§1.1 仍写着未达门槛")
+
+    def test_research_note_points_to_live_sources_without_stale_progress(self):
+        from astock import recommend_ui
+
+        note = recommend_ui.RESEARCH_NOTE
+        for needle in (
+            "20 个交易日",
+            "NW",
+            "AStockAgent_live_sample_review.md",
+            "AStockAgent_research_conclusions_v1.3.md",
+        ):
+            self.assertIn(needle, note, f"推荐页静态提示缺少 {needle}")
+        self.assertNotIn("/20", note, "静态文案不得写死进度数字（会随快照过期）")
+        for claim in ("BH 后显著", "显著跑赢", "已证明"):
+            self.assertNotIn(claim, note, f"静态文案不得宣称 {claim}")
+
+
 if __name__ == "__main__":
     unittest.main()
