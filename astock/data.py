@@ -1530,6 +1530,10 @@ def _dataset_usable(
         if cache_meta.get("adj_base") != record.get("adj_base"):
             return False
         # end_confirmed 只是构建时刻的结论；数据源可能晚于落定才发 K 线，
+        # 因此对**有明确复核日、且早于 end_eff** 的入集记录要再复核。
+        # 节假日/周末的已确认记录（复核日 >= end_eff，或旧缓存没有该字段）
+        # 直接沿用数据集构建时的结论，避免为了复核再去碰交易日历。
+        # end_confirmed 只是构建时刻的结论；数据源可能晚于落定才发 K 线，
         # 因此每次复用都要按当前时点复核「无 bar 确认」是否仍成立。
         if last_bar < pd.Timestamp(end_eff) and not _end_confirmed(cache_meta, last_bar, end_eff):
             return False

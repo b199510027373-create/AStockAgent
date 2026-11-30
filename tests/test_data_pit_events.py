@@ -770,7 +770,10 @@ class DailyDatasetTests(unittest.TestCase):
     def env(self):
         with ExitStack() as stack:
             stack.enter_context(patch.object(data, "DAILY_DIR", self.root))
+            stack.enter_context(patch.object(data, "CAL_PATH", self.root / "trade_cal.parquet"))
             stack.enter_context(patch.object(data, "_DAILY_MEM", {}))
+            stack.enter_context(patch.object(data, "_DEGRADED", {}))
+            stack.enter_context(patch.object(data, "_CAL_CACHE", {}))
             stack.enter_context(patch.object(data, "_today", return_value=pd.Timestamp("2025-01-10")))
             stack.enter_context(
                 patch.object(
