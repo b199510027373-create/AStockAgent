@@ -1,0 +1,137 @@
+{
+  "id": "ho-20261130-033",
+  "role": "developer",
+  "kind": "update",
+  "planItemId": "plan-20261130-001",
+  "threadId": null,
+  "sessionId": "",
+  "title": "plan-20261130-001 更新交付：评审修复 + rebase 后重放",
+  "summary": "按 rev-20261130-005 完成第二轮修复：新增 end_checked_on 与当日复核语义，解决“落定后无 bar 被永久当作停牌”的问题；_dataset_usable 每次复用都复核 end_confirmed；补 late-bar、load_daily 跨日复用、base_factor 变更、周末/节假日复用回归。并发 rebase 曾丢失实现，已从原提交重放并保持 origin/main 的降级/健康检查逻辑。目标 149 passed、相关 194 passed、mypy/ruff 全绿，提交 aa0a7b5。",
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "end_eff 仅当请求到今天/未来时夹到 last_completed_trade_date，显式历史区间不变。",
+      "source": "plan-20261130-001 description #1"
+    },
+    {
+      "id": "R2",
+      "text": "load_daily 复用改为缓存覆盖 + 复权基准有效 + end_eff 已确认，去掉 fetched_at==today。",
+      "source": "plan-20261130-001 description #2"
+    },
+    {
+      "id": "R3",
+      "text": "dataset 复用要求 meta end/end_confirmed 与逐只 last_bar/end_confirmed 校验，去掉 built_day/fetched_at==today。",
+      "source": "plan-20261130-001 description #3"
+    },
+    {
+      "id": "R4",
+      "text": "保留 refresh、显式历史区间、known gap、串行补抓语义。",
+      "source": "plan-20261130-001 description #4-5"
+    },
+    {
+      "id": "A1",
+      "text": "盘前/周末/节假日首次扫描：缓存覆盖 end_eff 时零网络、零写盘。",
+      "source": "plan-20261130-001 acceptance 1"
+    },
+    {
+      "id": "A2",
+      "text": "15:05 构建（meta end=昨日、end_eff=今日）→16:00 扫描必须重建/补抓，最终帧含当日新 bar。",
+      "source": "plan-20261130-001 acceptance 2"
+    },
+    {
+      "id": "A3",
+      "text": "收盘后新 K 线出现时必须补抓；base_factor/文件签名/refresh=True 变化必须绕过复用；落定后迟到的 K 线次日首次扫描也必须复核。",
+      "source": "plan-20261130-001 acceptance 3 + rev-20261130-005 iss-mx2k1usq-c0169f"
+    },
+    {
+      "id": "A4",
+      "text": "停牌等 known gap 不重复请求；显式历史区间不被 end_eff 夹取改变。",
+      "source": "plan-20261130-001 acceptance 4"
+    },
+    {
+      "id": "A5",
+      "text": "目标测试 + 相关全量测试 + mypy/ruff 全绿，并在 links.test 记录命令与结果。",
+      "source": "plan-20261130-001 acceptance 5"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/data.py",
+      "summary": "DATASET_VERSION=2；新增 _effective_end/_fetched_after_settle/_confirmation_day/_end_confirmed 与 16:40 落定时刻；load_daily 跨日复用、fetched_at_ts、end_checked_on；build_daily_dataset end_confirmed；_dataset_usable 去掉 built_day/fetched_at 并按当前时点复核；scan_daily 使用 _effective_end。",
+      "commit": "aa0a7b5"
+    },
+    {
+      "path": "tests/test_data_pit_events.py",
+      "summary": "补晚到 K 线次日复核、停牌当日复核一次、load_daily 跨日零网络、base_factor 变更重抓、周末/节假日复用测试；修正降级测试与瞬时重试测试的落定时刻。",
+      "commit": "aa0a7b5"
+    },
+    {
+      "path": "tests/test_data_time_semantics.py",
+      "summary": "跨日数据集语义改为同一 end_eff 跨日可复用，仅新交易日请求触发重建；fixture 补 _now/last_completed_trade_date。",
+      "commit": "aa0a7b5"
+    },
+    {
+      "path": ".devloop/plan/items/plan-20261130-001.json",
+      "summary": "从 1f4b70e 恢复并发 rebase 丢失的计划项，随后更新为 in_review/98 并记录新测试证据。",
+      "commit": "aa0a7b5"
+    }
+  ],
+  "tests": [
+    {
+      "command": "pytest tests/test_data_pit_events.py tests/test_data_time_semantics.py -q --basetemp=.tmp-test/cachefresh16",
+      "result": "149 passed, 4 subtests passed",
+      "passed": true,
+      "evidence": "32.16s；覆盖 A1-A4 及 rev-20261130-005 的 late-bar/load_daily/周末节假日回归"
+    },
+    {
+      "command": "pytest tests/test_data_adj_caliber.py tests/test_factors_panel.py tests/test_data_pit_events.py tests/test_data_time_semantics.py -q --basetemp=.tmp-test/cachefresh17",
+      "result": "194 passed, 20 subtests passed",
+      "passed": true,
+      "evidence": "61.89s；相关复权口径、因子面板、PIT 与时间语义全量"
+    },
+    {
+      "command": "mypy astock/data.py astock/factors.py",
+      "result": "Success: no issues found in 2 source files",
+      "passed": true,
+      "evidence": "无类型错误"
+    },
+    {
+      "command": "ruff check astock/data.py astock/factors.py tests/test_data_pit_events.py tests/test_data_time_semantics.py",
+      "result": "All checks passed!",
+      "passed": true,
+      "evidence": "无 lint 告警"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "git push / PR / CI",
+      "reason": "本机 GitHub CLI 已登录，但推送仍被本地代理阻断：Failed to connect to github.com:443 over proxy 127.0.0.1。",
+      "status": "blocked"
+    },
+    {
+      "name": "并发写保护",
+      "reason": "本轮遇到其他 agent 的交互式 rebase 重写提交并移除 .devloop 计划项；已从 1f4b70e 恢复，后续需避免对同一分支并发 rebase/提交。",
+      "status": "granted"
+    }
+  ],
+  "delivery": {
+    "branch": "feat/plan-20261128-005-agent-experience",
+    "commit": "aa0a7b5",
+    "pr": "",
+    "ci": "",
+    "merge": "",
+    "status": "branch-ready"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261130-032",
+  "next": "请评审 rev-20261130-005 的三条问题（迟发 K 线、load_daily 直接跨日测试、周末/节假日参数化）是否已闭环；随后进行第二轮 review。若网络恢复，推送分支并开 PR/跑 CI；否则保留 branch-ready 状态并记录代理阻断。",
+  "createdAt": "2026-11-30T01:25:05.155Z",
+  "markdownPath": ".devloop/handoffs/ho-20261130-033.md"
+}
