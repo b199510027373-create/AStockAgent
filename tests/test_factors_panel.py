@@ -660,3 +660,59 @@ def test_compute_ic_output_columns_and_order_unchanged() -> None:
         q = result.quantile_table
         assert q["Q5-Q1%"].is_monotonic_decreasing or q["Q5-Q1%"].isna().any()
         assert result.status
+
+
+def test_run_factor_ic_keeps_short_history_in_coverage(
+    daily_map: dict[str, pd.DataFrame], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """load_daily_panel 的短历史诊断要穿过 run_factor_ic 汇总，并在覆盖度表里可见。"""
+    short = {
+        "code": "000001.SZ",
+        "cache_start": "20241101",
+        "requested_start": "20231130",
+        "gap_days": 20,
+        "status": "degraded",
+    }
+
+    def fake_panel(codes: Any, **kwargs: Any) -> dict[str, pd.DataFrame]:
+        coverage = kwargs.get("coverage")
+        if coverage is not None:
+            coverage["short_history"] = [dict(short)]
+        return {code: daily_map[code] for code in codes}
+
+    captured: dict[str, Any] = {}
+
+    def fake_compute_ic(panel: pd.DataFrame, **kwargs: Any) -> F.FactorResult:
+        captured.update(kwargs.get("coverage") or {})
+        return F.FactorResult(
+            ic_table=pd.DataFrame(),
+            quantile_table=pd.DataFrame(),
+            ic_series=pd.DataFrame(),
+            panel=panel,
+            status="ok",
+            horizon=5,
+            coverage=kwargs.get("coverage") or {},
+        )
+
+    monkeypatch.setattr(F, "parse_universe", lambda text: list(CODES))
+    monkeypatch.setattr(F, "stock_basic", lambda: pd.DataFrame({"ts_code": list(CODES), "industry": ["银行"] * 3}))
+    monkeypatch.setattr(F, "load_daily_panel", fake_panel)
+    monkeypatch.setattr(F, "build_panel", lambda *args, **kwargs: pd.DataFrame())
+    monkeypatch.setattr(F, "compute_ic", fake_compute_ic)
+
+    result = F.run_factor_ic(
+        universe_text=",".join(CODES),
+        years="3年",
+        horizon=5,
+        rebalance=5,
+        universe_mode="自选池",
+        neutralize=False,
+    )
+
+    assert result.coverage["short_history"] == [short]  # 未被 run_factor_ic 的 update 覆盖掉
+    assert captured["short_history"] == [short]
+    summary, _ = F.coverage_frames(result.coverage)
+    row = summary[summary["指标"] == "短历史"]
+    assert len(row) == 1
+    assert "000001.SZ" in row.iloc[0]["数值"]
+    assert "20241101" in row.iloc[0]["数值"]
