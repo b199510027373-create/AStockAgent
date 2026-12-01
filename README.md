@@ -1,8 +1,66 @@
 # AStockAgent
 
-A 股智能投顾本地系统，基于 Gradio + Tushare + DeepSeek。在原有「单股体检 / 组合 / 选股 / AI 对话 / 简报」之上，新增了**多周期 K 线**、**策略回测**与**每日股票推荐**。
+A 股研究助手（本地优先）：Gradio + Tushare + SQLite 台账。把「看单股 → 选股 → 每日推荐 → 跟踪 → 导出」串成可复现的研究流程，AI 只做归因和文本解释，不改变量化排序。
 
-> 仅供学习研究，不构成任何投资建议。
+> 仅供学习研究，不构成任何投资建议。**alpha 尚未证明**，详见下方「能力边界」。
+
+![每日推荐（真实界面，数据截止 2026-12-01）](deliverables/screenshots/04_recommendation_header.png)
+
+## GitHub 仓库描述（About，可直接粘贴）
+
+> 本地优先的 A 股研究助手：单股/组合体检、策略选股、多周期 K 线、每日推荐（技术 65% + 事件 35%，DeepSeek 只做归因）、T+1/5/20 跟踪与显著性检验。SQLite 台账已积累 67 个批次 / 323 条推荐 / 932 条证据 / 780 条跟踪记录（2026-12-01）；实盘样本 15/20 个交易日，alpha 尚未证明。仅供研究，不构成投资建议。
+
+建议 topics：`a-share` `quant` `gradio` `tushare` `research` `backtesting` `sqlite` `llm`
+
+## 三个工作流（2026-12-01 实测）
+
+1. **启动**：`start_app.bat`（或 `python app.py`）→ http://127.0.0.1:7861 ，13 个 Tab；交易日 16:40 调度器自动生成推荐（`ASTOCK_AUTO_RECOMMEND=0` 可关）。
+2. **选股 → 推荐**：「🎯 选股」按均线/RSI/MACD/量能过滤自选池（49 只）并导出 CSV；「📰 每日推荐」生成 5 只候选，附技术分/事件分/理由/催化/风险/证据链，结果落 `data/recommendations/*.csv|json`，可下载 CSV/JSON、看单条详情、导出单批简报。
+3. **跟踪 → 图表 → 导出**：「📈 推荐跟踪」按 `tradable_from` 开盘等权买入 Top5、T+1/5/20 结算，输出净值 vs 沪深300 与显著性；「📈 多周期」看日/周/月/季与分钟 K 线；报告与证据均可从界面导出。
+
+最新一批：`rec_20261201T164522_605abed8`，`data_as_of=2026-12-01`，`tradable_from=2026-12-02`，Top5 为中国平安 83.9 / 大全能源 80.6 / 长江电力 80.1 / 美的集团 78.7 / 中芯国际 78.3。
+
+## 界面截图（真实运行，非示意图）
+
+| 截图 | 说明 |
+| --- | --- |
+| [01_home.png](deliverables/screenshots/01_home.png) | 13 个 Tab 的入口（1680×1050） |
+| [02_single_stock.png](deliverables/screenshots/02_single_stock.png) | 单股体检：AI 技术面摘要 + K 线，数据截至 2026-12-01 |
+| [03_screening_conditions.png](deliverables/screenshots/03_screening_conditions.png) | 选股条件：8 类过滤（MA/EMA/RSI/MACD/OBV/CCI/VR/PSY）可组合 |
+| [03_screening.png](deliverables/screenshots/03_screening.png) | 选股结果 49 行，可下载 CSV |
+| [04_recommendation_header.png](deliverables/screenshots/04_recommendation_header.png) | 每日推荐抬头：数据截止/可成交日/生成时间 |
+| [04_recommendation.png](deliverables/screenshots/04_recommendation.png) | Top5 + 组合层约束（波动率目标/单票上限/触发说明） |
+| [05_recommendation_evidence.png](deliverables/screenshots/05_recommendation_evidence.png) | 证据链（公告/研报/新闻/政策） |
+| [06_export.png](deliverables/screenshots/06_export.png) | CSV/JSON 下载与单批简报导出 |
+| [07_multiperiod.png](deliverables/screenshots/07_multiperiod.png) | 多周期 K 线（3 年、前复权、725 根日线） |
+| [08_tracking.png](deliverables/screenshots/08_tracking.png) | 推荐跟踪：49 批 / 61 交易日，Top5 累计 +8.27% vs 沪深300 -10.52%（+18.79pp，区间拼接，非 alpha 证据） |
+| [09_portfolio.png](deliverables/screenshots/09_portfolio.png) | 组合分析：3 只持仓健康度 6.0/10，集中度 40%/前两大 75%，AI 列 5 条风险 |
+| [10_briefing.png](deliverables/screenshots/10_briefing.png) | 简报：49 只技术面速览表 + 横向对比 + 数据事实小结 |
+| [11_watchlist.png](deliverables/screenshots/11_watchlist.png) | 自选池：49 只代码，增删回写 `stocks.csv` |
+| [12_ai_chat.png](deliverables/screenshots/12_ai_chat.png) | AI 对话：函数调用 trace（kline/indicator）+ K 线 + 结论 |
+| [16_backtest.png](deliverables/screenshots/16_backtest.png) | 回测：600519.SH MA5/20 三年 23 笔，累计 -24.85%、回撤 -36.01%、Alpha -12.08% |
+
+复现方式：`python deliverables/capture_screenshots.py --only home,single,screen,recommend,multiperiod,tracking,portfolio,briefing,watchlist,aichat,backtest`（Edge + CDP，见脚本头部说明）。
+
+## 能力边界（先读再判断）
+
+- **alpha 未证明**：实盘 15/20 个交易日，未到复核门槛；T+1 Top2−其余 +0.11pp、NW p=0.7897，不显著；T+5/T+20 有效独立样本 <10，p 值隐藏。跟踪页的 +18.79pp 超额来自 49 个批次的区间拼接，**不计交易成本，也不是样本外 alpha**。
+- **事件分是排序先验，不是有效性证明**：权重来自规则标签的网格搜索（`synthetic_labels_grid_search`），不是独立人工标注；校准集 153 条、51 个 case 的同口径指标只描述该集合。
+- **股票池只有 49 只**（`stocks.csv`），结论不外推到全 A；PIT 指数池仅用于因子研究。
+- **数据源单一**：Tushare 代理（日线/公告/研报/新闻/政策/分钟），无备用源；代理故障时页面显示失败/降级，不会伪装成成功。
+- **已知缺口**：SW2014→SW2021 行业切换未校准；事件分「同行业最多 2 只」是硬约束；跟踪净值不含成本与隔夜跳空；推荐详情页存在「20 日 +295.00%」的百分比重复放大显示缺陷（表格口径 +2.9% 正确），待修。
+- 回测/参数寻优/策略实验室的样本内最优都不等于未来收益，详见「回测口径与限制」。
+
+## 文档
+
+- 产品图文说明（PDF v1.3，每个功能一张整幅真实截图）：[deliverables/AStockAgent_产品图文说明_v1.3.pdf](deliverables/AStockAgent_产品图文说明_v1.3.pdf) · [Markdown 源](deliverables/AStockAgent_产品图文说明_v1.1.md)
+- 面试/教学文档：[deliverables/AStockAgent_面试教学文档_v1.0.md](deliverables/AStockAgent_面试教学文档_v1.0.md)
+- 产品快照：[docs/AStockAgent_product_snapshot_v1.3.md](docs/AStockAgent_product_snapshot_v1.3.md)
+- 架构说明：[docs/AStockAgent_architecture_v1.3.md](docs/AStockAgent_architecture_v1.3.md)
+- 研究结论：[docs/AStockAgent_research_conclusions_v1.3.md](docs/AStockAgent_research_conclusions_v1.3.md)
+- 论文/产品事实源：[docs/thesis_product_fact_source_v1.json](docs/thesis_product_fact_source_v1.json)（论文口径） · [deliverables/product_facts_20261201.json](deliverables/product_facts_20261201.json)（产品口径，2026-12-01）
+- PNG 导出运维：[docs/AStockAgent_png_export_ops.md](docs/AStockAgent_png_export_ops.md)
+- 仓库单一真源：[docs/AStockAgent_repo_source_of_truth.md](docs/AStockAgent_repo_source_of_truth.md)
 
 ## v1.1 代码加固（2026-11-02）
 
@@ -265,7 +323,7 @@ tests/
 python -m pytest tests -q -m "not png"
 ```
 
-当前覆盖：信号次日成交、资金不足一手、一字涨停不可买、T+1、成本侵蚀、平价数据指标无 `inf`、周线聚合、分钟前复权、前向收益；技术分、事件情感、别名、行业分散、LLM JSON 解析；参数网格、walk-forward、连续持仓、策略实验室、显著性、因子 IC；调度幂等、严格 JSON、ST 5%、行业上限、NW/BH、t 分布、SQLite ledger、PIT 快照。共 953 个通过 + 3 个跳过（2026-11-27 实测）。
+当前覆盖：信号次日成交、资金不足一手、一字涨停不可买、T+1、成本侵蚀、平价数据指标无 `inf`、周线聚合、分钟前复权、前向收益；技术分、事件情感、别名、行业分散、LLM JSON 解析；参数网格、walk-forward、连续持仓、策略实验室、显著性、因子 IC；调度幂等、严格 JSON、ST 5%、行业上限、NW/BH、t 分布、SQLite ledger、PIT 快照；产品图文/PDF/面试文档与事实源一致性。共 1262 个通过 + 3 个跳过（2026-12-01 实测，`pytest tests -q -m "not png"`）。
 
 ## 已知待办
 
