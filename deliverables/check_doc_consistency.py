@@ -20,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FACTS_PATH = ROOT / "deliverables" / "product_facts_20261201.json"
-PDF_PATH = ROOT / "deliverables" / "AStockAgent_产品图文说明_v1.1.pdf"
+PDF_PATH = ROOT / "deliverables" / "AStockAgent_产品图文说明_v1.2.pdf"
 DOCS = [
     ROOT / "README.md",
     ROOT / "docs" / "AStockAgent_product_snapshot_v1.3.md",
@@ -53,6 +53,8 @@ def expected_tokens(facts: dict) -> list[str]:
         ui["csi300_cum_return"],
         latest["run_id"],
         latest["tradable_from"],
+        "-24.85%",
+        "6.0/10",
     ]
 
 
@@ -102,6 +104,14 @@ def main() -> int:
         "06_export.png",
         "07_multiperiod.png",
         "08_tracking.png",
+        "09_portfolio.png",
+        "10_briefing.png",
+        "11_watchlist.png",
+        "12_ai_chat.png",
+        "13_optimize.png",
+        "14_factor_ic.png",
+        "15_strategy_lab.png",
+        "16_backtest.png",
     ]
     for name in shots:
         path = ROOT / "deliverables" / "screenshots" / name

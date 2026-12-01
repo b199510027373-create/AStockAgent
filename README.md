@@ -26,14 +26,21 @@ A 股研究助手（本地优先）：Gradio + Tushare + SQLite 台账。把「�
 | --- | --- |
 | [01_home.png](deliverables/screenshots/01_home.png) | 13 个 Tab 的入口（1680×1050） |
 | [02_single_stock.png](deliverables/screenshots/02_single_stock.png) | 单股体检：AI 技术面摘要 + K 线，数据截至 2026-12-01 |
+| [03_screening_conditions.png](deliverables/screenshots/03_screening_conditions.png) | 选股条件：8 类过滤（MA/EMA/RSI/MACD/OBV/CCI/VR/PSY）可组合 |
 | [03_screening.png](deliverables/screenshots/03_screening.png) | 选股结果 49 行，可下载 CSV |
 | [04_recommendation_header.png](deliverables/screenshots/04_recommendation_header.png) | 每日推荐抬头：数据截止/可成交日/生成时间 |
+| [04_recommendation.png](deliverables/screenshots/04_recommendation.png) | Top5 + 组合层约束（波动率目标/单票上限/触发说明） |
 | [05_recommendation_evidence.png](deliverables/screenshots/05_recommendation_evidence.png) | 证据链（公告/研报/新闻/政策） |
 | [06_export.png](deliverables/screenshots/06_export.png) | CSV/JSON 下载与单批简报导出 |
 | [07_multiperiod.png](deliverables/screenshots/07_multiperiod.png) | 多周期 K 线（3 年、前复权、725 根日线） |
 | [08_tracking.png](deliverables/screenshots/08_tracking.png) | 推荐跟踪：49 批 / 61 交易日，Top5 累计 +8.27% vs 沪深300 -10.52%（+18.79pp，区间拼接，非 alpha 证据） |
+| [09_portfolio.png](deliverables/screenshots/09_portfolio.png) | 组合分析：3 只持仓健康度 6.0/10，集中度 40%/前两大 75%，AI 列 5 条风险 |
+| [10_briefing.png](deliverables/screenshots/10_briefing.png) | 简报：49 只技术面速览表 + 横向对比 + 数据事实小结 |
+| [11_watchlist.png](deliverables/screenshots/11_watchlist.png) | 自选池：49 只代码，增删回写 `stocks.csv` |
+| [12_ai_chat.png](deliverables/screenshots/12_ai_chat.png) | AI 对话：函数调用 trace（kline/indicator）+ K 线 + 结论 |
+| [16_backtest.png](deliverables/screenshots/16_backtest.png) | 回测：600519.SH MA5/20 三年 23 笔，累计 -24.85%、回撤 -36.01%、Alpha -12.08% |
 
-复现方式：`python deliverables/capture_screenshots.py --only home,single,screen,recommend,multiperiod,tracking`（Edge + CDP，见脚本头部说明）。
+复现方式：`python deliverables/capture_screenshots.py --only home,single,screen,recommend,multiperiod,tracking,portfolio,briefing,watchlist,aichat,backtest`（Edge + CDP，见脚本头部说明）。
 
 ## 能力边界（先读再判断）
 
@@ -46,7 +53,7 @@ A 股研究助手（本地优先）：Gradio + Tushare + SQLite 台账。把「�
 
 ## 文档
 
-- 产品图文说明（PDF + Markdown）：[deliverables/AStockAgent_产品图文说明_v1.1.pdf](deliverables/AStockAgent_产品图文说明_v1.1.pdf) · [Markdown 源](deliverables/AStockAgent_产品图文说明_v1.1.md)
+- 产品图文说明（PDF v1.2，含 17 张真实界面截图）：[deliverables/AStockAgent_产品图文说明_v1.2.pdf](deliverables/AStockAgent_产品图文说明_v1.2.pdf) · [Markdown 源](deliverables/AStockAgent_产品图文说明_v1.1.md)
 - 面试/教学文档：[deliverables/AStockAgent_面试教学文档_v1.0.md](deliverables/AStockAgent_面试教学文档_v1.0.md)
 - 产品快照：[docs/AStockAgent_product_snapshot_v1.3.md](docs/AStockAgent_product_snapshot_v1.3.md)
 - 架构说明：[docs/AStockAgent_architecture_v1.3.md](docs/AStockAgent_architecture_v1.3.md)

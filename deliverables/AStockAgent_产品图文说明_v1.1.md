@@ -1,8 +1,8 @@
-# AStockAgent 产品图文说明 v1.1
+# AStockAgent 产品图文说明 v1.2
 
-> 版本：v1.1（2026-12-01） · 对应产品快照：[docs/AStockAgent_product_snapshot_v1.3.md](../docs/AStockAgent_product_snapshot_v1.3.md)
+> 版本：v1.2（2026-12-01，文件名沿用 v1.1） · 对应产品快照：[docs/AStockAgent_product_snapshot_v1.3.md](../docs/AStockAgent_product_snapshot_v1.3.md)
 > 数字源：[deliverables/product_facts_20261201.json](product_facts_20261201.json)（2026-12-01 20:01 采集）
-> 截图：全部来自 2026-12-01 真实运行界面（Edge + CDP，1680×1050），非原型图、非合成图。
+> 截图：全部来自 2026-12-01 真实运行界面（Edge + CDP，1680×1050 / 宽屏 2200×1100），非原型图、非合成图；PDF 同名 v1.2。
 > 性质：研究工具说明，不构成投资建议。**alpha 尚未证明。**
 
 ---
@@ -115,7 +115,28 @@
 
 ---
 
-## 4. 架构图
+## 4. 功能效果：13 个 Tab 的真实输出
+
+> 每张图都来自 2026-12-01 本机运行的同一套界面；「这次实际结果」列是点击后真实产生的数字，不是示意图。
+> 研究型三个 Tab（参数优化 / 因子 IC / 策略实验室）在本机浏览器里出现进度停在 15%–55%、不回填结果的 UI 缺陷；同一代码路径用 Python 直接调用可返回，复核见 6.3。
+
+| # | Tab | 真实截图 | 这次实际结果 |
+| --- | --- | --- | --- |
+| 1 | 单股 | [02_single_stock.png](screenshots/02_single_stock.png) | 截至 2026-12-01 收盘 1481.06，MA5/20/60 = 1472.6/1452.3/1352.4，RSI 62.1；AI 只陈述事实 |
+| 2 | 组合 | [09_portfolio.png](screenshots/09_portfolio.png) | 3 只持仓健康度 6.0/10，集中度 40%、前两大 75%，AI 给 5 条风险与结论建议表 |
+| 3 | 简报 | [10_briefing.png](screenshots/10_briefing.png) | 49 只技术面速览表（收盘/MA/RSI/状态）+ 横向对比 + 数据事实小结 |
+| 4 | 选股 | [03_screening_conditions.png](screenshots/03_screening_conditions.png) · [03_screening.png](screenshots/03_screening.png) | 8 类条件可组合；默认条件返回 49 行，可下载 CSV |
+| 5 | 自选 | [11_watchlist.png](screenshots/11_watchlist.png) | 49 只代码即选股/简报/推荐的默认池，增删回写 `stocks.csv` |
+| 6 | AI 对话 | [12_ai_chat.png](screenshots/12_ai_chat.png) | 函数调用 trace（kline/indicator）+ K 线图 + 结论；图表可导出 HTML/PNG |
+| 7 | 多周期 | [07_multiperiod.png](screenshots/07_multiperiod.png) | 600519.SH 近 3 年 725 根日线叠加 MA5/20/60/120，状态行标注前复权与区间 |
+| 8 | 每日推荐 | [04_recommendation_header.png](screenshots/04_recommendation_header.png) · [04_recommendation.png](screenshots/04_recommendation.png) | 数据截止 2026-12-01 / 可成交 2026-12-02 / 生成 16:46；Top5 + 组合层约束 |
+| 9 | 推荐跟踪 | [08_tracking.png](screenshots/08_tracking.png) | 49 批 / 61 个交易日，Top5 累计 +8.27% vs 沪深300 -10.52%，超额 +18.79pp（区间拼接，非 alpha） |
+| 10 | 参数优化 | [13_optimize.png](screenshots/13_optimize.png) | 全样本网格 + Walk-forward 入口与运行态；本机 UI 停在 55%，内核可直连复现 |
+| 11 | 因子 IC | [14_factor_ic.png](screenshots/14_factor_ic.png) | 11 因子 × T+5，49 只自选池；UI 停在 15%，CLI 返回 36 个 IC 日、MACD 柱 IC -0.0539 |
+| 12 | 策略实验室 | [15_strategy_lab.png](screenshots/15_strategy_lab.png) | 多标的 Walk-forward 配置（MA/MACD/RSI + 训练/测试窗口），本机 UI 未回填结果 |
+| 13 | 回测 | [16_backtest.png](screenshots/16_backtest.png) | 600519.SH MA5/20 三年 725 根日线、23 笔交易，累计 -24.85%、回撤 -36.01%、Alpha -12.08% |
+
+## 5. 架构图
 
 ![AStockAgent 逻辑架构](architecture.png)
 
@@ -129,9 +150,9 @@
 
 ---
 
-## 5. 能力边界（必须与结论一起读）
+## 6. 能力边界（必须与结论一起读）
 
-### 5.1 alpha 未证明
+### 6.1 alpha 未证明
 
 - 实盘样本 **15/20** 个交易日，复核门槛未达；`docs/AStockAgent_live_sample_review.md` 只是描述性快照，不更新结论。
 - T+1：13 个已结算交易日，Top2−其余 **+0.11pp**，Newey-West p=**0.7897**，不显著。
@@ -139,14 +160,14 @@
 - 跟踪页 +18.79pp 是 **49 个批次的区间拼接**，不计交易成本、不含隔夜跳空，不能当作样本外 alpha。
 - 论文侧：`docs/thesis_product_fact_source_v1.json` 的 gate-thesis-005/006 未关闭；缩减版 v3 五层 IC 为正但不显著（IC t 0.22–0.52），对外材料只能标「工作稿」，只引用 citable 条目。
 
-### 5.2 数据与口径
+### 6.2 数据与口径
 
 - 数据源：单一 Tushare 代理（日线/分钟/公告/研报/新闻/政策/指数/日历），无备用源；失败会显示 failed/degraded，不伪装成功。
 - 复权：日线默认前复权（qfq），跟踪按 qfq 收盘计价，批次间按「收盘 → 开盘」拼接。
 - 股票池：49 只自选池；PIT 指数池仅用于因子 IC 研究，不外推到全 A。
 - 行业：2021-12-13 前 SW2014 L1、之后 SW2021 L1，跨版本边界未精确校准。
 
-### 5.3 已知缺口与缺陷
+### 6.3 已知缺口与缺陷
 
 - 事件分权重来自规则标签的网格搜索（`synthetic_labels_grid_search`，153 条 / 51 case），**不是独立人工标注**；只能当排序先验，不能当有效性证明。
 - 「同行业最多 2 只」是硬约束，会改变纯分数排序。
@@ -156,7 +177,7 @@
 
 ---
 
-## 6. 路线图
+## 7. 路线图
 
 | 阶段 | 内容 | 状态 |
 | --- | --- | --- |
@@ -167,7 +188,7 @@
 
 ---
 
-## 7. 可复现自测（2026-12-01 实测）
+## 8. 可复现自测（2026-12-01 实测）
 
 > 环境：Windows 10/11，Python 3.13.5（`.venv`），Edge；`.env` 已配置 Tushare/DeepSeek。命令均在仓库根目录执行。
 
@@ -224,7 +245,7 @@ Get-ChildItem data\recommendations\recommend_20261201_164606_605abed8.* | Select
 
 ---
 
-## 8. 数字口径
+## 9. 数字口径
 
 - **综合分** = 0.65 × 技术分 + 0.35 × 事件分；技术分含绝对规则分与横截面排名混合（0.45/0.55），事件分为公告/研报/新闻/政策的加权情绪；
 - **批次**：一次推荐生成写一条 `runs`（`run_id`、`data_as_of`、`tradable_from`、`generated_at`、`source`、`diagnostics`），条目写 `items`，证据写 `evidence`；
@@ -234,6 +255,6 @@ Get-ChildItem data\recommendations\recommend_20261201_164606_605abed8.* | Select
 
 ---
 
-## 9. 免责声明
+## 10. 免责声明
 
 本项目仅用于技术学习与研究，所有输出均不构成投资建议。股市有风险，投资需谨慎。

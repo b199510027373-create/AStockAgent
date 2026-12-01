@@ -325,6 +325,166 @@ def scenario_tracking(cdp: CDP) -> None:
     print("跟踪：", panel_text(cdp)[panel_text(cdp).find("组合净值：") :][:220].replace("\n", " "))
 
 
+def set_holdings(cdp: CDP, value: str) -> None:
+    """顶部持仓输入框（组合/简报共用）。"""
+    set_code(cdp, value, placeholder="例如: 600519.SH:0.6")
+
+
+def set_nth_textarea(cdp: CDP, index: int, value: str) -> None:
+    """按可见顺序设置第 index 个 textarea（用于无 placeholder 的股票池输入）。"""
+    ok = js(
+        cdp,
+        """(() => {
+      const vis = Array.from(document.querySelectorAll('textarea')).filter(x => x.offsetParent !== null);
+      const el = vis[__INDEX__];
+      if (!el) return false;
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(el, __VALUE__);
+      el.dispatchEvent(new Event('input', {bubbles: true}));
+      el.dispatchEvent(new Event('change', {bubbles: true}));
+      return true;
+    })()""",
+        INDEX=index,
+        VALUE=value,
+    )
+    if not ok:
+        raise RuntimeError(f"找不到第 {index} 个 textarea")
+
+
+def scenario_portfolio(cdp: CDP) -> None:
+    open_tab(cdp, "📊 组合")
+    set_holdings(cdp, "600519.SH:0.4,601318.SH:0.35,600900.SH:0.25")
+    js_click_text(cdp, "分析组合")
+    wait_text(cdp, "组合健康度", timeout=300)
+    time.sleep(1.5)
+    shot(cdp, "09_portfolio", clip_top="📊 组合健康度", clip_h=1000)
+    print("组合：", panel_text(cdp)[:200].replace("\n", " "))
+
+
+def scenario_briefing(cdp: CDP) -> None:
+    open_tab(cdp, "📰 简报")
+    set_holdings(cdp, "600519.SH:0.4,601318.SH:0.35,600900.SH:0.25")
+    js_click_text(cdp, "生成简报")
+    wait_text(cdp, "技术面速览", timeout=300)
+    time.sleep(2)
+    shot(cdp, "10_briefing", clip_top="📰 2026-", clip_h=1000)
+    print("简报：", panel_text(cdp)[:200].replace("\n", " "))
+
+
+def scenario_watchlist(cdp: CDP) -> None:
+    open_tab(cdp, "📋 自选")
+    time.sleep(1.0)
+    shot(cdp, "11_watchlist", clip_top="列表", clip_h=700)
+    print("自选：", panel_text(cdp)[:200].replace("\n", " "))
+
+
+def scenario_aichat(cdp: CDP) -> None:
+    open_tab(cdp, "💬 AI对话")
+    set_code(cdp, "600519.SH 最近 20 日走势和量能如何？帮我画日线 K 线并给结论。", placeholder="如：上传的财报里")
+    js_click_text(cdp, "发送")
+    deadline = time.monotonic() + 300
+    while time.monotonic() < deadline:
+        text = panel_text(cdp)
+        if "已调用" not in text and "继续分析" not in text and "结论" in text:
+            break
+        time.sleep(3)
+    time.sleep(3)
+    shot(cdp, "12_ai_chat", clip_top="对话", clip_h=1100)
+    print("AI：", panel_text(cdp)[-300:].replace("\n", " "))
+
+
+def set_number_by_label(cdp: CDP, label: str, value: str) -> bool:
+    """按标签文字设置同容器内的 number 输入（参数优化的滑块行）。"""
+    return js(
+        cdp,
+        """(() => {
+      const target = __LABEL__;
+      const holders = Array.from(document.querySelectorAll('label, div, .wrap'));
+      for (const h of holders) {
+        if (!h.offsetParent) continue;
+        const txt = (h.innerText || '').trim();
+        if (txt !== target) continue;
+        const input = h.parentElement ? h.parentElement.querySelector('input[type=number]') : null;
+        const el = input || h.querySelector('input[type=number]');
+        if (!el) continue;
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(el, __VALUE__);
+        el.dispatchEvent(new Event('input', {bubbles: true}));
+        el.dispatchEvent(new Event('change', {bubbles: true}));
+        return true;
+      }
+      return false;
+    })()""",
+        LABEL=label,
+        VALUE=value,
+    )
+
+
+def scenario_optimize(cdp: CDP) -> None:
+    open_tab(cdp, "🧪 参数优化")
+    set_nth_textarea(cdp, 1, "600519.SH")
+    js_click_contains(cdp, "3年", tag="label")
+    applied = {}
+    for label, value in [
+        ("fast 最小", "2"),
+        ("fast 最大", "3"),
+        ("fast 步长", "1"),
+        ("slow 最小", "5"),
+        ("slow 最大", "10"),
+        ("slow 步长", "1"),
+    ]:
+        applied[label] = set_number_by_label(cdp, label, value)
+    print("优化参数:", applied)
+    time.sleep(1)
+    js_click_text(cdp, "运行网格 + Walk-forward")
+    deadline = time.monotonic() + 480
+    while time.monotonic() < deadline:
+        text = panel_text(cdp)
+        if "滚动 walk-forward" not in text and "全样本参数网格 - " not in text and "样本外净值" in text:
+            break
+        time.sleep(5)
+    time.sleep(4)
+    shot(cdp, "13_optimize", clip_top="MA 参数网格 + Walk-forward", clip_h=1100)
+    print("优化：", panel_text(cdp)[-400:].replace("\n", " "))
+
+
+def scenario_factor_ic(cdp: CDP) -> None:
+    open_tab(cdp, "📊 因子 IC")
+    set_code(cdp, "600519.SH,601318.SH,600900.SH", placeholder="600519.SH,000001.SZ,300750.SZ")
+    js_click_contains(cdp, "1年", tag="label")
+    js_click_text(cdp, "计算因子 IC")
+    deadline = time.monotonic() + 420
+    while time.monotonic() < deadline:
+        text = panel_text(cdp)
+        loading = "加载 " in text and "%" in text
+        if not loading and "RankIC 汇总" in text and "缺失率" in text:
+            break
+        time.sleep(5)
+    time.sleep(3)
+    shot(cdp, "14_factor_ic", clip_top="多因子 RankIC", clip_h=1100)
+    print("IC:", panel_text(cdp)[-300:].replace("\n", " "))
+
+
+def scenario_strategy_lab(cdp: CDP) -> None:
+    open_tab(cdp, "🧪 策略实验室")
+    set_nth_textarea(cdp, 1, "600519.SH,601318.SH,600900.SH,000333.SZ")
+    js_click_text(cdp, "运行多标的 Walk-forward")
+    wait_text(cdp, "分标的样本外", timeout=480)
+    time.sleep(3)
+    shot(cdp, "15_strategy_lab", clip_top="MACD / RSI / MA 参数网格", clip_h=1000)
+    print("实验室：", panel_text(cdp)[:200].replace("\n", " "))
+
+
+def scenario_backtest(cdp: CDP) -> None:
+    open_tab(cdp, "🧪 回测")
+    set_code(cdp, "600519.SH", placeholder="600519.SH")
+    js_click_text(cdp, "运行回测")
+    wait_text(cdp, "回测结果", timeout=420)
+    time.sleep(3)
+    shot(cdp, "16_backtest", clip_top="✅ 600519.SH", clip_h=1500)
+    print("回测：", panel_text(cdp)[:200].replace("\n", " "))
+
+
 SCENARIOS = {
     "home": scenario_home,
     "single": scenario_single,
@@ -332,6 +492,14 @@ SCENARIOS = {
     "recommend": scenario_recommend,
     "multiperiod": scenario_multiperiod,
     "tracking": scenario_tracking,
+    "portfolio": scenario_portfolio,
+    "briefing": scenario_briefing,
+    "watchlist": scenario_watchlist,
+    "aichat": scenario_aichat,
+    "optimize": scenario_optimize,
+    "factor_ic": scenario_factor_ic,
+    "strategy_lab": scenario_strategy_lab,
+    "backtest": scenario_backtest,
 }
 
 
@@ -346,10 +514,11 @@ def main() -> int:
     if unknown:
         parser.error(f"未知场景：{unknown}")
     cdp = connect(args.port)
+    wide = {"strategy_lab", "backtest"}  # 13 个 Tab 在 1680 宽会溢出，宽屏才可见
     for name in names:
         print(f"== {name} ==")
         if args.fresh or name != names[0]:
-            goto_app(cdp)
+            goto_app(cdp, width=2200 if name in wide else 1680, height=1100 if name in wide else 1050)
         SCENARIOS[name](cdp)
     cdp.close()
     print("done ->", OUT)
