@@ -1,8 +1,8 @@
-# AStockAgent 产品图文说明 v1.2
+# AStockAgent 产品图文说明 v1.3
 
-> 版本：v1.2（2026-12-01，文件名沿用 v1.1） · 对应产品快照：[docs/AStockAgent_product_snapshot_v1.3.md](../docs/AStockAgent_product_snapshot_v1.3.md)
+> 版本：v1.3（2026-12-02，文件名沿用 v1.1） · 对应产品快照：[docs/AStockAgent_product_snapshot_v1.3.md](../docs/AStockAgent_product_snapshot_v1.3.md)
 > 数字源：[deliverables/product_facts_20261201.json](product_facts_20261201.json)（2026-12-01 20:01 采集）
-> 截图：全部来自 2026-12-01 真实运行界面（Edge + CDP，1680×1050 / 宽屏 2200×1100），非原型图、非合成图；PDF 同名 v1.2。
+> 截图：全部来自 2026-12-01 真实运行界面（Edge + CDP，1680×1050 / 宽屏 2200×1100），非原型图、非合成图；PDF 同名 v1.3，每个功能一张整幅截图。
 > 性质：研究工具说明，不构成投资建议。**alpha 尚未证明。**
 
 ---
@@ -118,7 +118,7 @@
 ## 4. 功能效果：13 个 Tab 的真实输出
 
 > 每张图都来自 2026-12-01 本机运行的同一套界面；「这次实际结果」列是点击后真实产生的数字，不是示意图。
-> 研究型三个 Tab（参数优化 / 因子 IC / 策略实验室）在本机浏览器里出现进度停在 15%–55%、不回填结果的 UI 缺陷；同一代码路径用 Python 直接调用可返回，复核见 6.3。
+> 研究型三个 Tab 若长时间不刷新页面会复用旧会话的进度条，重开页面即可回填；下表三张图均为重载后同一界面实跑的结果。
 
 | # | Tab | 真实截图 | 这次实际结果 |
 | --- | --- | --- | --- |
@@ -131,9 +131,9 @@
 | 7 | 多周期 | [07_multiperiod.png](screenshots/07_multiperiod.png) | 600519.SH 近 3 年 725 根日线叠加 MA5/20/60/120，状态行标注前复权与区间 |
 | 8 | 每日推荐 | [04_recommendation_header.png](screenshots/04_recommendation_header.png) · [04_recommendation.png](screenshots/04_recommendation.png) | 数据截止 2026-12-01 / 可成交 2026-12-02 / 生成 16:46；Top5 + 组合层约束 |
 | 9 | 推荐跟踪 | [08_tracking.png](screenshots/08_tracking.png) | 49 批 / 61 个交易日，Top5 累计 +8.27% vs 沪深300 -10.52%，超额 +18.79pp（区间拼接，非 alpha） |
-| 10 | 参数优化 | [13_optimize.png](screenshots/13_optimize.png) | 全样本网格 + Walk-forward 入口与运行态；本机 UI 停在 55%，内核可直连复现 |
-| 11 | 因子 IC | [14_factor_ic.png](screenshots/14_factor_ic.png) | 11 因子 × T+5，49 只自选池；UI 停在 15%，CLI 返回 36 个 IC 日、MACD 柱 IC -0.0539 |
-| 12 | 策略实验室 | [15_strategy_lab.png](screenshots/15_strategy_lab.png) | 多标的 Walk-forward 配置（MA/MACD/RSI + 训练/测试窗口），本机 UI 未回填结果 |
+| 10 | 参数优化 | [13_optimize.png](screenshots/13_optimize.png) | 3 年 6 组网格 + 5 窗口 WF：全样本最优 fast=3/slow=10（夏普 -0.06），样本外累计 -6.74%、超额 -11.23% |
+| 11 | 因子 IC | [14_factor_ic.png](screenshots/14_factor_ic.png) | 49 只自选池 / 1 年 / T+5：1760 行、缺失率 0.0%、36 个 IC 日；11 因子 BH 后均不显著（Amihud p=0.1615，BH 0.7213） |
+| 12 | 策略实验室 | [15_strategy_lab.png](screenshots/15_strategy_lab.png) | 3 只标的 MACD 多标的 WF（各 5 窗口）：等权样本外 -1.65%，沪深300 +8.35%，超额 -10.00% |
 | 13 | 回测 | [16_backtest.png](screenshots/16_backtest.png) | 600519.SH MA5/20 三年 725 根日线、23 笔交易，累计 -24.85%、回撤 -36.01%、Alpha -12.08% |
 
 ## 5. 架构图

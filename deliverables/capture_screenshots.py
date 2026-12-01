@@ -426,53 +426,60 @@ def scenario_optimize(cdp: CDP) -> None:
     js_click_contains(cdp, "3年", tag="label")
     applied = {}
     for label, value in [
-        ("fast 最小", "2"),
-        ("fast 最大", "3"),
-        ("fast 步长", "1"),
-        ("slow 最小", "5"),
-        ("slow 最大", "10"),
-        ("slow 步长", "1"),
+        ("fast 最小", "3"),
+        ("fast 最大", "5"),
+        ("fast 步长", "2"),
+        ("slow 最小", "10"),
+        ("slow 最大", "20"),
+        ("slow 步长", "5"),
     ]:
         applied[label] = set_number_by_label(cdp, label, value)
     print("优化参数:", applied)
     time.sleep(1)
     js_click_text(cdp, "运行网格 + Walk-forward")
-    deadline = time.monotonic() + 480
+    time.sleep(20)
+    deadline = time.monotonic() + 420
     while time.monotonic() < deadline:
         text = panel_text(cdp)
-        if "滚动 walk-forward" not in text and "全样本参数网格 - " not in text and "样本外净值" in text:
+        if "全样本最优" in text or ("交易次数" in text and "年化" in text):
             break
         time.sleep(5)
     time.sleep(4)
-    shot(cdp, "13_optimize", clip_top="MA 参数网格 + Walk-forward", clip_h=1100)
+    shot(cdp, "13_optimize", clip_top="MA 参数网格 + Walk-forward", clip_h=2300)
     print("优化：", panel_text(cdp)[-400:].replace("\n", " "))
 
 
 def scenario_factor_ic(cdp: CDP) -> None:
     open_tab(cdp, "📊 因子 IC")
-    set_code(cdp, "600519.SH,601318.SH,600900.SH", placeholder="600519.SH,000001.SZ,300750.SZ")
     js_click_contains(cdp, "1年", tag="label")
     js_click_text(cdp, "计算因子 IC")
     deadline = time.monotonic() + 420
     while time.monotonic() < deadline:
         text = panel_text(cdp)
-        loading = "加载 " in text and "%" in text
-        if not loading and "RankIC 汇总" in text and "缺失率" in text:
+        if "请求股票数" in text and "丢弃股票数" in text:
             break
         time.sleep(5)
-    time.sleep(3)
-    shot(cdp, "14_factor_ic", clip_top="多因子 RankIC", clip_h=1100)
+    time.sleep(4)
+    shot(cdp, "14_factor_ic", clip_top="多因子 RankIC", clip_h=1600)
     print("IC:", panel_text(cdp)[-300:].replace("\n", " "))
 
 
 def scenario_strategy_lab(cdp: CDP) -> None:
     open_tab(cdp, "🧪 策略实验室")
-    set_nth_textarea(cdp, 1, "600519.SH,601318.SH,600900.SH,000333.SZ")
+    set_nth_textarea(cdp, 1, "600519.SH,601318.SH,600900.SH")
     js_click_text(cdp, "运行多标的 Walk-forward")
-    wait_text(cdp, "分标的样本外", timeout=480)
+    deadline = time.monotonic() + 600
+    quiet = 0
+    while time.monotonic() < deadline:
+        text = panel_text(cdp)
+        busy = "walk-forward - " in text or "加载 " in text
+        quiet = 0 if busy else quiet + 1
+        if quiet >= 6 and "分标的样本外" in text and "窗口明细" in text:
+            break
+        time.sleep(5)
     time.sleep(3)
-    shot(cdp, "15_strategy_lab", clip_top="MACD / RSI / MA 参数网格", clip_h=1000)
-    print("实验室：", panel_text(cdp)[:200].replace("\n", " "))
+    shot(cdp, "15_strategy_lab", clip_top="MACD / RSI / MA 参数网格", clip_h=2300)
+    print("实验室：", panel_text(cdp)[-300:].replace("\n", " "))
 
 
 def scenario_backtest(cdp: CDP) -> None:

@@ -53,7 +53,7 @@ A 股研究助手（本地优先）：Gradio + Tushare + SQLite 台账。把「�
 
 ## 文档
 
-- 产品图文说明（PDF v1.2，含 17 张真实界面截图）：[deliverables/AStockAgent_产品图文说明_v1.2.pdf](deliverables/AStockAgent_产品图文说明_v1.2.pdf) · [Markdown 源](deliverables/AStockAgent_产品图文说明_v1.1.md)
+- 产品图文说明（PDF v1.3，每个功能一张整幅真实截图）：[deliverables/AStockAgent_产品图文说明_v1.3.pdf](deliverables/AStockAgent_产品图文说明_v1.3.pdf) · [Markdown 源](deliverables/AStockAgent_产品图文说明_v1.1.md)
 - 面试/教学文档：[deliverables/AStockAgent_面试教学文档_v1.0.md](deliverables/AStockAgent_面试教学文档_v1.0.md)
 - 产品快照：[docs/AStockAgent_product_snapshot_v1.3.md](docs/AStockAgent_product_snapshot_v1.3.md)
 - 架构说明：[docs/AStockAgent_architecture_v1.3.md](docs/AStockAgent_architecture_v1.3.md)

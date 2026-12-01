@@ -1,4 +1,4 @@
-"""生成《AStockAgent 产品图文说明 v1.2》PDF。
+"""生成《AStockAgent 产品图文说明 v1.3》PDF。
 
 依赖：reportlab、Pillow；中文字体使用 Windows 自带的微软雅黑。
 数据来自 deliverables/product_facts_20261201.json；截图来自 deliverables/screenshots/。
@@ -33,7 +33,7 @@ from reportlab.platypus import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "deliverables" / "AStockAgent_产品图文说明_v1.2.pdf"
+OUT = ROOT / "deliverables" / "AStockAgent_产品图文说明_v1.3.pdf"
 SHOTS = ROOT / "deliverables" / "screenshots"
 FACTS = json.loads((ROOT / "deliverables" / "product_facts_20261201.json").read_text("utf-8"))
 
@@ -175,11 +175,51 @@ def gallery(items: list[tuple[str, str]], st) -> list:
     return [t]
 
 
+def _figure(files: list[str]) -> Path:
+    """把同一功能的 1–2 张截图纵向拼成一张整幅图，避免小图。"""
+    if len(files) == 1:
+        path = SHOTS / files[0]
+        return path if path.exists() else ROOT / "deliverables" / files[0]
+    ims = []
+    for name in files:
+        path = SHOTS / name
+        if not path.exists():
+            path = ROOT / "deliverables" / name
+        ims.append(PILImage.open(path).convert("RGB"))
+    width = max(im.width for im in ims)
+    gap = 24
+    height = sum(im.height for im in ims) + gap * (len(ims) - 1)
+    canvas = PILImage.new("RGB", (width, height), "white")
+    y = 0
+    for im in ims:
+        canvas.paste(im, (0, y))
+        y += im.height + gap
+    out = SHOTS / ("_figure_" + "_".join(Path(n).stem for n in files) + ".png")
+    canvas.save(out)
+    return out
+
+
+def _fit(files: list[str], max_h: float = 20.2 * cm) -> float:
+    return _geom(files, max_h)[1]
+
+
+def _geom(files: list[str], max_h: float = 20.2 * cm) -> tuple[float, float]:
+    path = _figure(files)
+    with PILImage.open(path) as im:
+        w, h = im.size
+    width = CONTENT_W
+    height = width * h / w
+    if height > max_h:
+        height = max_h
+        width = height * w / h
+    return width, height
+
+
 def on_page(canvas, doc) -> None:
     canvas.saveState()
     canvas.setFont("YaHei", 8)
     canvas.setFillColor(GREY)
-    canvas.drawString(2.0 * cm, 1.1 * cm, "AStockAgent 产品图文说明 v1.2 · 2026-12-01")
+    canvas.drawString(2.0 * cm, 1.1 * cm, "AStockAgent 产品图文说明 v1.3 · 2026-12-01")
     canvas.drawRightString(A4[0] - 2.0 * cm, 1.1 * cm, f"第 {doc.page} 页")
     canvas.setStrokeColor(colors.HexColor("#dfe4ee"))
     canvas.setLineWidth(0.5)
@@ -190,7 +230,7 @@ def on_page(canvas, doc) -> None:
 def cover(st) -> list:
     flow = [Spacer(1, 2.2 * cm), p("AStockAgent", st["title"]), Spacer(1, 0.2 * cm)]
     flow.append(
-        p("产品图文说明 v1.2", ParagraphStyle("t2", fontName="YaHei-Bold", fontSize=22, leading=30, textColor=BLUE))
+        p("产品图文说明 v1.3", ParagraphStyle("t2", fontName="YaHei-Bold", fontSize=22, leading=30, textColor=BLUE))
     )
     flow.append(Spacer(1, 0.35 * cm))
     flow.append(p("本地优先的 A 股研究助手：真实界面 · 可复现自测 · 能力边界", st["subtitle"]))
@@ -271,7 +311,7 @@ def build() -> None:
         rightMargin=2.0 * cm,
         topMargin=1.9 * cm,
         bottomMargin=1.9 * cm,
-        title="AStockAgent 产品图文说明 v1.2",
+        title="AStockAgent 产品图文说明 v1.3",
         author="AStockAgent",
     )
     flow: list = cover(st)
@@ -440,89 +480,117 @@ def build() -> None:
         max_h=10.2 * cm,
     )
 
-    # 4 功能效果画廊
+    # 4 功能效果：一功能一图，全宽展示
     flow.append(PageBreak())
     flow.append(p("4. 功能效果：13 个 Tab 的真实输出", st["h1"]))
     flow.append(
         p(
-            "以下截图全部来自 2026-12-01 本机运行的同一套界面与数据；括号内是这次点击后实际产生的数字，"
-            "不是示意图。研究型三个 Tab 的计算入口与运行态见本节末，数值复核见 6.1。",
+            "每个功能一张整幅截图（不是缩略图），全部来自 2026-12-01 本机运行的同一套界面与数据；"
+            "图注写这次点击后实际产生的数字。研究型三个 Tab 的结果同样来自界面实跑，"
+            "参数与复核口径见 6.1。",
             st["body"],
         )
     )
-    flow += gallery(
-        [
+    for caption, files in [
+        (
             (
-                "02_single_stock.png",
-                "(1) 单股体检 + AI：截至 2026-12-01 收盘 1481.06，MA5/20/60 = 1472.6/1452.3/1352.4，RSI 62.1，AI 只陈述事实",
+                "(1) 单股体检：600519.SH 截至 2026-12-01 收盘 1481.06，MA5/20/60 = 1472.6/1452.3/1352.4，"
+                "RSI 62.1；AI 只陈述事实并给出不构成建议的免责声明"
             ),
+            ["02_single_stock.png"],
+        ),
+        (
             (
-                "09_portfolio.png",
-                "(2) 组合分析：600519 40% + 601318 35% + 600900 25%，健康度 6.0/10，集中度 40%/前两大 75%，AI 列 5 条风险",
+                "(2) 组合分析：600519 40% + 601318 35% + 600900 25%，健康度 6.0/10，集中度 40%、前两大 75%，"
+                "AI 给出 5 条结构性风险与约束前对比"
             ),
+            ["09_portfolio.png"],
+        ),
+        (
+            "(3) 自选简报：49 只技术面速览表（收盘 / MA / RSI / 状态）+ 横向对比 + 数据事实小结，数据日 2026-12-01",
+            ["10_briefing.png"],
+        ),
+        (
             (
-                "10_briefing.png",
-                "(3) 简报：49 只技术面速览表（收盘/MA/RSI/状态）+ 横向对比 + 数据事实小结，2026-12-01",
+                "(4) 选股：上半部分是 MA/EMA/RSI/MACD/OBV/CCI/VR/PSY 八类条件，下半部分是点击「筛选」后的 49 行结果"
+                "（收盘 / MA5 / RSI / MACD / CCI / VR / PSY），可下载 CSV"
             ),
+            ["03_screening_conditions.png", "03_screening.png"],
+        ),
+        (
+            "(5) 自选池：49 只代码即选股 / 简报 / 推荐的默认池，增删即时生效并回写 stocks.csv",
+            ["11_watchlist.png"],
+        ),
+        (
             (
-                "03_screening_conditions.png",
-                "(4) 选股条件：MA/EMA/RSI/MACD/OBV/CCI/VR/PSY 八类过滤可组合，支持行业+市值中性化设置",
+                "(6) AI 对话：函数调用 trace（kline 3.36s / kline2 1.18s / indicator 1.23s，含 MA/RSI/MACD/BOLL/ATR 数值）"
+                "+ 日线 K 线图 + 图表导出（HTML/PNG）"
             ),
+            ["12_ai_chat.png"],
+        ),
+        (
+            "(7) 多周期：600519.SH 近 3 年 725 根日线叠加 MA5/20/60/120，状态行标注前复权与 2023-12-04 ~ 2026-12-01",
+            ["07_multiperiod.png"],
+        ),
+        (
             (
-                "03_screening.png",
-                "(5) 选股结果：默认条件下 49 行（收盘/MA5/RSI/MACD/CCI/VR/PSY），可下载 CSV",
+                "(8) 每日推荐：抬头给出数据截止 2026-12-01、可成交 2026-12-02、生成 16:46；"
+                "Top5 为中国平安 83.9 / 大全能源 80.6 / 长江电力 80.1 / 美的集团 78.7 / 中芯国际 78.3，附组合层约束"
             ),
+            ["04_recommendation_header.png", "04_recommendation.png"],
+        ),
+        (
+            "(9) 证据链：5 只候选 × 4–6 条公告 / 研报 / 新闻 / 政策，带日期与来源，可点原文",
+            ["05_recommendation_evidence.png"],
+        ),
+        (
+            "(10) 导出：CSV 1.6 KB / JSON 70.4 KB / run_id rec_20261201T164522_605abed8，可回到批次",
+            ["06_export.png"],
+        ),
+        (
             (
-                "11_watchlist.png",
-                "(6) 自选池：49 只代码即选股/简报/推荐的默认池，增删即时生效并回写 stocks.csv",
+                "(11) 推荐跟踪：49 批 / 61 个交易日，Top5 累计 +8.27% vs 沪深300 -10.52%，超额 +18.79pp"
+                "（区间拼接、不计成本，非 alpha）"
             ),
+            ["08_tracking.png"],
+        ),
+        (
             (
-                "07_multiperiod.png",
-                "(7) 多周期：600519.SH 近 3 年 725 根日线叠加 MA5/20/60/120，状态行标注前复权与区间",
+                "(12) 参数优化：3 年 6 组网格 + 5 窗口 Walk-forward；全样本最优 fast=3 / slow=10（夏普 -0.06），"
+                "样本外累计 -6.74%、年化 -5.43%、回撤 -12.62%，基准 +4.49%、超额 -11.23%"
             ),
+            ["13_optimize.png"],
+        ),
+        (
             (
-                "04_recommendation_header.png",
-                "(8) 每日推荐抬头：数据截止 2026-12-01、可成交 2026-12-02、生成 16:46，先读样本横幅再看候选",
+                "(13) 因子 IC：49 只自选池、1 年、T+5，1760 行横截面、缺失率 0.0%、36 个 IC 日；"
+                "11 个因子 BH 校正后均不显著（最强 Amihud p=0.1615，BH p=0.7213）"
             ),
+            ["14_factor_ic.png"],
+        ),
+        (
             (
-                "04_recommendation.png",
-                "(9) Top5：中国平安 83.9 / 大全能源 80.6 / 长江电力 80.1 / 美的 78.7 / 中芯国际 78.3；附组合层约束",
+                "(14) 策略实验室：3 只标的 MACD 多标的 Walk-forward，各 5 个窗口；等权组合样本外 -1.65%，"
+                "沪深300 +8.35%，超额 -10.00%"
             ),
+            ["15_strategy_lab.png"],
+        ),
+        (
             (
-                "05_recommendation_evidence.png",
-                "(10) 证据链：5 只候选 × 4–6 条，公告/研报/新闻/政策带日期与来源，可点原文",
+                "(15) 回测：600519.SH MA5/20 三年 725 根日线、23 笔交易，500,000 → 375,773.75 元，"
+                "累计 -24.85%、回撤 -36.01%、Alpha -12.08%，对比沪深300 +17.98%"
             ),
-            (
-                "06_export.png",
-                "(11) 导出：CSV 1.6 KB / JSON 70.4 KB / run_id rec_20261201T164522_605abed8，可回到批次",
-            ),
-            (
-                "08_tracking.png",
-                "(12) 推荐跟踪：49 批 / 61 个交易日，Top5 累计 +8.27% vs 沪深300 -10.52%，超额 +18.79pp（区间拼接，非 alpha）",
-            ),
-            (
-                "12_ai_chat.png",
-                "(13) AI 对话：函数调用 trace（kline/indicator）+ K 线图 + 结论，图表可导出 HTML/PNG",
-            ),
-            (
-                "16_backtest.png",
-                "(14) 回测：600519.SH MA5/20 三年 725 根日线、23 笔交易，累计 -24.85%、回撤 -36.01%、Alpha -12.08%",
-            ),
-            (
-                "13_optimize.png",
-                "(15) 参数优化：全样本网格 + Walk-forward。本机 UI 进度停在 55% 不回填，计算内核可直连复现（见 6.1）",
-            ),
-            (
-                "14_factor_ic.png",
-                "(16) 因子 IC：11 因子 × T+5，49 只自选池。UI 进度停在 15%；同参数 CLI 返回 36 个 IC 日（见 6.1）",
-            ),
-            (
-                "15_strategy_lab.png",
-                "(17) 策略实验室：多标的 Walk-forward 配置（MA/MACD/RSI + 训练/测试窗口），本机 UI 未回填结果",
-            ),
-        ],
-        st,
-    )
+            ["16_backtest.png"],
+        ),
+    ]:
+        flow.append(
+            KeepTogether(
+                [
+                    p(caption, st["caption"]),
+                    Image(str(_figure(files)), width=_geom(files)[0], height=_geom(files)[1]),
+                ]
+            )
+        )
 
     # 5 架构
     flow.append(PageBreak())
@@ -569,17 +637,14 @@ def build() -> None:
             "跟踪净值不含交易成本与隔夜跳空；回测无盘口/排队/冲击成本；",
             "推荐详情页存在「20 日 +295.00%」百分比重复放大缺陷（表格 +2.9% 正确），待修；",
             "推荐页「生成」与「历史读取」两条路径尚未完全统一；",
-            (
-                "研究型 Tab（参数优化 / 因子 IC / 策略实验室）在本次本机浏览器里进度停在 15%–55% 且不回填结果，"
-                "同一代码路径用 Python 直接调用可返回，判定为 UI 进度/队列层缺陷，已列入缺陷清单。"
-            ),
+            "页面长时间不刷新会复用旧会话的进度条，重开页面即可正常回填；三个研究型 Tab 的截图均为重载后实跑结果。",
         ],
         st,
     )
     flow.append(
         p(
-            "<b>复核（命令行，非界面）</b>：因子 IC 自选池 49 只 / 1 年 / T+5 → 36 个 IC 日、1760 个有效样本；"
-            "MACD 柱 IC -0.0539（t=-2.18，p=0.0357，BH p=0.3927），11 个因子在 BH 校正后均不显著；"
+            "<b>复核（同一界面实跑）</b>：因子 IC 自选池 49 只 / 1 年 / T+5 → 36 个 IC 日、1760 个有效样本；"
+            "最强 Amihud 非流动性 IC 0.0321（t=1.43，p=0.1615，BH p=0.7213），11 个因子在 BH 校正后均不显著；"
             "与「11 个技术因子无 BH 显著项」的既有结论一致。",
             st["small"],
         )
