@@ -28,26 +28,26 @@
       "ADR-006",
       "ADR-007"
     ],
-    "module": "use_cases/track/recommend_ui",
+    "ci": "run 47350741471: test success / png-export success（PR #76）",
+    "commit": "ad1a2ed",
+    "fact_source": "docs/thesis_product_fact_source_v1.json",
     "files": [
       "docs/AStockAgent_research_conclusions_v1.3.md",
       "docs/AStockAgent_live_sample_review.md",
       "astock/recommend_ui.py",
       "tests/test_research_semantics.py"
     ],
-    "fact_source": "docs/thesis_product_fact_source_v1.json",
     "handoff": "docs/AStockAgent_thesis_product_handoff_v1.md",
-    "sync_check": "tools/check_thesis_sync.py",
+    "merge": "802b24a Merge pull request #76",
+    "module": "use_cases/track/recommend_ui",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/76",
     "report": "docs/AStockAgent_live_sample_review.md",
-    "branch": "chore/plan-20261103-014-live-review-refresh",
-    "commit": "6f29c2e",
-    "merge": "464c1de",
-    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/74",
-    "ci": "run 46483940448: test success 4m35s, png-export success 1m35s",
-    "test": "python -m astock.jobs --research-review --force（15/20 快照，T+1 p=0.7897，T+5/T+20 隐藏 p）；pytest tests/test_research_semantics.py -k LiveSampleReviewSyncTests = 4 passed；pytest tests -q -m 'not png' = 1259 passed, 3 skipped, 52 subtests；ruff check astock tests = passed；mypy astock app.py = Success 47 files；tools/check_thesis_sync.py --check = OK；CI test job 全绿"
+    "review_note": "2026-12-04 周期复核：实盘 19/20 交易日（47 run / 223 记录），T+1 +0.04% BH 后 p=0.9077 不显著；T+5 有效样本 2.6、T+20 1.0 隐藏 p；结论维持「alpha 未证明」，距门槛还差 1 个交易日",
+    "sync_check": "tools/check_thesis_sync.py",
+    "test": "python -m astock.jobs --research-review --force（19/20 快照，as_of=2026-12-04）；pytest tests -q -m 'not png' = 1259 passed, 3 skipped, 52 subtests（216.44s）；pytest -k LiveSampleReviewSyncTests = 4 passed（main 复跑 4 passed）；ruff check astock tests = passed；mypy astock app.py = 47 files OK；check_thesis_sync --check = OK；CI run 47350741471 全绿"
   },
   "createdAt": "2026-11-03T12:11:02.745Z",
-  "updatedAt": "2026-11-30T18:30:25.415Z",
+  "updatedAt": "2026-12-04T14:13:08.334Z",
   "deps": [
     "plan-20261103-010",
     "plan-20261103-011",

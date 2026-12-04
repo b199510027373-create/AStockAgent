@@ -103,6 +103,28 @@
       "notes": "由计划项自动生成"
     },
     {
+      "id": "cal-plan-20261201-001-planned",
+      "type": "planned",
+      "title": "最新改动后的 5 个实盘交易日复验（空值修复 + 数据缓存 + 证据链）",
+      "start": "2026-12-02T00:00:00+08:00",
+      "end": "2026-12-08T23:59:00+08:00",
+      "allDay": true,
+      "planItemId": "plan-20261201-001",
+      "source": "devloop",
+      "notes": "由计划项自动生成"
+    },
+    {
+      "id": "cal-plan-20261128-001-planned",
+      "type": "planned",
+      "title": "产品图文说明与教程：截图、自测、PDF/面试材料与 GitHub 文案素材",
+      "start": "2026-12-02T00:00:00+08:00",
+      "end": "2026-12-05T23:59:00+08:00",
+      "allDay": true,
+      "planItemId": "plan-20261128-001",
+      "source": "devloop",
+      "notes": "由计划项自动生成"
+    },
+    {
       "id": "cal-plan-20261124-001-planned",
       "type": "planned",
       "title": "table_chart 表格图表能力：契约、UI 集成与 PNG 导出",
@@ -132,6 +154,17 @@
       "end": "2026-12-12T23:59:00+08:00",
       "allDay": true,
       "planItemId": "plan-20261128-003",
+      "source": "devloop",
+      "notes": "由计划项自动生成"
+    },
+    {
+      "id": "cal-plan-20261201-002-planned",
+      "type": "planned",
+      "title": "GitHub 公开发布收尾：移除 key/API、历史清理、描述与上传",
+      "start": "2026-12-09T00:00:00+08:00",
+      "end": "2026-12-10T23:59:00+08:00",
+      "allDay": true,
+      "planItemId": "plan-20261201-002",
       "source": "devloop",
       "notes": "由计划项自动生成"
     },
