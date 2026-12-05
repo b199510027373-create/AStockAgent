@@ -44,10 +44,12 @@
     "report": "docs/AStockAgent_live_sample_review.md",
     "review_note": "2026-12-04 周期复核：实盘 19/20 交易日（47 run / 223 记录），T+1 +0.04% BH 后 p=0.9077 不显著；T+5 有效样本 2.6、T+20 1.0 隐藏 p；结论维持「alpha 未证明」，距门槛还差 1 个交易日",
     "sync_check": "tools/check_thesis_sync.py",
-    "test": "python -m astock.jobs --research-review --force（19/20 快照，as_of=2026-12-04）；pytest tests -q -m 'not png' = 1259 passed, 3 skipped, 52 subtests（216.44s）；pytest -k LiveSampleReviewSyncTests = 4 passed（main 复跑 4 passed）；ruff check astock tests = passed；mypy astock app.py = 47 files OK；check_thesis_sync --check = OK；CI run 47350741471 全绿"
+    "test": "python -m astock.jobs --research-review --force（19/20 快照，as_of=2026-12-04）；pytest tests -q -m 'not png' = 1259 passed, 3 skipped, 52 subtests（216.44s）；pytest -k LiveSampleReviewSyncTests = 4 passed（main 复跑 4 passed）；ruff check astock tests = passed；mypy astock app.py = 47 files OK；check_thesis_sync --check = OK；CI run 47350741471 全绿",
+    "latest_check": "2026-12-05（周六）复核：实盘仍 19/20 交易日（47 run / 223 记录），latest=2026-12-04，未改文档；周六误触的 close 重跑（rec_20261205T202404_3ce2c8cb，data_as_of=2026-12-04）已回滚，jobs 行恢复指向 rec_20261204T164521_95a1ca14，DB 备份 data/astock.db.bak-plan014-reset",
+    "next_check": "2026-12-07（周一）收盘批次后重跑 --research-review --force"
   },
   "createdAt": "2026-11-03T12:11:02.745Z",
-  "updatedAt": "2026-12-04T14:13:08.334Z",
+  "updatedAt": "2026-12-05T12:26:25.920Z",
   "deps": [
     "plan-20261103-010",
     "plan-20261103-011",
