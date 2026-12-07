@@ -17,6 +17,7 @@ import pandas as pd
 
 from astock import jobs, ledger, scheduler
 from astock.use_cases import RunResult
+from tools import dispatch_traceability as traceability
 
 
 def make_result(
@@ -136,6 +137,64 @@ class LedgerJobTests(unittest.TestCase):
             with ledger.transaction() as check:
                 columns = {row["name"] for row in check.execute("PRAGMA table_info(jobs)")}
             self.assertIn("as_of", columns)
+
+
+class OrphanRowRepairTests(unittest.TestCase):
+    """手工回滚 runs 漏删子表时，孤儿行必须可巡检、可清理且不会被 sync 复活。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.patch = patch.object(ledger, "DB_PATH", self.root / "test.db")
+        self.patch.start()
+        ledger.save_run({"run_id": "rec_keep", "schema_version": 2})
+        with ledger.transaction() as conn:
+            conn.execute(
+                "INSERT INTO items (run_id, rank, code) VALUES ('rec_orphan', 1, '600519.SH')"
+            )
+            for code in ("600519.SH", "000001.SZ"):
+                conn.execute(
+                    """INSERT INTO evidence (run_id, code, evidence_id, kind, pub_time, title)
+                       VALUES ('rec_orphan', ?, 'ev_1', 'news', '2026-12-04', 't')""",
+                    (code,),
+                )
+            conn.execute(
+                "INSERT INTO tracking (run_id, code, horizon) VALUES ('rec_orphan', '600519.SH', 5)"
+            )
+
+    def tearDown(self):
+        self.patch.stop()
+        self.tmp.cleanup()
+
+    def test_find_orphans_counts_and_dry_run_keeps_rows(self):
+        orphans = ledger.find_orphans()
+        self.assertEqual(
+            orphans,
+            [
+                {
+                    "run_id": "rec_orphan",
+                    "items": 1,
+                    "evidence": 2,
+                    "tracking": 1,
+                }
+            ],
+        )
+
+        report = ledger.prune_orphans(dry_run=True)
+        self.assertTrue(report["dry_run"])
+        self.assertEqual(report["run_ids"], ["rec_orphan"])
+        self.assertEqual(report["deleted"], {"items": 0, "evidence": 0, "tracking": 0})
+        self.assertEqual(len(ledger.find_orphans()), 1)
+        self.assertIsNotNone(ledger.get_run("rec_keep"))
+
+    def test_prune_deletes_children_and_tombstones_run(self):
+        report = ledger.prune_orphans(dry_run=False, reason="test rollback leftover")
+        self.assertEqual(report["deleted"], {"items": 1, "evidence": 2, "tracking": 1})
+        self.assertEqual(ledger.find_orphans(), [])
+        self.assertIsNotNone(ledger.get_run("rec_keep"))
+        self.assertEqual(ledger.stats()["items"], 0)
+        self.assertEqual(ledger.stats()["evidence"], 0)
+        self.assertIn("rec_orphan", ledger._tombstoned_ids())
 
 
 class SchedulerLedgerTests(unittest.TestCase):
@@ -473,6 +532,14 @@ class SchedulerLedgerTests(unittest.TestCase):
         self.assertIn("attempt=1", log)
         self.assertIn("失败（attempt=1）", log)
         self.assertIn("RuntimeError: EventFrame 空 code", log)
+        # 同一份真实日志必须能被巡检工具判为「带 attempt + traceback 的可追溯失败」。
+        report = traceability.audit(log_path=scheduler.LOG_PATH)
+        self.assertEqual(report["attempt_markers"], 1)
+        self.assertEqual(len(report["failures"]), 1)
+        self.assertTrue(report["failures"][0]["has_traceback"])
+        self.assertEqual(report["failures"][0]["attempt"], 1)
+        self.assertEqual(report["missing_attempt_logs"], [])
+        self.assertTrue(report["ok"], report["issues"])
 
     def test_startup_maintenance_survives_ledger_write_failure(self):
         with patch.object(
