@@ -10,7 +10,24 @@
   "evidence": "docs/AStockAgent_scheduler_5d_acceptance_2026-12-07.md:141 says the research test run includes “本轮新增‘达标分支结论行带 20/20 进度’断言”. The newly added assertion in this diff is tests/test_research_semantics.py:2737 `self.assertIn(\"实盘交易日 2/2\", reached)`, using the gate=2 fixture at 2731-2735. The 20/20 check is enforced by the pre-existing LiveSampleReviewSyncTests marker/§1.1 parity at tests/test_research_semantics.py:2923, not by the new test. The sentence therefore misattributes what the new test proves and overstates the added coverage.",
   "suggestion": "Rewrite line 141 to name both checks accurately: “新增 `实盘交易日 2/2` fixture 断言；20/20 与 §1.1 一致性由 `LiveSampleReviewSyncTests` 的 marker/表格校验覆盖”. If the intent is to claim 20/20 coverage, cite the sync test line/name explicitly and keep the 2/2 unit test separate.",
   "confidence": 0.95,
-  "status": "open",
-  "feedback": null,
-  "createdAt": "2026-12-07T14:28:05.944Z"
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-12-07T16:58:44.970Z"
+  },
+  "createdAt": "2026-12-07T14:28:05.944Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-12-07T16:58:44.970Z"
+    }
+  ]
 }

@@ -1,0 +1,50 @@
+{
+  "status": "todo",
+  "priority": "P2",
+  "milestone": "ms-advisor",
+  "owner": "human",
+  "progress": 0,
+  "id": "plan-20261207-007",
+  "title": "视觉可访问性 QA 与示例家族 Demo",
+  "description": "对六个工作区做视觉与可访问性 QA：Light/Dark 全页面、字体回退、对比度、键盘、色盲、移动端确认流；制作“示例家族”端到端 demo（Today→Research→Decision→Memory→Report）与出版级截图/90 秒演示脚本，作为产品图文与面试材料素材。",
+  "start": "2027-01-15",
+  "due": "2027-01-20",
+  "estimateH": 12,
+  "acceptance": [
+    "示例家族 demo 走通 Today→Research→Decision→Memory→Report",
+    "Light/Dark 截图走查通过，移动端确认流可用",
+    "键盘/对比度/色盲走查通过",
+    "出版级截图与 90 秒 demo 脚本产出"
+  ],
+  "tags": [
+    "advisor",
+    "qa",
+    "accessibility",
+    "demo",
+    "serial-w5"
+  ],
+  "deps": [
+    "plan-20261207-003",
+    "plan-20261207-004",
+    "plan-20261207-006"
+  ],
+  "links": {
+    "adr": [
+      "ADR-020"
+    ],
+    "module": [
+      "advisor_shell",
+      "advisor_today",
+      "advisor_portfolio",
+      "advisor_research",
+      "advisor_decision",
+      "advisor_reports"
+    ],
+    "files": [
+      "docs/advisor_demo.md",
+      "tests/test_advisor_demo.py"
+    ]
+  },
+  "createdAt": "2026-12-07T17:02:23.000Z",
+  "updatedAt": "2026-12-07T17:02:23.000Z"
+}

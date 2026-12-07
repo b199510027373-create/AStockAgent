@@ -1,0 +1,29 @@
+{
+  "id": "plan-20261128-004",
+  "title": "数据可靠性：Tushare 重试降级、新鲜度面板与夜间校验",
+  "description": "数据可靠性收口：Tushare 瞬时失败的重试/降级、数据新鲜度面板、夜间缓存校验与告警；作为产品交付前的运行可靠性前置。",
+  "status": "done",
+  "priority": "P1",
+  "milestone": "ms-product",
+  "owner": "human",
+  "start": "2026-11-28",
+  "due": "2026-12-01",
+  "estimateH": 12,
+  "progress": 100,
+  "acceptance": [
+    "Tushare 瞬时失败有重试/降级与可见证据",
+    "数据新鲜度面板可看最新交易日与缺口",
+    "夜间校验/告警可重复运行"
+  ],
+  "tags": [
+    "data",
+    "reliability",
+    "tushare"
+  ],
+  "deps": [],
+  "links": {
+    "related": "plan-20261128-001"
+  },
+  "createdAt": "2026-12-07T17:04:24.000Z",
+  "updatedAt": "2026-12-07T17:04:24.000Z"
+}

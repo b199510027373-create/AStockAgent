@@ -1,0 +1,44 @@
+{
+  "status": "todo",
+  "priority": "P1",
+  "milestone": "ms-advisor",
+  "owner": "human",
+  "progress": 0,
+  "id": "plan-20261207-002",
+  "title": "高净值证券资产模型与 IPS",
+  "description": "建立高净值证券资产模型：账户标签、多成员、多币种（仅证券资产）、持仓与现金流、目标与 IPS（风险能力/意愿/回撤/流动性/限制）、SAA/TAA 与再平衡规则。只做 Tushare 可估值的证券资产，不做私募/房产/保险/托管。为 Today/Portfolio/Decision 提供统一上下文。",
+  "start": "2026-12-11",
+  "due": "2026-12-17",
+  "estimateH": 24,
+  "acceptance": [
+    "证券资产账户/持仓/现金流可录入并只从 Tushare 行情估值",
+    "IPS 含目标/期限/回撤/流动性/限制，可版本化",
+    "SAA/TAA 与再平衡规则可保存、可解释",
+    "示例家族 demo 数据不依赖真实账户"
+  ],
+  "tags": [
+    "advisor",
+    "data-model",
+    "ips",
+    "portfolio",
+    "parallel-w1"
+  ],
+  "deps": [
+    "plan-20261201-002"
+  ],
+  "links": {
+    "adr": [
+      "ADR-019"
+    ],
+    "module": [
+      "advisor_model"
+    ],
+    "files": [
+      "astock/advisor/model.py",
+      "astock/advisor/ips.py",
+      "tests/test_advisor_model.py"
+    ]
+  },
+  "createdAt": "2026-12-07T17:02:23.000Z",
+  "updatedAt": "2026-12-07T17:02:23.000Z"
+}

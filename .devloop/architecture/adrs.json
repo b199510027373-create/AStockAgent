@@ -1,232 +1,260 @@
-[
-  {
-    "id": "ADR-001",
-    "title": "本地单用户 Gradio 研究台",
-    "status": "accepted",
-    "date": "2026-11-03",
-    "summary": "交付形态保持本地单用户 Gradio，app.py 只装配；不引入 FastAPI、微服务与多用户鉴权。",
-    "tags": [
-      "交付形态",
-      "分层"
-    ],
-    "file": "adr/ADR-001-local-single-user-gradio.md"
-  },
-  {
-    "id": "ADR-002",
-    "title": "六层分层与契约层（contracts.py）",
-    "status": "accepted",
-    "date": "2026-11-03",
-    "summary": "[accepted] 六层分层；contracts.py 已实现并追认（BarFrame/EventFrame/Evidence/RecommendationRun + ContractError、RunResult），实现偏差已回写。",
-    "tags": [
-      "架构",
-      "契约",
-      "DataFrame"
-    ],
-    "file": "adr/ADR-002-layered-architecture-contracts.md"
-  },
-  {
-    "id": "ADR-003",
-    "title": "SQLite ledger 作为运行台账",
-    "status": "accepted",
-    "date": "2026-11-03",
-    "summary": "runs/items/evidence/jobs/tracking 五表；推荐 JSON + SQLite 双写，跟踪优先读库，运行数据不入库。",
-    "tags": [
-      "台账",
-      "SQLite",
-      "可审计"
-    ],
-    "file": "adr/ADR-003-sqlite-ledger.md"
-  },
-  {
-    "id": "ADR-004",
-    "title": "调度器：独立进程 + 墙钟 + 幂等 + 补偿窗口",
-    "status": "accepted",
-    "date": "2026-11-03",
-    "summary": "python -m astock.jobs 独立进程、单实例锁、(last_completed_trade_date, slot) 幂等、墙钟循环与 16:40–23:00 补偿；状态机与 attempts 完整落 jobs 表，心跳告警与 5 日验收可复现。",
-    "tags": [
-      "调度",
-      "可靠性"
-    ],
-    "file": "adr/ADR-004-scheduler-idempotent-jobs.md"
-  },
-  {
-    "id": "ADR-005",
-    "title": "时间语义：data_as_of / tradable_from / 证据截止",
-    "status": "accepted",
-    "date": "2026-11-03",
-    "summary": "拆分数据截止与可成交起点，证据 pub_time ≤ generated_at，严格 JSON，跟踪从 tradable_from 开盘且不后移。",
-    "tags": [
-      "前视",
-      "数据契约"
-    ],
-    "file": "adr/ADR-005-time-semantics-strict-json.md"
-  },
-  {
-    "id": "ADR-006",
-    "title": "统计单一入口：stats.py",
-    "status": "accepted",
-    "date": "2026-11-03",
-    "summary": "所有 p 值只从 stats.py 产出；NW lag=horizon−1、Student-t、有效独立样本、BH；有效样本 <10 隐藏 p。",
-    "tags": [
-      "统计",
-      "显著性"
-    ],
-    "file": "adr/ADR-006-statistics-single-source.md"
-  },
-  {
-    "id": "ADR-007",
-    "title": "PIT 股票池：历史成分 + 退市 + 行业版本",
-    "status": "accepted",
-    "date": "2026-11-03",
-    "summary": "index_weight 历史成分 + stock_basic(L/D) 退市过滤 + daily_basic 市值 + 申万 L1 历史成员（2021-12-13 切 SW2021）。",
-    "tags": [
-      "PIT",
-      "幸存者偏差",
-      "申万"
-    ],
-    "file": "adr/ADR-007-pit-universe.md"
-  },
-  {
-    "id": "ADR-008",
-    "title": "价格口径：qfq 信号 + raw 限价 + ST/IPO",
-    "status": "accepted",
-    "date": "2026-11-03",
-    "summary": "信号与展示统一 qfq，成交/涨跌停只用原始价；ST 5%；缓存记录 base_factor。2026-11-14 D1：hfq 基准=该证券最早可用交易日因子并置 1.0，因子缺失/<=0/NaN/inf 硬失败，分钟线 metadata 带 adj/adj_base/adj_source=daily；2026-11-16 plan-20261114-003 已落地；同日评审 rev-20261116-002 补：盘中当日 bar 用最近已发布因子并标 partial/factor_as_of、全历史因子走 query_all 且校验首末覆盖、缓存 adj_base 可自证才命中（qfq 按请求 end）；第 3 轮复核（iss-mwixznmz-2f393e）：分钟路径的覆盖断言在缺因子硬失败之后恒为真，已删除，改由缺因子分支兜底并在用例中断言异常文案来源；覆盖校验只保留在日线 _fetch_daily；2026-11-20 plan-20261120-001：复权标注必须随派生帧传播——enrich()/resample_ohlcv()/period_frame() 显式带回 attrs['adjustment']，summary_markdown 图注按 adj 区分 qfq/hfq/none 并显示基准日与基准因子，hfq 不得标成不复权。2026-11-20 评审 P2（iss-mwoit6on-7d19f2 / iss-mwoit6pr-6c8c9f / iss-mwoit6qf-174fb1）：分钟盘中 partial/factor_as_of 由 market_tools.MarketSeries.metadata 与 chart_render/charts 图注消费（图中标注「盘中近似（因子截至 X）」，因子已发布时不标）；enrich()/resample_ohlcv() 空帧快速返回经 _empty_with_attrs() 回填 attrs；period_frame 用例覆盖 week/month/quarter。 2026-11-23 plan-20261103-009 补齐板块限价（创业板/科创板 20%、北交所 30%）、IPO 无涨跌幅窗口（创业板/科创板 5 日、北交所首日、主板注册制 5 日）与停牌/上市前 bar 不成交规则，README 记录回测与实盘差异；评审 rev-20261123-001 修复：优化/策略实验室透传 name/list_date（security_meta），无涨跌幅窗口振幅≥30% 视为临停不成交，IPO 窗口改按工作日计数，ST 非 PIT 登记。第 2 轮收尾：退市/暂停上市代码纳入 security_meta（stock_basic_all 查 L/D/P），网络失败时仅当天缓存可静默回退（更旧缓存显式报错），停牌缺口用例改为可判别（[0,1,0,0] 信号）。第 3 轮收尾：缺口用例夹具日期改为严格递增并断言卖出晚于买入，进程内基础信息缓存（_BASIC/_BASIC_ALL）增加按天校验、跨天重新读盘，README 新鲜度表述覆盖文件与进程内缓存。",
-    "tags": [
-      "复权",
-      "回测",
-      "涨跌停"
-    ],
-    "file": "adr/ADR-008-price-adjustment-limits.md"
-  },
-  {
-    "id": "ADR-009",
-    "title": "LLM 只解释，不参与排序",
-    "status": "accepted",
-    "date": "2026-11-03",
-    "summary": "DeepSeek 只写逻辑/催化/风险，不改 action、confidence 与排序；失败退回规则理由。",
-    "tags": [
-      "LLM",
-      "可复现"
-    ],
-    "file": "adr/ADR-009-llm-explain-only.md"
-  },
-  {
-    "id": "ADR-010",
-    "title": "研究语义与「无 alpha」一等公民",
-    "status": "accepted",
-    "date": "2026-11-03",
-    "summary": "[accepted-with-conditions] 研究语义与「无 alpha」一等公民：动作词/实时横幅/组合净值均已实现并追认；候选池分位口径已落文档（freeze §6.4）；条件 C1/C2 承 plan-20261103-006，C2 按五状态（+no_alpha）去重。",
-    "tags": [
-      "产品",
-      "统计诚实",
-      "净值"
-    ],
-    "file": "adr/ADR-010-research-semantics.md"
-  },
-  {
-    "id": "ADR-011",
-    "title": "缓存契约：base_factor + 原子写 + LRU",
-    "status": "accepted",
-    "date": "2026-11-03",
-    "summary": "缓存 meta 记录 base_factor，基准变化即失效；唯一临时文件 + os.replace；读侧容错；LRU 上限；qfq/raw 路径分离。",
-    "tags": [
-      "缓存",
-      "复权基准",
-      "原子写"
-    ],
-    "file": "adr/ADR-011-cache-contract.md"
-  },
-  {
-    "id": "ADR-012",
-    "title": "产品边界与研究闭环（需求基线）",
-    "status": "accepted",
-    "date": "2026-11-03",
-    "summary": "[accepted] 产品边界与研究闭环（13 Tab、非目标写死）；2026-11-07 追加自研 Agent 升级；2026-11-10 增治理附录（proposed 不得作为实现依据、先行实现 7 天内追认）。",
-    "tags": [
-      "需求",
-      "产品边界",
-      "验收"
-    ],
-    "file": "adr/ADR-012-product-scope-requirements.md"
-  },
-  {
-    "id": "ADR-013",
-    "title": "自研 Agent 运行时：工具调用循环",
-    "status": "accepted",
-    "date": "2026-11-07",
-    "summary": "[accepted] 进程内 Agent 运行时 plan→act→observe→reflect，12 步/64k/120s；ToolResult 9 字段与 StopReason 8 值冻结；实现偏差已回写。",
-    "tags": [
-      "Agent",
-      "工具调用",
-      "运行时"
-    ],
-    "file": "adr/ADR-013-agent-runtime.md"
-  },
-  {
-    "id": "ADR-014",
-    "title": "模型网关：供应商可替换，Agent 不绑定 DeepSeek",
-    "status": "accepted",
-    "date": "2026-11-07",
-    "summary": "[accepted] ChatModel 网关 + 三适配器，complete(messages, tools, *, temperature) 冻结（无 stream 形参）；补 AGENT_TIMEOUT_SECONDS/AGENT_USAGE_LOG；流式转二期。",
-    "tags": [
-      "Agent",
-      "模型网关",
-      "供应商解耦"
-    ],
-    "file": "adr/ADR-014-model-gateway.md"
-  },
-  {
-    "id": "ADR-015",
-    "title": "文件导入与检索：PDF / Excel / CSV / DOCX",
-    "status": "accepted",
-    "date": "2026-11-07",
-    "summary": "[accepted-with-conditions] 文件导入：内容寻址布局、meta.json 15 字段、FTS5、file_id=f_<sha16> 五个字段；bbox 分两类（PDF [x0,y0,x1,y1] points；Excel/CSV/DOCX [row_start,col_start,row_end,col_end] 1-based 闭区间），不得混用。条件 C1–C4 分挂 plan-20261107-003（C1 布局/索引、C2 依赖与限额、C3 抽取自检）与 plan-20261107-004（C4 检索与表格查询契约，已由 astock/agent/tools/file_tools.py + citations.py + sql_guard.py 落地，测试 tests/test_agent_tools.py）。",
-    "tags": [
-      "文件导入",
-      "PDF",
-      "Excel",
-      "检索"
-    ],
-    "file": "adr/ADR-015-file-ingestion.md"
-  },
-  {
-    "id": "ADR-016",
-    "title": "图表即工具产物：声明式 chart spec",
-    "status": "accepted",
-    "date": "2026-11-07",
-    "summary": "[accepted] ChartSpec v1 字段级冻结（version=1、additionalProperties=false、白名单算子与图层）；任意 Python 转二期；承接 plan-20261107-005；2026-11-19 plan-20261114-002 落地：Q4 删除 panes/style/raw 别名、Q5 chart_service 唯一审计入口 + chart_render 纯渲染、D10 data.time_field/time_semantics 禁止猜时间列、D11 transforms 走 stats.aggregate_groups；评审 rev-20261119-002 追加指标样本范围（分钟周期过滤连续竞价、日/周/月全量）与图注归因三态。",
-    "tags": [
-      "Agent",
-      "图表",
-      "ChartSpec"
-    ],
-    "file": "adr/ADR-016-chart-spec.md"
-  },
-  {
-    "id": "ADR-017",
-    "title": "Agent 运行审计与安全边界",
-    "status": "accepted",
-    "date": "2026-11-07",
-    "summary": "[accepted-with-conditions] 审计三表 DDL 冻结（含 temperature/seed/code_version/digest、status 枚举）、权限按实现七标签（无 write）；条件 C1–C3 挂 plan-20261107-008；2026-11-19 plan-20261114-002 落地：artifact/version 行永久保留只 GC 孤儿文件、corrections 仅维护脚本 tools/artifact_admin.py（actor+理由必填）、合成 run 退役、run 生命周期只归 runtime（chart_service fail-fast）、ToolContext 注入 run_id/step、回放校验 meta_digest（篡改抛 ArtifactReplayUnavailable）。",
-    "tags": [
-      "Agent",
-      "审计",
-      "安全"
-    ],
-    "file": "adr/ADR-017-agent-audit-security.md"
-  },
-  {
-    "id": "ADR-018",
-    "title": "「实时」行情口径与 Agent 数据时点",
-    "status": "accepted",
-    "date": "2026-11-07",
-    "summary": "[accepted-with-conditions] 实时=rt_min+30s 缓存；data_as_of 已实现、data_time 无生产者（冻结 latest_bar_time 唯一入口）；条件 C1/C2 挂 plan-20261107-006；2026-11-19 plan-20261114-002 落地：data_as_of/data_time 固定行情时点 + 新增 view_as_of/view_time 视图时点；09:25 集合竞价与盘后固定价 bar 接受并标 session=pre/post，strict 可选；分钟周期指标只用连续竞价 bar（日/周/月全量），回放分 as_recorded/recomputed。",
-    "tags": [
-      "实时行情",
-      "数据时点",
-      "K线"
-    ],
-    "file": "adr/ADR-018-realtime-quotes.md"
-  }
+﻿[
+    {
+        "id":  "ADR-001",
+        "title":  "本地单用户 Gradio 研究台",
+        "status":  "accepted",
+        "date":  "2026-11-03",
+        "summary":  "交付形态保持本地单用户 Gradio，app.py 只装配；不引入 FastAPI、微服务与多用户鉴权。",
+        "tags":  [
+                     "交付形态",
+                     "分层"
+                 ],
+        "file":  "adr/ADR-001-local-single-user-gradio.md"
+    },
+    {
+        "id":  "ADR-002",
+        "title":  "六层分层与契约层（contracts.py）",
+        "status":  "accepted",
+        "date":  "2026-11-03",
+        "summary":  "[accepted] 六层分层；contracts.py 已实现并追认（BarFrame/EventFrame/Evidence/RecommendationRun + ContractError、RunResult），实现偏差已回写。",
+        "tags":  [
+                     "架构",
+                     "契约",
+                     "DataFrame"
+                 ],
+        "file":  "adr/ADR-002-layered-architecture-contracts.md"
+    },
+    {
+        "id":  "ADR-003",
+        "title":  "SQLite ledger 作为运行台账",
+        "status":  "accepted",
+        "date":  "2026-11-03",
+        "summary":  "runs/items/evidence/jobs/tracking 五表；推荐 JSON + SQLite 双写，跟踪优先读库，运行数据不入库。",
+        "tags":  [
+                     "台账",
+                     "SQLite",
+                     "可审计"
+                 ],
+        "file":  "adr/ADR-003-sqlite-ledger.md"
+    },
+    {
+        "id":  "ADR-004",
+        "title":  "调度器：独立进程 + 墙钟 + 幂等 + 补偿窗口",
+        "status":  "accepted",
+        "date":  "2026-11-03",
+        "summary":  "python -m astock.jobs 独立进程、单实例锁、(last_completed_trade_date, slot) 幂等、墙钟循环与 16:40–23:00 补偿；状态机与 attempts 完整落 jobs 表，心跳告警与 5 日验收可复现。",
+        "tags":  [
+                     "调度",
+                     "可靠性"
+                 ],
+        "file":  "adr/ADR-004-scheduler-idempotent-jobs.md"
+    },
+    {
+        "id":  "ADR-005",
+        "title":  "时间语义：data_as_of / tradable_from / 证据截止",
+        "status":  "accepted",
+        "date":  "2026-11-03",
+        "summary":  "拆分数据截止与可成交起点，证据 pub_time ≤ generated_at，严格 JSON，跟踪从 tradable_from 开盘且不后移。",
+        "tags":  [
+                     "前视",
+                     "数据契约"
+                 ],
+        "file":  "adr/ADR-005-time-semantics-strict-json.md"
+    },
+    {
+        "id":  "ADR-006",
+        "title":  "统计单一入口：stats.py",
+        "status":  "accepted",
+        "date":  "2026-11-03",
+        "summary":  "所有 p 值只从 stats.py 产出；NW lag=horizon−1、Student-t、有效独立样本、BH；有效样本 \u003c10 隐藏 p。",
+        "tags":  [
+                     "统计",
+                     "显著性"
+                 ],
+        "file":  "adr/ADR-006-statistics-single-source.md"
+    },
+    {
+        "id":  "ADR-007",
+        "title":  "PIT 股票池：历史成分 + 退市 + 行业版本",
+        "status":  "accepted",
+        "date":  "2026-11-03",
+        "summary":  "index_weight 历史成分 + stock_basic(L/D) 退市过滤 + daily_basic 市值 + 申万 L1 历史成员（2021-12-13 切 SW2021）。",
+        "tags":  [
+                     "PIT",
+                     "幸存者偏差",
+                     "申万"
+                 ],
+        "file":  "adr/ADR-007-pit-universe.md"
+    },
+    {
+        "id":  "ADR-008",
+        "title":  "价格口径：qfq 信号 + raw 限价 + ST/IPO",
+        "status":  "accepted",
+        "date":  "2026-11-03",
+        "summary":  "信号与展示统一 qfq，成交/涨跌停只用原始价；ST 5%；缓存记录 base_factor。2026-11-14 D1：hfq 基准=该证券最早可用交易日因子并置 1.0，因子缺失/\u003c=0/NaN/inf 硬失败，分钟线 metadata 带 adj/adj_base/adj_source=daily；2026-11-16 plan-20261114-003 已落地；同日评审 rev-20261116-002 补：盘中当日 bar 用最近已发布因子并标 partial/factor_as_of、全历史因子走 query_all 且校验首末覆盖、缓存 adj_base 可自证才命中（qfq 按请求 end）；第 3 轮复核（iss-mwixznmz-2f393e）：分钟路径的覆盖断言在缺因子硬失败之后恒为真，已删除，改由缺因子分支兜底并在用例中断言异常文案来源；覆盖校验只保留在日线 _fetch_daily；2026-11-20 plan-20261120-001：复权标注必须随派生帧传播——enrich()/resample_ohlcv()/period_frame() 显式带回 attrs[\u0027adjustment\u0027]，summary_markdown 图注按 adj 区分 qfq/hfq/none 并显示基准日与基准因子，hfq 不得标成不复权。2026-11-20 评审 P2（iss-mwoit6on-7d19f2 / iss-mwoit6pr-6c8c9f / iss-mwoit6qf-174fb1）：分钟盘中 partial/factor_as_of 由 market_tools.MarketSeries.metadata 与 chart_render/charts 图注消费（图中标注「盘中近似（因子截至 X）」，因子已发布时不标）；enrich()/resample_ohlcv() 空帧快速返回经 _empty_with_attrs() 回填 attrs；period_frame 用例覆盖 week/month/quarter。 2026-11-23 plan-20261103-009 补齐板块限价（创业板/科创板 20%、北交所 30%）、IPO 无涨跌幅窗口（创业板/科创板 5 日、北交所首日、主板注册制 5 日）与停牌/上市前 bar 不成交规则，README 记录回测与实盘差异；评审 rev-20261123-001 修复：优化/策略实验室透传 name/list_date（security_meta），无涨跌幅窗口振幅≥30% 视为临停不成交，IPO 窗口改按工作日计数，ST 非 PIT 登记。第 2 轮收尾：退市/暂停上市代码纳入 security_meta（stock_basic_all 查 L/D/P），网络失败时仅当天缓存可静默回退（更旧缓存显式报错），停牌缺口用例改为可判别（[0,1,0,0] 信号）。第 3 轮收尾：缺口用例夹具日期改为严格递增并断言卖出晚于买入，进程内基础信息缓存（_BASIC/_BASIC_ALL）增加按天校验、跨天重新读盘，README 新鲜度表述覆盖文件与进程内缓存。",
+        "tags":  [
+                     "复权",
+                     "回测",
+                     "涨跌停"
+                 ],
+        "file":  "adr/ADR-008-price-adjustment-limits.md"
+    },
+    {
+        "id":  "ADR-009",
+        "title":  "LLM 只解释，不参与排序",
+        "status":  "accepted",
+        "date":  "2026-11-03",
+        "summary":  "DeepSeek 只写逻辑/催化/风险，不改 action、confidence 与排序；失败退回规则理由。",
+        "tags":  [
+                     "LLM",
+                     "可复现"
+                 ],
+        "file":  "adr/ADR-009-llm-explain-only.md"
+    },
+    {
+        "id":  "ADR-010",
+        "title":  "研究语义与「无 alpha」一等公民",
+        "status":  "accepted",
+        "date":  "2026-11-03",
+        "summary":  "[accepted-with-conditions] 研究语义与「无 alpha」一等公民：动作词/实时横幅/组合净值均已实现并追认；候选池分位口径已落文档（freeze §6.4）；条件 C1/C2 承 plan-20261103-006，C2 按五状态（+no_alpha）去重。",
+        "tags":  [
+                     "产品",
+                     "统计诚实",
+                     "净值"
+                 ],
+        "file":  "adr/ADR-010-research-semantics.md"
+    },
+    {
+        "id":  "ADR-011",
+        "title":  "缓存契约：base_factor + 原子写 + LRU",
+        "status":  "accepted",
+        "date":  "2026-11-03",
+        "summary":  "缓存 meta 记录 base_factor，基准变化即失效；唯一临时文件 + os.replace；读侧容错；LRU 上限；qfq/raw 路径分离。",
+        "tags":  [
+                     "缓存",
+                     "复权基准",
+                     "原子写"
+                 ],
+        "file":  "adr/ADR-011-cache-contract.md"
+    },
+    {
+        "id":  "ADR-012",
+        "title":  "产品边界与研究闭环（需求基线）",
+        "status":  "accepted",
+        "date":  "2026-11-03",
+        "summary":  "[accepted] 产品边界与研究闭环（13 Tab、非目标写死）；2026-11-07 追加自研 Agent 升级；2026-11-10 增治理附录（proposed 不得作为实现依据、先行实现 7 天内追认）。",
+        "tags":  [
+                     "需求",
+                     "产品边界",
+                     "验收"
+                 ],
+        "file":  "adr/ADR-012-product-scope-requirements.md"
+    },
+    {
+        "id":  "ADR-013",
+        "title":  "自研 Agent 运行时：工具调用循环",
+        "status":  "accepted",
+        "date":  "2026-11-07",
+        "summary":  "[accepted] 进程内 Agent 运行时 plan→act→observe→reflect，12 步/64k/120s；ToolResult 9 字段与 StopReason 8 值冻结；实现偏差已回写。",
+        "tags":  [
+                     "Agent",
+                     "工具调用",
+                     "运行时"
+                 ],
+        "file":  "adr/ADR-013-agent-runtime.md"
+    },
+    {
+        "id":  "ADR-014",
+        "title":  "模型网关：供应商可替换，Agent 不绑定 DeepSeek",
+        "status":  "accepted",
+        "date":  "2026-11-07",
+        "summary":  "[accepted] ChatModel 网关 + 三适配器，complete(messages, tools, *, temperature) 冻结（无 stream 形参）；补 AGENT_TIMEOUT_SECONDS/AGENT_USAGE_LOG；流式转二期。",
+        "tags":  [
+                     "Agent",
+                     "模型网关",
+                     "供应商解耦"
+                 ],
+        "file":  "adr/ADR-014-model-gateway.md"
+    },
+    {
+        "id":  "ADR-015",
+        "title":  "文件导入与检索：PDF / Excel / CSV / DOCX",
+        "status":  "accepted",
+        "date":  "2026-11-07",
+        "summary":  "[accepted-with-conditions] 文件导入：内容寻址布局、meta.json 15 字段、FTS5、file_id=f_\u003csha16\u003e 五个字段；bbox 分两类（PDF [x0,y0,x1,y1] points；Excel/CSV/DOCX [row_start,col_start,row_end,col_end] 1-based 闭区间），不得混用。条件 C1–C4 分挂 plan-20261107-003（C1 布局/索引、C2 依赖与限额、C3 抽取自检）与 plan-20261107-004（C4 检索与表格查询契约，已由 astock/agent/tools/file_tools.py + citations.py + sql_guard.py 落地，测试 tests/test_agent_tools.py）。",
+        "tags":  [
+                     "文件导入",
+                     "PDF",
+                     "Excel",
+                     "检索"
+                 ],
+        "file":  "adr/ADR-015-file-ingestion.md"
+    },
+    {
+        "id":  "ADR-016",
+        "title":  "图表即工具产物：声明式 chart spec",
+        "status":  "accepted",
+        "date":  "2026-11-07",
+        "summary":  "[accepted] ChartSpec v1 字段级冻结（version=1、additionalProperties=false、白名单算子与图层）；任意 Python 转二期；承接 plan-20261107-005；2026-11-19 plan-20261114-002 落地：Q4 删除 panes/style/raw 别名、Q5 chart_service 唯一审计入口 + chart_render 纯渲染、D10 data.time_field/time_semantics 禁止猜时间列、D11 transforms 走 stats.aggregate_groups；评审 rev-20261119-002 追加指标样本范围（分钟周期过滤连续竞价、日/周/月全量）与图注归因三态。",
+        "tags":  [
+                     "Agent",
+                     "图表",
+                     "ChartSpec"
+                 ],
+        "file":  "adr/ADR-016-chart-spec.md"
+    },
+    {
+        "id":  "ADR-017",
+        "title":  "Agent 运行审计与安全边界",
+        "status":  "accepted",
+        "date":  "2026-11-07",
+        "summary":  "[accepted-with-conditions] 审计三表 DDL 冻结（含 temperature/seed/code_version/digest、status 枚举）、权限按实现七标签（无 write）；条件 C1–C3 挂 plan-20261107-008；2026-11-19 plan-20261114-002 落地：artifact/version 行永久保留只 GC 孤儿文件、corrections 仅维护脚本 tools/artifact_admin.py（actor+理由必填）、合成 run 退役、run 生命周期只归 runtime（chart_service fail-fast）、ToolContext 注入 run_id/step、回放校验 meta_digest（篡改抛 ArtifactReplayUnavailable）。",
+        "tags":  [
+                     "Agent",
+                     "审计",
+                     "安全"
+                 ],
+        "file":  "adr/ADR-017-agent-audit-security.md"
+    },
+    {
+        "id":  "ADR-018",
+        "title":  "「实时」行情口径与 Agent 数据时点",
+        "status":  "accepted",
+        "date":  "2026-11-07",
+        "summary":  "[accepted-with-conditions] 实时=rt_min+30s 缓存；data_as_of 已实现、data_time 无生产者（冻结 latest_bar_time 唯一入口）；条件 C1/C2 挂 plan-20261107-006；2026-11-19 plan-20261114-002 落地：data_as_of/data_time 固定行情时点 + 新增 view_as_of/view_time 视图时点；09:25 集合竞价与盘后固定价 bar 接受并标 session=pre/post，strict 可选；分钟周期指标只用连续竞价 bar（日/周/月全量），回放分 as_recorded/recomputed。",
+        "tags":  [
+                     "实时行情",
+                     "数据时点",
+                     "K线"
+                 ],
+        "file":  "adr/ADR-018-realtime-quotes.md"
+    },
+    {
+        "id":  "ADR-019",
+        "title":  "高净值投顾工作台：Advisor Shell 与决策闭环",
+        "status":  "accepted",
+        "date":  "2026-12-07",
+        "summary":  "以“家族办公室式证券投顾”重构产品体验：6 个工作区（Today/Portfolio/Research/Decision/Memory/Reports）+ 观察/分析/决策/复盘四模式；旧 13 Tab 能力全部保留并收拢到 Research；数据只来自 Tushare；决策权归用户，不自动下单、不做托管/私募/非证券资产。",
+        "tags":  [
+                     "投顾",
+                     "Advisor",
+                     "决策闭环",
+                     "高净值"
+                 ],
+        "file":  "adr/ADR-019-advisor-shell.md"
+    },
+    {
+        "id":  "ADR-020",
+        "title":  "专业、私密、高端的视觉语言",
+        "status":  "accepted",
+        "date":  "2026-12-07",
+        "summary":  "暖米白/深墨/低饱和金的“私人银行研究台”视觉；serif 标题 + sans 正文 + mono 数字；8pt 网格、hairline、无重阴影；金色只做选择/结论/确认；Dark 模式；禁止蓝白渐变、霓虹、玻璃拟态；可访问性与色盲/对比度验收。",
+        "tags":  [
+                     "视觉",
+                     "设计系统",
+                     "高净值",
+                     "Dark"
+                 ],
+        "file":  "adr/ADR-020-visual-language.md"
+    }
 ]

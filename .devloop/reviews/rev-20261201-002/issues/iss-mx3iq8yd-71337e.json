@@ -10,7 +10,24 @@
   "evidence": "实现把组合层显式做成可失败、不影响主产物的一步：`try: portfolio = build_run_portfolio(...); diagnostics[\"portfolio\"] = {\"status\": \"ok\", ...} except Exception as exc: portfolio = None; diagnostics[\"portfolio\"] = {\"status\": \"failed\", \"error\": f\"{type(exc).__name__}: {exc}\"}`（astock/recommend.py:2383-2395，注释即“组合层失败不能阻断推荐主产物，只记诊断”），随后 `_save(..., portfolio=portfolio)`（L2425-2442），`_save` 用 `if portfolio:` 决定是否写 payload（L840-842）。但 tests/ 里对 portfolio 的 89 处引用中，没有任何一处让 `generate_recommendation` 走到这个 except：tests/test_research_semantics.py:2075-2094 的 test_portfolio_view_reports_generation_failure 直接 `_save(diagnostics={\"portfolio\": {\"status\": \"failed\", \"error\": \"ValueError: boom\"}})` 手工造假数据，只验证渲染；tests/test_data_pit_events.py:2942-2948 是把 `build_run_portfolio` patch 成成功的 `{\"digest\": {}, \"weights\": []}`，也没有断言 diagnostics[\"portfolio\"][\"status\"]==\"ok\"、weights_sum 或 payload 里 portfolio 的存在。结果是：若这个 except 被误改成 re-raise（或 `_save` 的 `if portfolio` 改成无条件写入），整轮日报会因组合层异常直接失败/写出空组合块，而现有 1248 个用例全部仍会通过——组合层的失败隔离与成功落盘两条路径都缺证据。",
   "suggestion": "在 tests/test_research_semantics.py 里补两条端到端用例（可复用 tests/test_data_pit_events.py:2890-2958 的 `_generate` 夹具，其中 load_daily/事件/LLM 已 patch）：①`patch.object(recommend, \"build_run_portfolio\", side_effect=RuntimeError(\"boom\"))` → 断言 generate 正常返回、`payload[\"diagnostics\"][\"portfolio\"][\"status\"] == \"failed\"` 且 error 含 \"RuntimeError: boom\"、`\"portfolio\" not in payload`、`len(payload[\"table\"])` 仍等于 top_n；②不 patch（或 patch 成功返回真实 `build_portfolio` 结果）→ 断言 `payload[\"portfolio\"][\"digest\"]` 与 `deterministic 复算 replay_portfolio(payload[\"portfolio\"])[\"digest\"]` 相等、`payload[\"diagnostics\"][\"portfolio\"][\"status\"] == \"ok\"`、`weights_sum` 与 `sum(w[\"weight\"] for w in payload[\"portfolio\"][\"weights\"])` 一致，并且 `portfolio_view_markdown(run_id)` 能读回同一 digest。这两条同时覆盖验收②（权重/净值可追溯到同一 run）在真实 generate 链路而不是手工 _save 链路。",
   "confidence": 0.6,
-  "status": "open",
-  "feedback": null,
-  "createdAt": "2026-11-30T17:04:43.477Z"
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-12-07T16:59:01.748Z"
+  },
+  "createdAt": "2026-11-30T17:04:43.477Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-12-07T16:59:01.748Z"
+    }
+  ]
 }
