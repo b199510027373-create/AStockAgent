@@ -36,7 +36,7 @@
 | --- | --- |
 | `C:\Users\<name>\Documents\AStockAgent`（含 JSON `\\` 转义与正斜杠写法） | `<repo>` |
 | `C:\Users\<name>` | `<home>` |
-| `D:\毕业论文`（本机私有资料目录） | `<private>` |
+| `<private>`（本机私有资料目录） | `<private>` |
 
 ```powershell
 .\.venv\Scripts\python.exe tools\sanitize_local_paths.py            # dry-run：只列出文件与处数

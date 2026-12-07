@@ -50,17 +50,19 @@ HOME_PLACEHOLDER = "<home>"
 PRIVATE_PLACEHOLDER = "<private>"
 
 # 顺序敏感：仓库根必须排在用户目录之前，否则会被截断成 <home>\Documents\AStockAgent。
+# 用户目录名用捕获组括起来，遇到文档里的占位符（<user>、alice 等）要原样保留，
+# 否则本脚本的说明文字和测试夹具会被自己改写，--check 永远不通过。
 REPLACEMENTS: tuple[tuple[re.Pattern[str], str, str], ...] = (
     (
         re.compile(
-            r"(?i)(?:[A-Z]:[\\/]+Users[\\/]+[^\\/\s\"'`]+[\\/]+Documents[\\/]+AStockAgent"
-            r"|/home/[^/\s\"'`]+/Documents/AStockAgent)"
+            r"(?i)(?:[A-Z]:[\\/]+Users[\\/]+([^\\/\s\"'`]+)[\\/]+Documents[\\/]+AStockAgent"
+            r"|/home/([^/\s\"'`]+)/Documents/AStockAgent)"
         ),
         REPO_PLACEHOLDER,
         "仓库根目录",
     ),
     (
-        re.compile(r"(?i)[A-Z]:[\\/]+Users[\\/]+[^\\/\s\"'`]+"),
+        re.compile(r"(?i)[A-Z]:[\\/]+Users[\\/]+([^\\/\s\"'`]+)"),
         HOME_PLACEHOLDER,
         "Windows 用户目录",
     ),
@@ -69,6 +71,11 @@ REPLACEMENTS: tuple[tuple[re.Pattern[str], str, str], ...] = (
         PRIVATE_PLACEHOLDER,
         "本机私有资料目录",
     ),
+)
+
+# 这些「用户名」是文档/测试里的占位符，不是真实本机目录名，保持原样。
+PLACEHOLDER_USERNAMES: frozenset[str] = frozenset(
+    {"<user>", "<name>", "<用户名>", "<某人>", "<user name>", "public", "you", "runner", "example", "test"}
 )
 
 # 这些路径保留原样：DevLoop 工具链用 project.json 的 root 定位工作区，
@@ -86,13 +93,36 @@ class FileChange:
     after: str
 
 
+def _is_placeholder_username(value: str) -> bool:
+    """用户名是 <user>、alice 这类占位符时，整段路径不应被改写。"""
+
+    return value.strip().lower() in PLACEHOLDER_USERNAMES
+
+
+def _replace_match(match: re.Match[str], placeholder: str) -> str:
+    for group in match.groups():
+        if group and _is_placeholder_username(group):
+            return match.group(0)
+    return placeholder
+
+
 def sanitize_text(text: str) -> tuple[str, int]:
     """返回（脱敏后的文本，替换次数）。"""
 
     total = 0
     for pattern, placeholder, _label in REPLACEMENTS:
-        text, count = pattern.subn(placeholder, text)
-        total += count
+        replaced = 0
+
+        def _sub(match: re.Match[str], placeholder: str = placeholder) -> str:
+            nonlocal replaced
+            original = match.group(0)
+            output = _replace_match(match, placeholder)
+            if output != original:
+                replaced += 1
+            return output
+
+        text = pattern.sub(_sub, text)
+        total += replaced
     return text, total
 
 

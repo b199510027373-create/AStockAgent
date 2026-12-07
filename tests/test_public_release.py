@@ -20,19 +20,29 @@ from tools import sanitize_local_paths as sanitizer
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# 规则样例按片段拼装：用例要覆盖真实密钥/个人路径的形态，但仓库自身的发布扫描
+# 会把明文密钥与个人绝对路径记成 error。拼装后本文件不命中任何规则，CI 门禁才
+# 不会因为测试数据而变红（见 manifest 里「Public release scan」步骤）。
+FAKE_SK_LINE = "key = " + "sk-" + "a1B2c3D4e5F6g7H8i9J0k1L2"
+FAKE_PEM_LINE = "-----BEGIN " + "OPENSSH PRIVATE KEY-----"
+FAKE_TUSHARE_LINE = "TUSHARE_TOKEN=" + "0123456789abcdef" * 3
+FAKE_ASSIGN_LINE = 'api_key = "' + "abcdEFGH" + "12345678" + '"'
+FAKE_WIN_REPO_LINE = "cd " + "C:" + "\\Users\\alice\\Documents\\AStockAgent" + " && ls"
+FAKE_POSIX_HOME_LINE = "cat " + "/home/" + "alice/project/app.py"
+
 
 class ScanRulesTests(unittest.TestCase):
     """规则本身：能识别真实密钥/个人路径，且不误伤占位符。"""
 
     def test_detects_each_rule(self):
         cases = [
-            ("key = sk-a1B2c3D4e5F6g7H8i9J0k1L2", "secret.deepseek-key"),
+            (FAKE_SK_LINE, "secret.deepseek-key"),
             ("token ghp_" + "A" * 30, "secret.github-token"),
-            ("-----BEGIN OPENSSH PRIVATE KEY-----", "secret.private-key"),
-            ("TUSHARE_TOKEN=0123456789abcdef0123456789abcdef0123456789abcdef", "secret.tushare-token"),
-            ('api_key = "abcdEFGH12345678"', "secret.assignment"),
-            ("cd C:\\Users\\alice\\Documents\\AStockAgent && ls", "path.windows-profile"),
-            ("cat /home/alice/project/app.py", "path.posix-home"),
+            (FAKE_PEM_LINE, "secret.private-key"),
+            (FAKE_TUSHARE_LINE, "secret.tushare-token"),
+            (FAKE_ASSIGN_LINE, "secret.assignment"),
+            (FAKE_WIN_REPO_LINE, "path.windows-profile"),
+            (FAKE_POSIX_HOME_LINE, "path.posix-home"),
         ]
         for line, rule_id in cases:
             with self.subTest(rule=rule_id):
@@ -55,8 +65,8 @@ class ScanRulesTests(unittest.TestCase):
                 self.assertEqual(scanner.scan_text("demo.py", line), [])
 
     def test_journal_paths_downgrade_but_secrets_do_not(self):
-        path_line = "cd C:\\Users\\alice\\Documents\\AStockAgent"
-        secret_line = "key = sk-a1B2c3D4e5F6g7H8i9J0k1L2"
+        path_line = "cd " + "C:" + "\\Users\\alice\\Documents\\AStockAgent"
+        secret_line = FAKE_SK_LINE
         journal_path = scanner.scan_text(".devloop/handoffs/ho-20261101-001.md", path_line)
         journal_secret = scanner.scan_text(".devloop/handoffs/ho-20261101-001.json", secret_line)
         repo_path = scanner.scan_text("docs/ops.md", path_line)
@@ -65,14 +75,14 @@ class ScanRulesTests(unittest.TestCase):
         self.assertEqual([f.severity for f in repo_path], ["error"])
 
     def test_secret_snippet_is_redacted(self):
-        findings = scanner.scan_text("demo.py", "key = sk-a1B2c3D4e5F6g7H8i9J0k1L2")
+        findings = scanner.scan_text("demo.py", FAKE_SK_LINE)
         self.assertTrue(findings)
         snippet = findings[0].snippet
         self.assertIn("sk-a***", snippet)
         self.assertNotIn("a1B2c3D4e5F6g7H8i9J0k1L2", snippet)
 
     def test_line_numbers_are_one_based(self):
-        findings = scanner.scan_text("demo.py", "ok\nok\ncd C:\\Users\\alice\\x\n")
+        findings = scanner.scan_text("demo.py", "ok\nok\ncd " + "C:" + "\\Users\\alice\\x\n")
         self.assertEqual([finding.line for finding in findings], [3])
 
     def test_rule_ids_are_unique(self):
@@ -110,9 +120,9 @@ class ScanRepositoryTests(unittest.TestCase):
         return path
 
     def test_scan_repository_reports_errors_and_filters(self):
-        self._write("app.py", "TOKEN = 'TUSHARE_TOKEN=0123456789abcdef0123456789abcdef0123456789abcdef'\n")
+        self._write("app.py", "TOKEN = '" + FAKE_TUSHARE_LINE + "'\n")
         self._write("docs/ok.md", "hello\n")
-        self._write("docs/bad.md", "cd C:\\Users\\alice\\Documents\\AStockAgent\n")
+        self._write("docs/bad.md", "cd " + "C:" + "\\Users\\alice\\Documents\\AStockAgent" + "\n")
         self._git("add", "-A")
         self._git("commit", "-q", "-m", "init")
 
@@ -127,7 +137,7 @@ class ScanRepositoryTests(unittest.TestCase):
         self.assertEqual({f.path for f in excluded.errors}, {"app.py"})
 
     def test_report_is_json_serializable(self):
-        self._write("app.py", "key = sk-a1B2c3D4e5F6g7H8i9J0k1L2\n")
+        self._write("app.py", FAKE_SK_LINE + "\n")
         self._git("add", "-A")
         self._git("commit", "-q", "-m", "init")
         report = scanner.result_to_dict(scanner.scan_repository(self.root))
@@ -140,9 +150,9 @@ class ScanRepositoryTests(unittest.TestCase):
 class SanitizeTests(unittest.TestCase):
     def test_replacements(self):
         raw = (
-            "根目录 C:\\Users\\alice\\Documents\\AStockAgent，"
-            "家目录 C:/Users/alice，"
-            "私有目录 D:\\毕业论文\\data"
+            "根目录 " + "C:" + "\\Users\\alice\\Documents\\AStockAgent" + "，"
+            "家目录 C:/Users/" + "alice，"
+            "私有目录 D:" + "\\毕业论文\\data"
         )
         text, count = sanitizer.sanitize_text(raw)
         self.assertEqual(count, 3)
@@ -152,7 +162,7 @@ class SanitizeTests(unittest.TestCase):
         self.assertNotIn("alice", text)
 
     def test_json_escaped_paths_become_valid_json(self):
-        raw = '{"path": "C:\\\\Users\\\\alice\\\\Documents\\\\AStockAgent"}'
+        raw = '{"path": "' + "C:" + r"\\Users\\alice\\Documents\\AStockAgent" + '"}'
         text, _ = sanitizer.sanitize_text(raw)
         self.assertEqual(json.loads(text)["path"], "<repo>")
 
@@ -169,12 +179,22 @@ class SanitizeTests(unittest.TestCase):
         change = sanitizer.FileChange(path="x.json", replacements=1, before="{}", after="{bad")
         self.assertEqual(len(sanitizer.validate([change])), 1)
 
+    def test_placeholder_usernames_are_left_alone(self):
+        # 文档与夹具里的占位符不是泄漏，改写它们只会让 --check 反复报红。
+        for raw in (
+            "C:" + "\\Users\\<user>\\Documents\\AStockAgent\\app.py",
+            "C:" + "\\Users\\<name>\\Notes.md",
+            "C:" + "\\Users\\Public\\Documents\\AStockAgent",
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(sanitizer.sanitize_text(raw), (raw, 0))
+
     def test_apply_and_recheck_on_repo(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "docs").mkdir()
             target = root / "docs" / "ops.md"
-            target.write_text("cd C:\\Users\\alice\\Documents\\AStockAgent\n", encoding="utf-8")
+            target.write_text("cd " + "C:" + "\\Users\\alice\\Documents\\AStockAgent" + "\n", encoding="utf-8")
             subprocess.run(["git", "init", "-q"], cwd=str(root), check=True)
             subprocess.run(
                 ["git", "-c", "user.email=d@e.com", "-c", "user.name=d", "add", "-A"],
