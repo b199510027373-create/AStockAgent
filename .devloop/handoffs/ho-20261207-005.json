@@ -1,0 +1,34 @@
+{
+  "id": "ho-20261207-005",
+  "role": "reviewer",
+  "kind": "review",
+  "planItemId": null,
+  "threadId": "rev-20261207-002",
+  "sessionId": "",
+  "title": "第 2 轮复核：REV-001 五条返工（AC2 证据/§1.1 同步/断言）",
+  "summary": "复核 rev-20261207-001 的 5 条：①AC2 已改「部分通过」，跟进项 plan-20261207-008 含 owner/date/acceptance，scheduler 补 pre-run attempt 日志与带 attempt 的失败 traceback，回归测试就位；②auto_review/CLI 用同一 ResearchReview 生成报告与 §1.1（marker/台账表/逐 horizon 表/判读），live_days=21 次日模拟测试覆盖，12-07 已重新生成两文档，parity 断言未弱化；③§4 引用指向 live sample review 报告；④§8 措辞改为 127 passed + 具体断言描述，不再冒充 20/20；⑤达标分支补「实盘交易日 30/20」断言。本地全量 1267 passed、mypy/ruff/compileall 通过，PR #77 CI test/png-export 均 success。无新增 P0/P1，批准合并。",
+  "requirements": [],
+  "changes": [],
+  "tests": [],
+  "permissions": [],
+  "delivery": {
+    "branch": "",
+    "commit": "",
+    "pr": "",
+    "ci": "",
+    "merge": "",
+    "status": "pending"
+  },
+  "review": {
+    "roundNo": 1,
+    "verdict": "approve",
+    "resolved": true,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": null,
+  "next": "",
+  "createdAt": "2026-12-07T15:13:48.050Z",
+  "markdownPath": ".devloop/handoffs/ho-20261207-005.md"
+}

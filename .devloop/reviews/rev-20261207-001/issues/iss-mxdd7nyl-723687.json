@@ -1,0 +1,16 @@
+{
+  "id": "iss-mxdd7nyl-723687",
+  "threadId": "rev-20261207-001",
+  "roundNo": 1,
+  "severity": "P1",
+  "category": "design",
+  "file": "astock/use_cases.py",
+  "lines": "1236-1253",
+  "title": "达标后 auto_review 每日重写报告，§1.1 静态快照必然漂移，次日测试必红",
+  "evidence": "astock/scheduler.py:608-615 calls use_cases.auto_review() after every successful close, and auto_review (astock/use_cases.py:1236-1253) rewrites docs/AStockAgent_live_sample_review.md whenever the full text changes (e.g. T+1 settlement advances). But docs/AStockAgent_research_conclusions_v1.3.md §1.1 is a static 20/20 snapshot. The acceptance doc admits this at line 166: after the next trading day the report moves while §1.1 does not, so LiveSampleReviewSyncTests (tests/test_research_semantics.py:2787-2954, especially the marker/§1.1 parity at 2923) will fail on 12-08. The current green state is only a one-day snapshot, not a stable acceptance state; relaxing the test would remove the only guard.",
+  "suggestion": "Before merge #77, make the post-gate output a single source of truth: either (a) have auto_review also rewrite the §1.1 marker/table from the same ResearchReview (a generated block or explicit refresh step) so the report and ¥1.1 move together, or (b) change LiveSampleReviewSyncTests to compare only auto-generated fields and add a separate stale-conclusion check that fails with a clear message when §1.1 lags the report. Add a regression test that simulates the next close with live_days=21 (report newer than §1.1) and asserts the chosen behavior. Do not simply delete/soften the parity assertion without a replacement stale check.",
+  "confidence": 0.9,
+  "status": "open",
+  "feedback": null,
+  "createdAt": "2026-12-07T14:28:00.141Z"
+}

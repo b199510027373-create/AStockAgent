@@ -509,6 +509,10 @@ def run_once(
     State machine lives in the ledger jobs table (ADR-004).
     """
     now = now or datetime.now()
+    # 进程在创建 run 之前被杀/崩溃时，jobs 表与 runs 表都不会有痕迹
+    # （12-04 attempts=2 首败无输出即此缺口）。在碰台账之前先落一条尝试开始日志，
+    # 与后面的 attempt= 行一起把「第几次尝试、何时、哪个进程」固定下来。
+    _log(f"调度尝试开始（force={force}，slot={slot or 'auto'}，pid={os.getpid()}）")
     try:
         _prepare_ledger(now)
     except Exception:  # noqa: BLE001 - 台账不可用时跳过本轮，由 loop 重试
@@ -625,7 +629,7 @@ def run_once(
             )
         except Exception:  # noqa: BLE001 - 失败状态也写不进去时仍要留日志
             _log("写入 failed 状态失败：" + traceback.format_exc())
-        _log("失败：" + traceback.format_exc())
+        _log(f"失败（attempt={attempts}）：" + traceback.format_exc())
         return None
 
 

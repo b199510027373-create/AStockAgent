@@ -1,0 +1,19 @@
+{
+  "id": "rev-20261207-001-r1",
+  "threadId": "rev-20261207-001",
+  "roundNo": 1,
+  "scope": "full",
+  "scopeReason": "第 1 轮：全量代码",
+  "status": "completed",
+  "verdict": "request_changes",
+  "summary": "第 1 轮全量评审（7 个文件，branch chore/plan-20261201-001-5d-reaccept vs main）完成，结论 request_changes：openP0=0，openP1=2，openP2=3。\n\n已验证通过：AC1 连续 5 个交易日 close job 全部 success（12-01/12-02/12-03/12-04/12-07，12-02 在 22:45 补偿成功）；AC3 `--report 5` 输出 5/5、all_success=true；AC4 12-02 的 12 次失败逐条可查且未超出 16:40–23:00 补偿窗口；62 条心跳全部 ok=true；全日志无 EventFrame/空 code 命中；research 126 passed、full 1265 passed/3 skipped、mypy 47 files、ruff、compileall 均通过。`use_cases.py` 的 no_alpha 分支已补“实盘交易日 N/gate”前缀，当前 20/20 快照与 §1.1/marker 一致。\n\n未解决 P1（合并 #77 前必须处理）：\n1) iss-mxdd7lc3-c0d797 — AC2 未真正满足。12-04 attempts=2，但首败在创建 run 前中断，日志无输出、无 run_id；验收文档 §9:156 仍标 ✅，与计划“失败可定位到 run_id”冲突。修复：补齐 Task Scheduler/日志中的首败时间、exit code、stderr；或把 AC2 改为“部分通过”并创建带 owner/date 的后续计划项，在 astock/scheduler.py 创建 run 前增加 attempt-start/failure 日志与对应回归测试。条件满足后才可关闭。\n2) iss-mxdd7nyl-723687 — 达标后 auto_review 每个收盘批次重写 docs/AStockAgent_live_sample_review.md，而 docs/AStockAgent_research_conclusions_v1.3.md §1.1 是静态快照；12-08 结算推进后 LiveSampleReviewSyncTests 必红（验收文档 §10.5 已承认）。修复：让 auto_review 用同一 ResearchReview 同步生成 §1.1 marker/表格，或改测试为只校验自动生成字段并增加“§1.1 落后于报告”的显式 stale 检查；补一个 live_days=21 的次日模拟测试。不能只删/弱化 parity 断言。\n\n未解决 P2（同批修复或明确跟进）：\n3) iss-mxdd7qaf-1ddc69 — research_conclusions §1.1:62 “正式结论见 §4”指向同文档 §4“口径限制”，应改为指向 `AStockAgent_live_sample_review.md` §4。\n4) iss-mxdd7sfs-158293 — 验收文档 §8:141 把新增 `实盘交易日 2/2` fixture 断言写成“20/20 进度”断言；20/20 实际由既有 LiveSampleReviewSyncTests:2923 覆盖，需改写措辞。\n5) iss-mxdd7uj9-525af1 — significant 分支新增的 `实盘交易日 N/gate` 前缀无单测断言；在 test_significant_result_must_discuss_independence 增加 `实盘交易日 30/20` 断言。\n\n完全解决判定：上述 5 条全部关闭（或 P2 明确转入带 owner/date 的后续计划且不影响本次验收），合并前重跑 `pytest tests/test_research_semantics.py -q`、全量 pytest、mypy、ruff，并完成 live_days=21 的次日 auto_review 同步验证；AC2 必须附首败证据或明确标为部分通过并登记跟进项。满足后由开发提交第 2 轮评审，方可 approve。",
+  "startedAt": "2026-12-07T14:24:33.102Z",
+  "finishedAt": "2026-12-07T14:28:33.295Z",
+  "rulesVersion": "v1.1",
+  "counts": {
+    "P0": 0,
+    "P1": 2,
+    "P2": 3,
+    "total": 5
+  }
+}
