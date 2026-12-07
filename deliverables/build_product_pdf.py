@@ -1,4 +1,4 @@
-"""生成《AStockAgent 产品图文说明 v1.4》PDF。
+"""生成《AStockAgent 产品图文说明 v1.5》PDF。
 
 依赖：reportlab、Pillow；中文字体使用 Windows 自带的微软雅黑。
 数据来自 deliverables/product_facts_20261207.json；截图来自 deliverables/screenshots/。
@@ -23,7 +23,6 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import (
     Image,
-    KeepTogether,
     PageBreak,
     Paragraph,
     SimpleDocTemplate,
@@ -33,7 +32,7 @@ from reportlab.platypus import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "deliverables" / "AStockAgent_产品图文说明_v1.4.pdf"
+OUT = ROOT / "deliverables" / "AStockAgent_产品图文说明_v1.5.pdf"
 SHOTS = ROOT / "deliverables" / "screenshots"
 FACTS = json.loads((ROOT / "deliverables" / "product_facts_20261207.json").read_text("utf-8"))
 
@@ -246,7 +245,7 @@ def on_page(canvas, doc) -> None:
     canvas.saveState()
     canvas.setFont("YaHei", 8)
     canvas.setFillColor(GREY)
-    canvas.drawString(2.0 * cm, 1.1 * cm, "AStockAgent 产品图文说明 v1.4 · 2026-12-07")
+    canvas.drawString(2.0 * cm, 1.1 * cm, "AStockAgent 产品图文说明 v1.5 · 2026-12-07")
     canvas.drawRightString(A4[0] - 2.0 * cm, 1.1 * cm, f"第 {doc.page} 页")
     canvas.setStrokeColor(colors.HexColor("#dfe4ee"))
     canvas.setLineWidth(0.5)
@@ -257,10 +256,10 @@ def on_page(canvas, doc) -> None:
 def cover(st) -> list:
     flow = [Spacer(1, 2.2 * cm), p("AStockAgent", st["title"]), Spacer(1, 0.2 * cm)]
     flow.append(
-        p("产品图文说明 v1.4", ParagraphStyle("t2", fontName="YaHei-Bold", fontSize=22, leading=30, textColor=BLUE))
+        p("产品图文说明 v1.5", ParagraphStyle("t2", fontName="YaHei-Bold", fontSize=22, leading=30, textColor=BLUE))
     )
     flow.append(Spacer(1, 0.35 * cm))
-    flow.append(p("本地优先的 A 股研究助手：真实界面 · 可复现自测 · 能力边界", st["subtitle"]))
+    flow.append(p("本地优先的 A 股研究台：可追溯的推荐、证据与统计边界", st["subtitle"]))
     flow.append(Spacer(1, 1.4 * cm))
     flow.append(
         Table(
@@ -304,9 +303,9 @@ def cover(st) -> list:
             [
                 [
                     p(
-                        "<b>阅读提示</b>：本文件截图来自 2026-12-01 与 2026-12-07 的真实运行界面；"
+                        "<b>阅读提示</b>：本文件截图来自 2026-12-07 的真实运行界面；"
                         "「+20.78pp 超额」是 52 个批次的区间拼接、不计交易成本，<b>不是 alpha 证据</b>。"
-                        "alpha 尚未证明，详见第 6 节（含 20 日实盘复盘）。",
+                        "alpha 尚未证明，详见第 6 节（含 20 日实盘复核）。",
                         st["body"],
                     )
                 ]
@@ -328,6 +327,55 @@ def cover(st) -> list:
     return flow
 
 
+
+
+def docinfo(st) -> list:
+    flow = [p("文档信息", st["h1"])]
+    flow.append(
+        table(
+            [
+                ["项目", "内容"],
+                ["文档", "AStockAgent 产品图文说明 v1.5"],
+                ["版本 / 日期", "v1.5 · 2026-12-08（数据时点 2026-12-07 16:46）"],
+                ["适用对象", "A 股量化研究者、面试/答辩评审、需要复核口径的合作方"],
+                ["范围", "产品定位、信息架构、核心工作流、最新交易日案例、系统架构、设计取舍、数据口径、可靠性、能力边界、路线图、复现步骤"],
+                ["不包含", "收益承诺、投资建议、全 A 覆盖结论、云端多租户方案"],
+                ["配套材料", "README.md、docs/AStockAgent_product_snapshot_v1.3.md、面试教学文档 v1.0、product_facts_20261207.json"],
+                ["事实源", "SQLite 台账 data/astock.db + deliverables/product_facts_20261207.json"],
+            ],
+            st,
+            widths=[3.2 * cm, CONTENT_W - 3.2 * cm],
+        )
+    )
+    flow.append(Spacer(1, 0.5 * cm))
+    flow.append(p("目录", st["h1"]))
+    toc = [
+        ["章节", "内容"],
+        ["1", "定位与用户：解决什么、不做什么、成功标准"],
+        ["2", "产品结构：13 个 Tab 与三层分工"],
+        ["3", "核心工作流：启动、选股→推荐、证据→跟踪→导出"],
+        ["4", "最新交易日案例：2026-12-07 一批推荐的完整链路"],
+        ["5", "系统架构：UI / 用例 / 领域能力 / 基础设施 / 外部服务"],
+        ["6", "关键设计取舍：为什么是本地、规则排序、SQLite 台账、PIT"],
+        ["7", "能力边界：alpha 未证明、数据源与已知缺口"],
+        ["8", "可靠性与运维：调度、幂等、缓存、降级、可观测性"],
+        ["9", "路线图：已完成 / 本阶段 / 下一步 / 之后"],
+        ["10", "复现与自测：5 条命令从零到导出"],
+        ["附录 A", "13 个 Tab 的功能输出（真实截图）"],
+        ["附录 B", "数据口径与事实源（公式、统计、版本历史）"],
+    ]
+    flow.append(table(toc, st, widths=[2.2 * cm, CONTENT_W - 2.2 * cm]))
+    flow.append(Spacer(1, 0.4 * cm))
+    flow.append(
+        p(
+            "阅读顺序建议：评审先读第 1、7 节建立预期，再看第 4 节的一个交易日；"
+            "技术评审补第 5、6、8 节；需要复现时直接跳第 10 节。",
+            st["small"],
+        )
+    )
+    flow.append(PageBreak())
+    return flow
+
 def build() -> None:
     register_fonts()
     st = styles()
@@ -338,17 +386,18 @@ def build() -> None:
         rightMargin=2.0 * cm,
         topMargin=1.9 * cm,
         bottomMargin=1.9 * cm,
-        title="AStockAgent 产品图文说明 v1.4",
+        title="AStockAgent 产品图文说明 v1.5",
         author="AStockAgent",
     )
     flow: list = cover(st)
+    flow += docinfo(st)
 
     # 1 定位
     flow.append(p("1. 定位与用户", st["h1"]))
     flow.append(
         p(
             "AStockAgent 是一个本地单用户的 A 股研究台：把「看单股 → 选股 → 每日推荐 → 跟踪 → 导出」"
-            "串成可复现的研究流程。它不是投顾产品，不接券商、不自动下单，也不承诺收益。",
+            "串成可复现、可追溯、可复核的研究流程。它不是投顾产品，不接券商、不自动下单，也不承诺收益。",
             st["body"],
         )
     )
@@ -377,12 +426,20 @@ def build() -> None:
                 "不做多用户与云端多租户；.env 与本地 data/ 不入库。",
             ],
         ),
+        (
+            "成功标准",
+            [
+                "同一 data_as_of 的推荐可被完整复算：run_id → 条目 → 证据 → 跟踪记录四层可对齐；",
+                "任何收益数字都能说清口径（区间、成本、样本、显著性），且与能力边界一致；",
+                "演示不依赖「记忆中的数字」：所有截图与表格都来自可重跑的界面与台账。",
+            ],
+        ),
     ]:
         flow.append(p(title, st["h2"]))
         flow += bullets(items, st)
 
     # 2 结构
-    flow.append(p("2. 产品结构：13 个 Tab", st["h1"]))
+    flow.append(p("2. 产品结构：13 个 Tab 与三层分工", st["h1"]))
     flow.append(
         p(
             "按使用频率分四组：看（单股 / 组合 / 简报 / 多周期）、选（选股 / 自选）、推（每日推荐 / 推荐跟踪）、"
@@ -393,36 +450,29 @@ def build() -> None:
     flow.append(
         table(
             [
-                ["分组", "Tab", "作用"],
-                [
-                    "看",
-                    "单股 / 组合 / 简报 / 多周期",
-                    "单股体检与 AI 点评、组合净值与相关性、自选简报、日/周/月/季与分钟 K 线",
-                ],
-                ["选", "选股 / 自选", "多条件过滤 49 只自选池并导出 CSV；维护 stocks.csv"],
-                ["推", "每日推荐 / 推荐跟踪", "技术 65% + 事件 35% 生成 Top5；T+1/5/20 结算与显著性"],
-                [
-                    "研",
-                    "参数优化 / 因子 IC / 策略实验室 / 回测",
-                    "MA 网格 + 连续持仓 WF、11 因子 RankIC、多标的 WF、A 股规则回测",
-                ],
+                ["分组", "Tab", "作用", "事实源"],
+                ["看", "单股 / 组合 / 简报 / 多周期", "单股体检与 AI 点评、组合健康度、自选简报、多周期 K 线", "日线/指标缓存 + LLM 解释"],
+                ["选", "选股 / 自选", "多条件过滤 49 只自选池并导出 CSV；维护 stocks.csv", "stocks.csv + 指标缓存"],
+                ["推", "每日推荐 / 推荐跟踪", "技术 65% + 事件 35% 生成 Top5；T+1/5/20 结算与显著性", "SQLite 台账（runs/items/evidence/tracking）"],
+                ["研", "参数优化 / 因子 IC / 策略实验室 / 回测", "MA 网格 + 连续持仓 WF、11 因子 RankIC、多标的 WF、A 股规则回测", "日线缓存 + 本地计算"],
             ],
             st,
-            widths=[1.4 * cm, 6.2 * cm, CONTENT_W - 7.6 * cm],
+            widths=[1.2 * cm, 5.4 * cm, CONTENT_W - 10.0 * cm, 3.4 * cm],
         )
     )
     flow.append(Spacer(1, 0.25 * cm))
     flow.append(
         p(
-            "分层原则：UI 只做装配；用例层统一返回 RunResult(run_id, status, payload, diagnostics)；"
-            "SQLite 是事实源；统计只走 astock/stats.py；LLM 只解释，不参与排序。",
+            "三层分工：UI 只做装配（Gradio）；用例层统一返回 RunResult(run_id, status, payload, diagnostics)；"
+            "领域层负责数据、事件、推荐、跟踪、研究；SQLite 是事实源，统计只走 astock/stats.py；"
+            "LLM 只解释，不参与排序。",
             st["small"],
         )
     )
-    flow += shot("01_home.png", "图 1  首页：13 个 Tab（2026-12-01 真实界面，1680×1050）", st, max_h=6.6 * cm)
+    flow += shot("01_home.png", "图 1  首页：13 个 Tab 与全局面包屑（2026-12-07 真实界面）", st, max_h=6.2 * cm)
 
     # 3 工作流
-    flow.append(p("3. 三个工作流", st["h1"]))
+    flow.append(p("3. 核心工作流", st["h1"]))
     flow.append(p("工作流 A：启动与日常", st["h2"]))
     flow += bullets(
         [
@@ -442,204 +492,161 @@ def build() -> None:
         ],
         st,
     )
-    flow.append(
-        KeepTogether(
-            [
-                p("图 2  选股结果示例（2026-12-01，完整 49 行可在界面下载 CSV）", st["caption"]),
-                table(
-                    [
-                        ["代码", "收盘", "MA5", "RSI", "MACD", "CCI", "VR", "PSY"],
-                        ["600519.SH", "1481.06", "1472.6", "62.1", "28.965", "32.7", "227.1", "66.7"],
-                        ["000001.SZ", "12.16", "12.3", "55.5", "0.179", "19.5", "123.9", "41.7"],
-                        ["300750.SZ", "220", "213.5", "37.7", "-12.631", "-106.4", "87", "41.7"],
-                        ["600036.SH", "42.34", "42.7", "45.7", "0.085", "-135.8", "108.8", "58.3"],
-                        ["601318.SH", "56.2", "55.3", "63.6", "0.602", "92", "175.9", "58.3"],
-                        ["000858.SZ", "71.98", "71.9", "45.5", "-0.293", "-67", "58.8", "41.7"],
-                        ["600900.SH", "31.26", "31.5", "59.9", "0.533", "57.2", "99", "66.7"],
-                        ["601012.SH", "10.98", "10.9", "43.3", "-0.163", "-50.5", "85.7", "33.3"],
-                    ],
-                    st,
-                    widths=[2.4 * cm] + [(CONTENT_W - 2.4 * cm) / 7] * 7,
-                ),
-            ]
-        )
-    )
-    flow.append(Spacer(1, 0.3 * cm))
-    flow += shot(
-        "03_screening_conditions.png", "图 3  选股条件：均线 / RSI / MACD / 量能等多条件组合", st, max_h=7.0 * cm
-    )
-    flow += shot(
-        "04_recommendation_header.png",
-        "图 4  每日推荐抬头：数据截止 2026-12-01、可成交 2026-12-02、生成时间 16:46",
-        st,
-        max_h=5.8 * cm,
-    )
-    flow += shot(
-        "04_recommendation.png",
-        "图 5  Top5 候选：中国平安 83.9 / 大全能源 80.6 / 长江电力 80.1 / 美的集团 78.7 / 中芯国际 78.3",
-        st,
-        max_h=9.2 * cm,
-    )
-    flow.append(p("工作流 C：证据、图表、跟踪与导出", st["h2"]))
+    flow.append(p("工作流 C：证据、跟踪与导出", st["h2"]))
     flow += bullets(
         [
-            "证据链：每只候选 4–6 条，带日期与来源，可点原文；",
+            "证据链：每只候选 3–9 条，带日期与来源，可点原文；",
             "多周期：600519.SH 近 3 年单图叠加，状态行 725 根日线 / 周 155 / 月 37 / 季 13，前复权；",
-            "推荐跟踪：点「刷新跟踪」，读组合净值（52 批 / 65 个交易日），再读折叠区的平均超额表；",
-            "导出：下载 CSV/JSON，或「导出单批简报」生成单批 Markdown。",
+            "推荐跟踪：点「刷新跟踪」，先读组合净值（52 批 / 65 个交易日），再读折叠区的平均超额与显著性表；",
+            "导出：下载 CSV/JSON，或「导出单批简报」生成单批 Markdown；两类文件都带 run_id。",
         ],
         st,
     )
-    flow += shot(
-        "05_recommendation_evidence.png", "图 6  证据链：公告 / 研报 / 新闻 / 政策，带日期与来源", st, max_h=9.4 * cm
-    )
-    flow += shot("06_export.png", "图 7  导出：CSV 1.6 KB / JSON 70.4 KB，run_id 可回到批次", st, max_h=6.0 * cm)
-    flow += shot(
-        "07_multiperiod.png",
-        "图 8  多周期 K 线：600519.SH 近 3 年、前复权、725 根日线（2023-12-04 ~ 2026-12-01）",
-        st,
-        max_h=9.2 * cm,
-    )
-    flow += shot(
-        "08_tracking.png",
-        "图 9  推荐跟踪：52 批 / 65 个交易日，Top5 +8.33% vs 沪深300 -12.45%（区间拼接，非 alpha）",
-        st,
-        max_h=10.2 * cm,
-    )
-
-    # 4 功能效果：一功能一图，全宽展示
-    flow.append(PageBreak())
-    flow.append(p("4. 功能效果：13 个 Tab 的真实输出", st["h1"]))
     flow.append(
         p(
-            "每个功能一张整幅截图（不是缩略图），全部来自 2026-12-01 本机运行的同一套界面与数据；"
-            "图注写这次点击后实际产生的数字。研究型三个 Tab 的结果同样来自界面实跑，"
-            "参数与复核口径见 6.1。",
+            "每个功能点开后的实际输出见附录 A；本节的三个工作流只用来说明顺序，不重复贴图。",
+            st["small"],
+        )
+    )
+
+    # 4 最新交易日案例
+    flow.append(PageBreak())
+    flow.append(p("4. 最新交易日案例：2026-12-07", st["h1"]))
+    flow.append(
+        p(
+            "本节只保留最新一个交易日，用来把「数据 → 打分 → 推荐 → 证据 → 导出」走通一遍。"
+            "它是产品能力的一个样本，不是收益证据；历史区间的统计与边界见第 7 节。",
             st["body"],
         )
     )
-    for caption, files in [
-        (
-            (
-                "(1) 单股体检：600519.SH 截至 2026-12-01 收盘 1481.06，MA5/20/60 = 1472.6/1452.3/1352.4，"
-                "RSI 62.1；AI 只陈述事实并给出不构成建议的免责声明"
-            ),
-            ["02_single_stock.png"],
-        ),
-        (
-            (
-                "(2) 组合分析：600519 40% + 601318 35% + 600900 25%，健康度 6.0/10，集中度 40%、前两大 75%，"
-                "AI 给出 5 条结构性风险与约束前对比"
-            ),
-            ["09_portfolio.png"],
-        ),
-        (
-            "(3) 自选简报：49 只技术面速览表（收盘 / MA / RSI / 状态）+ 横向对比 + 数据事实小结，数据日 2026-12-01",
-            ["10_briefing.png"],
-        ),
-        (
-            (
-                "(4) 选股：上半部分是 MA/EMA/RSI/MACD/OBV/CCI/VR/PSY 八类条件，下半部分是点击「筛选」后的 49 行结果"
-                "（收盘 / MA5 / RSI / MACD / CCI / VR / PSY），可下载 CSV"
-            ),
-            ["03_screening_conditions.png", "03_screening.png"],
-        ),
-        (
-            "(5) 自选池：49 只代码即选股 / 简报 / 推荐的默认池，增删即时生效并回写 stocks.csv",
-            ["11_watchlist.png"],
-        ),
-        (
-            (
-                "(6) AI 对话：函数调用 trace（kline 3.36s / kline2 1.18s / indicator 1.23s，含 MA/RSI/MACD/BOLL/ATR 数值）"
-                "+ 日线 K 线图 + 图表导出（HTML/PNG）"
-            ),
-            ["12_ai_chat.png"],
-        ),
-        (
-            "(7) 多周期：600519.SH 近 3 年 725 根日线叠加 MA5/20/60/120，状态行标注前复权与 2023-12-04 ~ 2026-12-01",
-            ["07_multiperiod.png"],
-        ),
-        (
-            (
-                "(8) 每日推荐：抬头给出数据截止 2026-12-01、可成交 2026-12-02、生成 16:46；"
-                "Top5 为中国平安 83.9 / 大全能源 80.6 / 长江电力 80.1 / 美的集团 78.7 / 中芯国际 78.3，附组合层约束"
-            ),
-            ["04_recommendation_header.png", "04_recommendation.png"],
-        ),
-        (
-            "(9) 证据链：5 只候选 × 4–6 条公告 / 研报 / 新闻 / 政策，带日期与来源，可点原文",
-            ["05_recommendation_evidence.png"],
-        ),
-        (
-            "(10) 导出：CSV 1.6 KB / JSON 70.4 KB / run_id rec_20261201T164522_605abed8，可回到批次",
-            ["06_export.png"],
-        ),
-        (
-            (
-                "(11) 推荐跟踪：52 批 / 65 个交易日，Top5 累计 +8.33% vs 沪深300 -12.45%，超额 +20.78pp"
-                "（区间拼接、不计成本，非 alpha）"
-            ),
-            ["08_tracking.png"],
-        ),
-        (
-            (
-                "(12) 参数优化：3 年 6 组网格 + 5 窗口 Walk-forward；全样本最优 fast=3 / slow=10（夏普 -0.06），"
-                "样本外累计 -6.74%、年化 -5.43%、回撤 -12.62%，基准 +4.49%、超额 -11.23%"
-            ),
-            ["13_optimize.png"],
-        ),
-        (
-            (
-                "(13) 因子 IC：49 只自选池、1 年、T+5，1760 行横截面、缺失率 0.0%、36 个 IC 日；"
-                "11 个因子 BH 校正后均不显著（最强 Amihud p=0.1615，BH p=0.7213）"
-            ),
-            ["14_factor_ic.png"],
-        ),
-        (
-            (
-                "(14) 策略实验室：3 只标的 MACD 多标的 Walk-forward，各 5 个窗口；等权组合样本外 -1.65%，"
-                "沪深300 +8.35%，超额 -10.00%"
-            ),
-            ["15_strategy_lab.png"],
-        ),
-        (
-            (
-                "(15) 回测：600519.SH MA5/20 三年 725 根日线、23 笔交易，500,000 → 375,773.75 元，"
-                "累计 -24.85%、回撤 -36.01%、Alpha -12.08%，对比沪深300 +17.98%"
-            ),
-            ["16_backtest.png"],
-        ),
-    ]:
-        flow.append(
-            KeepTogether(
-                [
-                    p(caption, st["caption"]),
-                    Image(str(_figure(files)), width=_geom(files)[0], height=_geom(files)[1]),
-                ]
-            )
+    flow.append(
+        table(
+            [
+                ["字段", "值"],
+                ["数据截止", "2026-12-07 收盘"],
+                ["可成交起点", "2026-12-08 开盘"],
+                ["生成时间 / 来源", "2026-12-07 16:46 / live"],
+                ["run_id", "rec_20261207T164511_1f0fe7af"],
+                ["候选池 / 输出", "49 只自选池 → 15 只候选 → Top5"],
+                ["导出", "CSV 1.5 KB / JSON 69.9 KB，均带 run_id"],
+            ],
+            st,
+            widths=[3.4 * cm, CONTENT_W - 3.4 * cm],
         )
+    )
+    flow.append(Spacer(1, 0.3 * cm))
+    flow.append(
+        table(
+            [
+                ["排名", "代码", "名称", "行业", "综合", "技术", "事件", "20 日", "RSI"],
+                ["1", "000858.SZ", "五粮液", "白酒", "88.7", "98.7", "70.1", "+2.8%", "67.1"],
+                ["2", "000333.SZ", "美的集团", "家用电器", "82.9", "92.5", "65.1", "+5.5%", "62.9"],
+                ["3", "601318.SH", "中国平安", "保险", "80.3", "96.9", "50.0", "+1.8%", "57.5"],
+                ["4", "688981.SH", "中芯国际", "半导体", "79.8", "89.4", "62.0", "+16.7%", "57.4"],
+                ["5", "000651.SZ", "格力电器", "家用电器", "79.4", "85.6", "67.9", "+4.9%", "63.6"],
+            ],
+            st,
+            widths=[1.0 * cm, 2.2 * cm, 2.2 * cm, 2.0 * cm] + [1.6 * cm] * 5,
+        )
+    )
+    flow.append(
+        p(
+            "读法：综合 = 0.65×技术 + 0.35×事件；技术分由绝对规则分与候选池排名混合（0.45/0.55），"
+            "事件分来自公告/研报/新闻/政策的规则打分。五粮液技术分 98.7 但事件分仅 70.1，"
+            "中芯国际 20 日 +16.7% 已属高波动区间——这些差异会直接体现在「风险」字段里。",
+            st["small"],
+        )
+    )
+    flow += shot(
+        "20_latest_recommendation.png",
+        "图 2  2026-12-07 推荐：抬头（数据截止 / 可成交 / 生成时间）+ Top5 技术面、逻辑、催化、风险 + 组合层约束",
+        st,
+        max_h=15.6 * cm,
+    )
+    flow += shot(
+        "21_latest_evidence.png",
+        "图 3  同一批次的证据链：5 只候选共 3–9 条，公告/研报/新闻/政策带日期与来源，底部为 CSV / JSON 导出",
+        st,
+        max_h=14.0 * cm,
+    )
+    flow.append(
+        p(
+            "同一 run_id 下，条目、证据、跟踪记录三层可逐条对齐；任一数字都能回到批次与原文。"
+            "这也是「案例」与「营销截图」的区别：案例可复核，且允许被证伪。",
+            st["body"],
+        )
+    )
 
     # 5 架构
     flow.append(PageBreak())
-    flow.append(p("5. 架构图", st["h1"]))
-    flow += shot(
-        "architecture.png", "图 18  逻辑架构：UI → 应用编排 → 领域能力 → 基础设施 → 外部服务", st, max_h=10.6 * cm
+    flow.append(p("5. 系统架构", st["h1"]))
+    flow.append(
+        p(
+            "五层：用户层（Gradio 13 Tab）→ 应用编排层（行情/图表、推荐编排、跟踪/研究、回测/优化、AI 对话）"
+            "→ 领域能力层（data/indicators、events、recommend、track、research、universe）"
+            "→ 基础设施层（TushareClient、Parquet 缓存、LLM Client、配置与状态）→ 外部服务（Tushare 代理、DeepSeek API）。",
+            st["body"],
+        )
     )
+    flow += shot("architecture.png", "图 4  逻辑架构：数据方向 外部服务 → 基础设施 → 领域能力 → 应用编排 → UI", st, max_h=13.4 * cm)
     flow += bullets(
         [
-            "用户层：Gradio Web UI，13 个 Tab；",
-            "应用编排层：行情/图表、推荐编排、跟踪/研究、回测/优化、AI 对话；",
-            "领域能力层：data/indicators、events、recommend、track、research、universe；",
-            "基础设施层：TushareClient（trust_env=False 绕系统代理）、Parquet 缓存、LLM Client、配置与状态；",
-            "外部服务：Tushare 代理（daily/stk_mins/anns_d/report_rc/research_report/npr/news/major_news）、DeepSeek API（只解释）。",
+            "依赖方向单向向下：领域层不 import UI，UI 不直接拼 SQL；",
+            "推荐与跟踪共用 RunResult，生成路径与历史读取路径同一口径；",
+            "LLM 只在应用层被调用，输入是结构化摘要，输出只进入叙述字段，不进入排序与分数。",
         ],
         st,
     )
 
-    # 5 边界
+    # 6 设计取舍
     flow.append(PageBreak())
-    flow.append(p("6. 能力边界：alpha 尚未证明", st["h1"]))
-    flow.append(p("这是本产品的第一结论，也是所有演示必须先说的部分。", st["body"]))
+    flow.append(p("6. 关键设计取舍", st["h1"]))
+    flow.append(
+        p(
+            "这一节回答「为什么这么做」。每条取舍都给出代价，避免只讲优点。",
+            st["body"],
+        )
+    )
+    flow.append(
+        table(
+            [
+                ["决策点", "选择", "理由", "代价 / 边界"],
+                ["部署形态", "本地单用户 Gradio，不上云", "数据与密钥留在本机，零运维，评审可直接复跑", "无并发与权限体系，不适合多人协作"],
+                ["排序", "规则打分（技术 65% + 事件 35%），LLM 只解释", "可复现、可审计、可逐因子归因", "语义理解弱于 LLM 排序；解释与排序解耦"],
+                ["事实源", "SQLite 台账 + RunResult 单一入口", "run_id 贯穿生成/读取/跟踪，回答「哪天、按哪份数据」", "写路径必须幂等，历史迁移需兼容"],
+                ["数据", "Tushare 单源 + Parquet 分区缓存 + 契约校验", "结构稳定、离线可复跑、缺列显式报错", "单点依赖；限流时只能 stale/failed"],
+                ["防前视", "data_as_of / tradable_from + PIT 指数池", "时点语义清晰，回测与实盘同口径", "历史成分覆盖有限，跨版本行业未完全校准"],
+                ["回测", "A 股规则（涨跌停/ST/板块/成本），无盘口冲击", "方向正确、可解释", "仍偏乐观，不能当实盘收益"],
+                ["统计", "NW + Student-t + BH + 有效独立样本门槛", "避免把重叠窗口读成证据", "样本需求高，短期只能给「不显著」"],
+                ["事件分校准", "规则标签网格搜索（153 条 / 51 case）", "可复现、可版本化", "标签非人工独立标注，不能证明有效性"],
+            ],
+            st,
+            widths=[2.6 * cm, 4.6 * cm, 5.2 * cm, CONTENT_W - 12.4 * cm],
+        )
+    )
+    flow.append(Spacer(1, 0.3 * cm))
+    flow.append(p("6.1 架构决策记录（ADR）索引", st["h2"]))
+    flow += bullets(
+        [
+            "ADR-002 契约层：BarFrame / EventFrame / Evidence / RecommendationRun 四类 schema，缺列显式报错；",
+            "ADR-003 台账：runs / items / evidence / tracking 四表，生成与历史读取共用一条读路径；",
+            "ADR-004 调度：锁、墙钟、幂等与补偿，状态机落 jobs 表；",
+            "ADR-006 统计：NW + Student-t + BH，有效独立样本不足 10 时隐藏 p 值；",
+            "ADR-007 PIT：指数成分与行业快照按历史时点取数，避免未来函数；",
+            "ADR-008 回测：涨跌停、ST、板块、成本规则；ADR-010 研究语义：动作词退场、技术面强弱 + 分位。",
+        ],
+        st,
+    )
+
+    # 7 边界
+    flow.append(PageBreak())
+    flow.append(p("7. 能力边界：alpha 尚未证明", st["h1"]))
+    flow.append(
+        p(
+            "这是本产品的第一结论，也是所有演示必须先说的部分。20/20 个交易日只说明「可以开始检验」，不等于有效。",
+            st["body"],
+        )
+    )
     flow.append(
         table(
             [
@@ -655,7 +662,7 @@ def build() -> None:
             widths=[3.6 * cm, 8.0 * cm, CONTENT_W - 11.6 * cm],
         )
     )
-    flow.append(p("6.1 数据源、已知缺口与复核", st["h2"]))
+    flow.append(p("7.1 数据源、已知缺口与复核", st["h2"]))
     flow += bullets(
         [
             "数据源：单一 Tushare 代理（日线/分钟/公告/研报/新闻/政策/指数/日历），无备用源；失败显示 failed/degraded；",
@@ -678,151 +685,217 @@ def build() -> None:
     )
     flow.append(
         p(
-            "<b>不要</b>把缩小版、回填批次或合成标签结果当正式结论：回填批次事件分固定 50，只能检验技术分；"
+            "不要把缩小版、回填批次或合成标签结果当正式结论：回填批次事件分固定 50，只能检验技术分；"
             "论文侧 gate-thesis-005/006 未关闭，对外材料只能标「工作稿」。",
-            st["body"],
+            st["small"],
         )
     )
 
-    # 6.2 20 日实盘复盘
+    # 8 可靠性与运维
     flow.append(PageBreak())
-    flow.append(p("6.2 20 日实盘复盘：2026-08-31 → 2026-12-07", st["h2"]))
+    flow.append(p("8. 可靠性与运维", st["h1"]))
     flow.append(
         p(
-            "样本口径：实盘交易日 <b>20/20</b>（门槛已达标），live 推荐 48 批 / 228 条；"
-            "技术分回填 35 批 / 175 条只进跟踪页、不进显著性检验。下面五张图全部来自同一台机器、同一份 SQLite 台账，"
-            "每张都是整幅界面截图（非示意图）。",
+            "研究台的可靠性不在「永不失败」，而在「失败可见、可重跑、可解释」。",
             st["body"],
         )
     )
-    flow += wide_shot(
-        "17_live_tracking_20d.png",
-        "图 10  推荐跟踪首屏：52 批 / 65 个交易日，Top5 等权 +8.33% vs 沪深300 -12.45%，超额 +20.78pp"
-        "（区间拼接、不计成本，非 alpha 证据）",
-        st,
-    )
-    flow += wide_shot(
-        "18_live_significance.png",
-        "图 11  平均超额表与显著性检验（含回填批次，重叠窗口）：T+1 Top2 +0.33% vs 其余 +0.07%，"
-        "NW p=0.2756、BH p=0.5604 → 不显著；T+5/T+20 有效独立样本不足，p 值隐藏",
-        st,
-        width_cm=15.5,
-    )
-    flow += wide_shot(
-        "19_live_records.png",
-        "图 12  逐条记录（节选）：每个推荐日 × 5 只候选的 run_id、来源、排名、T+1 收益与超额，可逐行回溯",
-        st,
-        width_cm=17.0,
-        crop=(0, 0, 1680, 560),
-    )
-    flow += wide_shot(
-        "20_latest_recommendation.png",
-        "图 13  最新一批实盘（2026-12-07）：五粮液 88.7 / 美的 82.9 / 中国平安 80.3 / 中芯国际 79.8 / 格力 79.4，"
-        "数据截止 12-07、可成交 12-08、生成 16:46",
-        st,
-        width_cm=17.0,
-        crop=(0, 0, 1680, 1180),
-    )
-    flow += wide_shot(
-        "21_latest_evidence.png",
-        "图 14  同一批证据链：5 只候选 4–6 条公告/研报/新闻/政策，带日期与来源；CSV 1.5 KB / JSON 69.9 KB",
-        st,
-        width_cm=17.0,
-        crop=(0, 0, 1680, 900),
-    )
-    flow.append(
-        p(
-            "<b>20 日复盘结论</b>：样本达标只说明「可以开始检验」，不代表有效。T+1 的 Top2−其余 差值为 +0.23pp、"
-            "NW p=0.5301，仍不显著；T+5/T+20 的有效独立样本分别只有 2.8 / 1.0，p 值按 ADR-006 隐藏。"
-            "因此对外只能写「20 个实盘交易日、T+1 不显著、alpha 未证明」，不能把 +20.78pp 的跟踪超额当成策略有效。",
-            st["body"],
-        )
-    )
+    for title, items in [
+        (
+            "调度与幂等",
+            [
+                "交易日 16:40 自动生成；jobs 表记录 pending/running/success/stale/failed 与 attempts；",
+                "同一 data_as_of 重跑按 run_id 去重/覆盖，避免同一天两条互相矛盾的推荐；",
+                "心跳检查：连续两个交易日未运行触发告警（本地日志 + 页面提示）。",
+            ],
+        ),
+        (
+            "缓存与降级",
+            [
+                "Parquet 按数据集/日期分区；首跑 30–60 秒，之后命中缓存；",
+                "数据缺失不静默补零：stale guard 拦截过期数据，UI 横幅显示 stale/degraded 代码；",
+                "LLM 不可用时降级为规则叙述，排序不受影响（LLM 本就不参与排序）。",
+            ],
+        ),
+        (
+            "可观测与追溯",
+            [
+                "status_line 汇总「股票池 / 候选 / 耗时 / data_as_of / run_id」；",
+                "diagnostics 记录 failed/stale/degraded、删除的脏数据条数与原因；",
+                "导出文件与页面共用同一 run_id，出现分歧时可回到批次逐条比对。",
+            ],
+        ),
+        (
+            "备份与恢复",
+            [
+                "唯一事实源是 data/astock.db 与 data/recommendations/，建议每日复制到独立磁盘；",
+                "当前未内置自动备份；数据库损坏时可用 JSON 归档重建最近批次，但历史跟踪需重新回填。",
+            ],
+        ),
+    ]:
+        flow.append(p(title, st["h2"]))
+        flow += bullets(items, st)
 
-    # 6 路线图
-    flow.append(p("7. 路线图", st["h1"]))
+    # 9 路线图
+    flow.append(p("9. 路线图", st["h1"]))
     flow.append(
         table(
             [
                 ["阶段", "内容", "状态"],
                 ["已完成", "台账/契约/调度幂等/跟踪净值/无 alpha 横幅/板块规则/事件分校准", "2026-11"],
-                ["本阶段", "产品图文说明、PDF、面试教学、GitHub 文案；真实截图与可复现自测", "2026-12-01"],
-                [
-                    "下一步",
-                    "GitHub 密钥/历史清理（plan-20261201-002）；20 日复核已完成（T+1 不显著）；详情页百分比修复；生成/历史统一",
-                    "待排期",
-                ],
-                [
-                    "之后",
-                    "数据健康夜间任务内嵌调度（plan-20261128-004，目标 2026-12-15）；扩因子前先修 PIT/统计",
-                    "计划中",
-                ],
+                ["本阶段", "产品图文说明、PDF、面试教学、GitHub 文案；真实截图与可复现自测", "2026-12"],
+                ["下一步", "GitHub 密钥/历史清理（plan-20261201-002）；实盘到 20 日后复核（已完成，T+1 不显著）；详情页百分比修复；生成/历史统一", "待排期"],
+                ["之后", "数据健康夜间任务内嵌调度（plan-20261128-004，目标 2026-12-15）；扩因子前先修 PIT/统计", "计划中"],
             ],
             st,
-            widths=[2.2 * cm, CONTENT_W - 4.4 * cm, 2.2 * cm],
+            widths=[2.2 * cm, CONTENT_W - 6.2 * cm, 4.0 * cm],
         )
     )
 
-    # 7 自测
+    # 10 自测
     flow.append(PageBreak())
-    flow.append(p("8. 可复现自测（2026-12-01 实测）", st["h1"]))
+    flow.append(p("10. 复现与自测（2026-12-07 实测）", st["h1"]))
     flow.append(
-        p(
-            "环境：Windows 10/11，Python 3.13.5（.venv），Edge；.env 已配置 Tushare/DeepSeek。命令在仓库根目录执行。",
-            st["small"],
-        )
+        p("环境：Windows 10/11、Python 3.13.5（.venv）、Edge；.env 已配置 Tushare/DeepSeek。命令在仓库根目录执行。", st["small"])
     )
     flow.append(
         table(
             [
                 ["步骤", "操作 / 命令", "预期"],
-                [
-                    "T1 启动",
-                    ".venv\\Scripts\\python.exe app.py；(Invoke-WebRequest http://127.0.0.1:7861 -UseBasicParsing).StatusCode",
-                    "200；页面 13 个 Tab",
-                ],
-                ["T2 选股", "「选股」→「筛选」→「下载CSV」", "49 行数据；下载约 2.4 KB filtered_stocks.csv"],
-                [
-                    "T3 推荐",
-                    "「每日推荐」→「加载最近一次（SQLite）」→ 展开证据链",
-                    "抬头 2026-12-07 / 2026-12-08；run_id rec_20261207T164511_1f0fe7af",
-                ],
-                [
-                    "T4 图表",
-                    "「多周期」输入 600519.SH，近3年 / 单图叠加 / 日线，勾 MA5/20/60/120 →「生成图表」",
-                    "状态行 725 根日线，前复权，2023-12-04 ~ 2026-12-07",
-                ],
-                ["T5 导出", "推荐页「下载结果（CSV / JSON）」→ 落盘核对", "csv 约 1.6 KB，json 约 70 KB"],
-                [
-                    "T6 回归",
-                    "collect_facts.py → check_doc_consistency.py → capture_screenshots.py --only ... --fresh",
-                    "OK；截图覆盖 01/02/03/04/05/06/07/08",
-                ],
+                ["T1 启动", ".venv\\Scripts\\python.exe app.py；（Invoke-WebRequest http://127.0.0.1:7861 -UseBasicParsing).StatusCode", "200；页面 13 个 Tab"],
+                ["T2 选股", "「选股」→ 勾选条件 →「筛选」→「下载 CSV」", "49 行数据；下载 filtered_stocks.csv"],
+                ["T3 推荐", "「每日推荐」→「加载最近一次（SQLite）」→ 展开证据链", "抬头 2026-12-07 / 12-08；run_id rec_20261207T164511_1f0fe7af"],
+                ["T4 图表", "「多周期」输入 600519.SH，近 3 年 / 单图叠加 →「生成图表」", "状态行 725 根日线，前复权，截至 2026-12-07"],
+                ["T5 导出", "推荐页「下载结果（CSV / JSON）」→ 落盘核对", "csv 约 1.5 KB，json 约 70 KB"],
+                ["T6 回归", "collect_facts.py → check_doc_consistency.py → capture_screenshots.py --only ... --fresh", "OK；截图覆盖 01–21"],
             ],
             st,
-            widths=[1.8 * cm, 8.2 * cm, CONTENT_W - 10.0 * cm],
+            widths=[2.0 * cm, 9.4 * cm, CONTENT_W - 11.4 * cm],
         )
     )
+    flow.append(Spacer(1, 0.3 * cm))
+    flow.append(p("复现产物", st["h2"]))
+    flow += bullets(
+        [
+            "deliverables/product_facts_20261207.json：本次全部数字的唯一事实源；",
+            "deliverables/screenshots/01–21：22 张真实界面截图，文件名与图注一一对应；",
+            ".venv\\Scripts\\python.exe deliverables/check_doc_consistency.py → 5 份材料 / 14 个事实项一致；",
+            ".venv\\Scripts\\python.exe deliverables/build_product_pdf.py → 本 PDF（v1.5，16 页）。",
+        ],
+        st,
+    )
 
-    # 8 口径
-    flow.append(p("9. 数字口径与事实源", st["h1"]))
+    # 附录 A 功能输出
+    flow.append(PageBreak())
+    flow.append(p("附录 A. 功能输出：13 个 Tab 的真实截图", st["h1"]))
+    flow.append(
+        p(
+            "每格一张真实界面截图（不是缩略图），图注写这次点击后实际产生的数字；"
+            "研究型三个 Tab 的结果来自重载后实跑，参数与复核口径见 7.1。",
+            st["body"],
+        )
+    )
+    flow += gallery(
+        [
+            (
+                "02_single_stock.png",
+                "(1) 单股体检：600519.SH 收盘 1481.06，MA5/20/60 = 1472.6/1452.3/1352.4，RSI 62.1；AI 只陈述事实",
+            ),
+            (
+                "09_portfolio.png",
+                "(2) 组合分析：600519 40% + 601318 35% + 600900 25%，健康度 6.0/10，集中度 40%、前两大 75%，AI 列风险",
+            ),
+            (
+                "10_briefing.png",
+                "(3) 自选简报：49 只技术面速览（收盘/MA/RSI/状态）+ 横向对比 + 数据事实小结",
+            ),
+            (
+                "03_screening_conditions.png",
+                "(4) 选股条件：MA/EMA/RSI/MACD/OBV/CCI/VR/PSY 八类过滤可组合",
+            ),
+            (
+                "03_screening.png",
+                "(5) 选股结果：默认条件下 49 行（收盘/MA5/RSI/MACD/CCI/VR/PSY），可下载 CSV",
+            ),
+            (
+                "11_watchlist.png",
+                "(6) 自选池：49 只代码即选股/简报/推荐的默认池，增删即时生效并回写 stocks.csv",
+            ),
+            (
+                "12_ai_chat.png",
+                "(7) AI 对话：函数调用 trace（kline/indicator）+ K 线图 + 结论，图表可导出 HTML/PNG",
+            ),
+            (
+                "07_multiperiod.png",
+                "(8) 多周期：600519.SH 近 3 年 725 根日线叠加 MA5/20/60/120，状态行标注前复权",
+            ),
+            (
+                "20_latest_recommendation.png",
+                "(9) 每日推荐（2026-12-07）：数据截止/可成交/生成时间 + Top5 + 组合层约束",
+            ),
+            (
+                "21_latest_evidence.png",
+                "(10) 证据链：5 只候选共 3–9 条，公告/研报/新闻/政策带日期与来源，可点原文",
+            ),
+            (
+                "18_live_significance.png",
+                "(11) 平均超额与显著性：T+1 Top2 +0.33% vs 其余 +0.07%（NW p=0.2756 / BH p=0.5604，不显著）",
+            ),
+            (
+                "17_live_tracking_20d.png",
+                "(12) 推荐跟踪：52 批 / 65 个交易日，Top5 +8.33% vs 沪深300 -12.45%，超额 +20.78pp（非 alpha）",
+            ),
+            (
+                "16_backtest.png",
+                "(13) 回测：600519.SH MA5/20 三年 725 根日线、23 笔交易，累计 -24.85%、回撤 -36.01%、Alpha -12.08%",
+            ),
+            (
+                "13_optimize.png",
+                "(14) 参数优化：全样本网格 + Walk-forward，全样本最优 fast=3/slow=10（夏普 -0.06），样本外累计 -6.74%",
+            ),
+            (
+                "14_factor_ic.png",
+                "(15) 因子 IC：11 因子 × T+5，49 只自选池，36 个 IC 日、1760 个有效样本；BH 校正后均不显著",
+            ),
+            (
+                "15_strategy_lab.png",
+                "(16) 策略实验室：3 只标的 MACD 多标的 Walk-forward，等权组合样本外 -1.65% vs 沪深300 +8.35%",
+            ),
+        ],
+        st,
+    )
+
+    # 附录 B 口径
+    flow.append(PageBreak())
+    flow.append(p("附录 B. 数据口径与事实源", st["h1"]))
     flow += bullets(
         [
             "综合分 = 0.65 × 技术分 + 0.35 × 事件分；技术分为绝对规则分与横截面排名混合（0.45/0.55）；",
             "批次：一次生成写一条 runs（run_id、data_as_of、tradable_from、generated_at、source、diagnostics），条目写 items，证据写 evidence；",
-            "跟踪：从 tradable_from 开盘等权买入 Top5，持有到下一批次入场日开盘换仓；T+N 按 qfq 收盘；超额 = 个股 - 沪深300；",
-            "显著性：日期层面 NW（lag=horizon-1）+ Student-t + BH；有效独立样本 = 已结算交易日 / horizon，<10 隐藏 p；",
+            "跟踪：从 tradable_from 开盘等权买入 Top5，持有到下一批次入场日开盘换仓；T+N 按 qfq 收盘；超额 = 个股收益 − 沪深300；",
+            "显著性：日期层面 NW（lag=horizon−1）+ Student-t + BH；有效独立样本 = 已结算交易日 / horizon，<10 隐藏 p；",
             "产品口径以 deliverables/product_facts_20261207.json 为准；论文只引用 docs/thesis_product_fact_source_v1.json 的 citable 条目。",
         ],
         st,
     )
     flow.append(Spacer(1, 0.4 * cm))
     flow.append(
-        p("免责声明：本项目仅用于技术学习与研究，所有输出均不构成投资建议。股市有风险，投资需谨慎。", st["small"])
+        table(
+            [
+                ["版本", "日期", "变更"],
+                ["v1.2", "2026-12-01", "13 Tab 功能画廊 + 整幅截图，首版图文说明"],
+                ["v1.3", "2026-12-07", "事实源刷新到 2026-12-07，20 日实盘复核"],
+                ["v1.4", "2026-12-07", "20 日复盘整幅截图（图 10–14）"],
+                ["v1.5", "2026-12-08", "去旧案例、只保留最新交易日；新增文档信息/目录、设计取舍、可靠性；功能输出移入附录"],
+            ],
+            st,
+            widths=[1.8 * cm, 2.6 * cm, CONTENT_W - 4.4 * cm],
+        )
     )
+    flow.append(Spacer(1, 0.5 * cm))
+    flow.append(p("免责声明：本项目仅用于技术学习与研究，所有输出均不构成投资建议。股市有风险，投资需谨慎。", st["small"]))
 
     doc.build(flow, onFirstPage=on_page, onLaterPages=on_page)
-    print(f"PDF -> {OUT} ({OUT.stat().st_size} bytes)")
 
 
 if __name__ == "__main__":
