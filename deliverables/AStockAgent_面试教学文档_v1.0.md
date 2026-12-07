@@ -1,6 +1,6 @@
 # AStockAgent 面试 / 教学文档 v1.0
 
-> 用途：面试自述、答辩讲解、新人上手。数字与 [产品图文说明](AStockAgent_产品图文说明_v1.1.md)、[README](../README.md)、[产品快照](../docs/AStockAgent_product_snapshot_v1.3.md) 共用同一事实源 [product_facts_20261207.json](product_facts_20261207.json)（2026-12-07）。
+> 用途：面试自述、答辩讲解、新人上手。数字与 [产品图文说明](AStockAgent_产品图文说明_v1.1.md)、[README](../README.md)、[产品快照](../docs/AStockAgent_product_snapshot_v1.3.md) 共用同一事实源 [product_facts_20261201.json](product_facts_20261201.json)（2026-12-01）。
 > 三条底线：不吹 alpha、不把合成/回填当结论、不隐藏已知缺口。
 
 ---
