@@ -19,8 +19,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FACTS_PATH = ROOT / "deliverables" / "product_facts_20261201.json"
-PDF_PATH = ROOT / "deliverables" / "AStockAgent_产品图文说明_v1.3.pdf"
+FACTS_PATH = ROOT / "deliverables" / "product_facts_20261207.json"
+PDF_PATH = ROOT / "deliverables" / "AStockAgent_产品图文说明_v1.4.pdf"
 DOCS = [
     ROOT / "README.md",
     ROOT / "docs" / "AStockAgent_product_snapshot_v1.3.md",
@@ -112,6 +112,11 @@ def main() -> int:
         "14_factor_ic.png",
         "15_strategy_lab.png",
         "16_backtest.png",
+        "17_live_tracking_20d.png",
+        "18_live_significance.png",
+        "19_live_records.png",
+        "20_latest_recommendation.png",
+        "21_latest_evidence.png",
     ]
     for name in shots:
         path = ROOT / "deliverables" / "screenshots" / name

@@ -492,6 +492,35 @@ def scenario_backtest(cdp: CDP) -> None:
     print("回测：", panel_text(cdp)[:200].replace("\n", " "))
 
 
+def scenario_live_case(cdp: CDP) -> None:
+    """20 日实盘复盘：净值、显著性表、逐条记录，三段各一张大图。"""
+    open_tab(cdp, "📈 推荐跟踪")
+    wait_text(cdp, "推荐跟踪", timeout=240)
+    time.sleep(3)
+    shot(cdp, "17_live_tracking_20d", clip_top="推荐跟踪", clip_h=1400)
+    print("跟踪：", panel_text(cdp)[:220].replace("\n", " "))
+    js_click_contains(cdp, "平均超额表 / 显著性检验（重叠窗口，仅供参考）")
+    time.sleep(2)
+    shot(cdp, "18_live_significance", clip_top="平均超额表 / 显著性检验", clip_h=1100)
+    print("显著性：", panel_text(cdp)[-260:].replace("\n", " "))
+    js_click_contains(cdp, "逐条记录")
+    time.sleep(2)
+    shot(cdp, "19_live_records", clip_top="逐条记录", clip_h=1300)
+
+
+def scenario_latest(cdp: CDP) -> None:
+    """最新一批实盘（2026-12-07）：Top5 与证据链两张整幅图。"""
+    open_tab(cdp, "📰 每日推荐")
+    js_click_text(cdp, "加载最近一次（SQLite）")
+    wait_text(cdp, "今日候选", timeout=240)
+    time.sleep(2)
+    shot(cdp, "20_latest_recommendation", clip_top="每日推荐 · 2026-12-07", clip_h=1500)
+    js_click_contains(cdp, "证据链（公告/研报/新闻/政策）")
+    time.sleep(2)
+    shot(cdp, "21_latest_evidence", clip_top="证据链（公告/研报/新闻/政策）", clip_h=1200)
+    print("最新：", panel_text(cdp)[:220].replace("\n", " "))
+
+
 SCENARIOS = {
     "home": scenario_home,
     "single": scenario_single,
@@ -507,6 +536,8 @@ SCENARIOS = {
     "factor_ic": scenario_factor_ic,
     "strategy_lab": scenario_strategy_lab,
     "backtest": scenario_backtest,
+    "live_case": scenario_live_case,
+    "latest": scenario_latest,
 }
 
 

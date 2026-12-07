@@ -8,17 +8,17 @@ A 股研究助手（本地优先）：Gradio + Tushare + SQLite 台账。把「�
 
 ## GitHub 仓库描述（About，可直接粘贴）
 
-> 本地优先的 A 股研究助手：单股/组合体检、策略选股、多周期 K 线、每日推荐（技术 65% + 事件 35%，DeepSeek 只做归因）、T+1/5/20 跟踪与显著性检验。SQLite 台账已积累 67 个批次 / 323 条推荐 / 932 条证据 / 780 条跟踪记录（2026-12-01）；实盘样本 15/20 个交易日，alpha 尚未证明。仅供研究，不构成投资建议。
+> 本地优先的 A 股研究助手：单股/组合体检、策略选股、多周期 K 线、每日推荐（技术 65% + 事件 35%，DeepSeek 只做归因）、T+1/5/20 跟踪与显著性检验。SQLite 台账已积累 83 个批次 / 408 条推荐 / 1070 条证据 / 855 条跟踪记录（2026-12-07）；实盘样本 20/20 个交易日，T+1 仍不显著，alpha 尚未证明。仅供研究，不构成投资建议。
 
 建议 topics：`a-share` `quant` `gradio` `tushare` `research` `backtesting` `sqlite` `llm`
 
-## 三个工作流（2026-12-01 实测）
+## 三个工作流（2026-12-07 实测）
 
 1. **启动**：`start_app.bat`（或 `python app.py`）→ http://127.0.0.1:7861 ，13 个 Tab；交易日 16:40 调度器自动生成推荐（`ASTOCK_AUTO_RECOMMEND=0` 可关）。
 2. **选股 → 推荐**：「🎯 选股」按均线/RSI/MACD/量能过滤自选池（49 只）并导出 CSV；「📰 每日推荐」生成 5 只候选，附技术分/事件分/理由/催化/风险/证据链，结果落 `data/recommendations/*.csv|json`，可下载 CSV/JSON、看单条详情、导出单批简报。
 3. **跟踪 → 图表 → 导出**：「📈 推荐跟踪」按 `tradable_from` 开盘等权买入 Top5、T+1/5/20 结算，输出净值 vs 沪深300 与显著性；「📈 多周期」看日/周/月/季与分钟 K 线；报告与证据均可从界面导出。
 
-最新一批：`rec_20261201T164522_605abed8`，`data_as_of=2026-12-01`，`tradable_from=2026-12-02`，Top5 为中国平安 83.9 / 大全能源 80.6 / 长江电力 80.1 / 美的集团 78.7 / 中芯国际 78.3。
+最新一批：`rec_20261207T164511_1f0fe7af`，`data_as_of=2026-12-07`，`tradable_from=2026-12-08`，Top5 为五粮液 88.7 / 美的集团 82.9 / 中国平安 80.3 / 中芯国际 79.8 / 格力电器 79.4。
 
 ## 界面截图（真实运行，非示意图）
 
@@ -33,18 +33,23 @@ A 股研究助手（本地优先）：Gradio + Tushare + SQLite 台账。把「�
 | [05_recommendation_evidence.png](deliverables/screenshots/05_recommendation_evidence.png) | 证据链（公告/研报/新闻/政策） |
 | [06_export.png](deliverables/screenshots/06_export.png) | CSV/JSON 下载与单批简报导出 |
 | [07_multiperiod.png](deliverables/screenshots/07_multiperiod.png) | 多周期 K 线（3 年、前复权、725 根日线） |
-| [08_tracking.png](deliverables/screenshots/08_tracking.png) | 推荐跟踪：49 批 / 61 交易日，Top5 累计 +8.27% vs 沪深300 -10.52%（+18.79pp，区间拼接，非 alpha 证据） |
+| [08_tracking.png](deliverables/screenshots/08_tracking.png) | 推荐跟踪：52 批 / 65 交易日，Top5 累计 +8.33% vs 沪深300 -12.45%（+20.78pp，区间拼接，非 alpha 证据） |
 | [09_portfolio.png](deliverables/screenshots/09_portfolio.png) | 组合分析：3 只持仓健康度 6.0/10，集中度 40%/前两大 75%，AI 列 5 条风险 |
 | [10_briefing.png](deliverables/screenshots/10_briefing.png) | 简报：49 只技术面速览表 + 横向对比 + 数据事实小结 |
 | [11_watchlist.png](deliverables/screenshots/11_watchlist.png) | 自选池：49 只代码，增删回写 `stocks.csv` |
 | [12_ai_chat.png](deliverables/screenshots/12_ai_chat.png) | AI 对话：函数调用 trace（kline/indicator）+ K 线 + 结论 |
 | [16_backtest.png](deliverables/screenshots/16_backtest.png) | 回测：600519.SH MA5/20 三年 23 笔，累计 -24.85%、回撤 -36.01%、Alpha -12.08% |
+| [17_live_tracking_20d.png](deliverables/screenshots/17_live_tracking_20d.png) | 20 日实盘复盘：52 批 / 65 日，Top5 +8.33% vs 沪深300 -12.45%，超额 +20.78pp（区间拼接，非 alpha） |
+| [18_live_significance.png](deliverables/screenshots/18_live_significance.png) | 平均超额与显著性：T+1 Top2 +0.33% vs 其余 +0.07%（NW p=0.2756 / BH p=0.5604，不显著） |
+| [19_live_records.png](deliverables/screenshots/19_live_records.png) | 逐条记录：推荐日 × 5 只候选的 run_id / 来源 / 排名 / T+1 收益，可逐行回溯 |
+| [20_latest_recommendation.png](deliverables/screenshots/20_latest_recommendation.png) | 最新一批（2026-12-07）：五粮液 88.7 / 美的 82.9 / 平安 80.3 / 中芯 79.8 / 格力 79.4 |
+| [21_latest_evidence.png](deliverables/screenshots/21_latest_evidence.png) | 最新一批证据链：公告/研报/新闻/政策带日期与来源，CSV 1.5 KB / JSON 69.9 KB |
 
-复现方式：`python deliverables/capture_screenshots.py --only home,single,screen,recommend,multiperiod,tracking,portfolio,briefing,watchlist,aichat,backtest`（Edge + CDP，见脚本头部说明）。
+复现方式：`python deliverables/capture_screenshots.py --only home,single,screen,recommend,multiperiod,tracking,portfolio,briefing,watchlist,aichat,backtest,live_case,latest`（Edge + CDP，见脚本头部说明）。
 
 ## 能力边界（先读再判断）
 
-- **alpha 未证明**：实盘 15/20 个交易日，未到复核门槛；T+1 Top2−其余 +0.11pp、NW p=0.7897，不显著；T+5/T+20 有效独立样本 <10，p 值隐藏。跟踪页的 +18.79pp 超额来自 49 个批次的区间拼接，**不计交易成本，也不是样本外 alpha**。
+- **alpha 未证明**：实盘样本已达 20/20 个交易日门槛，但 T+1 Top2−其余仅 +0.23pp、NW p=0.5301，仍不显著；T+5/T+20 有效独立样本 <10，p 值隐藏。跟踪页的 +20.78pp 超额来自 52 个批次的区间拼接，**不计交易成本，也不是样本外 alpha**。
 - **事件分是排序先验，不是有效性证明**：权重来自规则标签的网格搜索（`synthetic_labels_grid_search`），不是独立人工标注；校准集 153 条、51 个 case 的同口径指标只描述该集合。
 - **股票池只有 49 只**（`stocks.csv`），结论不外推到全 A；PIT 指数池仅用于因子研究。
 - **数据源单一**：Tushare 代理（日线/公告/研报/新闻/政策/分钟），无备用源；代理故障时页面显示失败/降级，不会伪装成成功。

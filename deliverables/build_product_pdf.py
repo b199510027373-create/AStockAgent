@@ -1,7 +1,7 @@
-"""生成《AStockAgent 产品图文说明 v1.3》PDF。
+"""生成《AStockAgent 产品图文说明 v1.4》PDF。
 
 依赖：reportlab、Pillow；中文字体使用 Windows 自带的微软雅黑。
-数据来自 deliverables/product_facts_20261201.json；截图来自 deliverables/screenshots/。
+数据来自 deliverables/product_facts_20261207.json；截图来自 deliverables/screenshots/。
 
 用法::
 
@@ -33,9 +33,9 @@ from reportlab.platypus import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "deliverables" / "AStockAgent_产品图文说明_v1.3.pdf"
+OUT = ROOT / "deliverables" / "AStockAgent_产品图文说明_v1.4.pdf"
 SHOTS = ROOT / "deliverables" / "screenshots"
-FACTS = json.loads((ROOT / "deliverables" / "product_facts_20261201.json").read_text("utf-8"))
+FACTS = json.loads((ROOT / "deliverables" / "product_facts_20261207.json").read_text("utf-8"))
 
 NAVY = colors.HexColor("#1f2a44")
 BLUE = colors.HexColor("#3f5efb")
@@ -175,6 +175,33 @@ def gallery(items: list[tuple[str, str]], st) -> list:
     return [t]
 
 
+def wide_shot(
+    name: str,
+    caption: str,
+    st,
+    *,
+    width_cm: float = CONTENT_W / cm,
+    crop: tuple[int, int, int, int] | None = None,
+) -> list:
+    """整幅截图：按内容宽度铺满，必要时先裁掉空白区域。"""
+    from io import BytesIO
+
+    path = SHOTS / name
+    image = PILImage.open(path).convert("RGB")
+    if crop:
+        image = image.crop(crop)
+    buf = BytesIO()
+    image.save(buf, format="PNG")
+    buf.seek(0)
+    width = width_cm * cm
+    height = width * image.height / image.width
+    return [
+        Image(buf, width=width, height=height),
+        p(caption, st["caption"]),
+        Spacer(1, 0.35 * cm),
+    ]
+
+
 def _figure(files: list[str]) -> Path:
     """把同一功能的 1–2 张截图纵向拼成一张整幅图，避免小图。"""
     if len(files) == 1:
@@ -219,7 +246,7 @@ def on_page(canvas, doc) -> None:
     canvas.saveState()
     canvas.setFont("YaHei", 8)
     canvas.setFillColor(GREY)
-    canvas.drawString(2.0 * cm, 1.1 * cm, "AStockAgent 产品图文说明 v1.3 · 2026-12-01")
+    canvas.drawString(2.0 * cm, 1.1 * cm, "AStockAgent 产品图文说明 v1.4 · 2026-12-07")
     canvas.drawRightString(A4[0] - 2.0 * cm, 1.1 * cm, f"第 {doc.page} 页")
     canvas.setStrokeColor(colors.HexColor("#dfe4ee"))
     canvas.setLineWidth(0.5)
@@ -230,7 +257,7 @@ def on_page(canvas, doc) -> None:
 def cover(st) -> list:
     flow = [Spacer(1, 2.2 * cm), p("AStockAgent", st["title"]), Spacer(1, 0.2 * cm)]
     flow.append(
-        p("产品图文说明 v1.3", ParagraphStyle("t2", fontName="YaHei-Bold", fontSize=22, leading=30, textColor=BLUE))
+        p("产品图文说明 v1.4", ParagraphStyle("t2", fontName="YaHei-Bold", fontSize=22, leading=30, textColor=BLUE))
     )
     flow.append(Spacer(1, 0.35 * cm))
     flow.append(p("本地优先的 A 股研究助手：真实界面 · 可复现自测 · 能力边界", st["subtitle"]))
@@ -238,7 +265,7 @@ def cover(st) -> list:
     flow.append(
         Table(
             [
-                [p("67", st["big"]), p("323", st["big"]), p("932", st["big"]), p("780", st["big"])],
+                [p("83", st["big"]), p("408", st["big"]), p("1070", st["big"]), p("855", st["big"])],
                 [
                     p("推荐批次", st["covermeta"]),
                     p("推荐条目", st["covermeta"]),
@@ -263,11 +290,11 @@ def cover(st) -> list:
     flow.append(Spacer(1, 1.2 * cm))
     flow.append(
         p(
-            "数据时点：2026-12-01 20:01（Asia/Shanghai）<br/>"
-            "台账：67 个批次 / 323 条推荐 / 932 条证据 / 780 条跟踪记录<br/>"
-            f"最新批次：{FACTS['latest_recommendation']['run_id']} · data_as_of 2026-12-01 · tradable_from 2026-12-02<br/>"
-            "实盘样本：15/20 个交易日（未达复核门槛）<br/>"
-            "事实源：deliverables/product_facts_20261201.json",
+            "数据时点：2026-12-07 16:46（Asia/Shanghai）<br/>"
+            "台账：83 个批次 / 408 条推荐 / 1070 条证据 / 855 条跟踪记录<br/>"
+            "最新批次：rec_20261207T164511_1f0fe7af · data_as_of 2026-12-07 · tradable_from 2026-12-08<br/>"
+            "实盘样本：20/20 个交易日（T+1 门槛已达标，T+1 仍不显著）<br/>"
+            "事实源：docs/AStockAgent_product_snapshot_v1.3.md + SQLite 台账",
             st["covermeta"],
         )
     )
@@ -277,9 +304,9 @@ def cover(st) -> list:
             [
                 [
                     p(
-                        "<b>阅读提示</b>：本文件所有截图均来自 2026-12-01 真实运行界面；"
-                        "「+18.79pp 超额」是 49 个批次的区间拼接、不计交易成本，<b>不是 alpha 证据</b>。"
-                        "alpha 尚未证明，详见第 6 节。",
+                        "<b>阅读提示</b>：本文件截图来自 2026-12-01 与 2026-12-07 的真实运行界面；"
+                        "「+20.78pp 超额」是 52 个批次的区间拼接、不计交易成本，<b>不是 alpha 证据</b>。"
+                        "alpha 尚未证明，详见第 6 节（含 20 日实盘复盘）。",
                         st["body"],
                     )
                 ]
@@ -311,7 +338,7 @@ def build() -> None:
         rightMargin=2.0 * cm,
         topMargin=1.9 * cm,
         bottomMargin=1.9 * cm,
-        title="AStockAgent 产品图文说明 v1.3",
+        title="AStockAgent 产品图文说明 v1.4",
         author="AStockAgent",
     )
     flow: list = cover(st)
@@ -458,7 +485,7 @@ def build() -> None:
         [
             "证据链：每只候选 4–6 条，带日期与来源，可点原文；",
             "多周期：600519.SH 近 3 年单图叠加，状态行 725 根日线 / 周 155 / 月 37 / 季 13，前复权；",
-            "推荐跟踪：点「刷新跟踪」，读组合净值（49 批 / 61 个交易日），再读折叠区的平均超额表；",
+            "推荐跟踪：点「刷新跟踪」，读组合净值（52 批 / 65 个交易日），再读折叠区的平均超额表；",
             "导出：下载 CSV/JSON，或「导出单批简报」生成单批 Markdown。",
         ],
         st,
@@ -475,7 +502,7 @@ def build() -> None:
     )
     flow += shot(
         "08_tracking.png",
-        "图 9  推荐跟踪：49 批 / 61 个交易日，Top5 +8.27% vs 沪深300 -10.52%（区间拼接，非 alpha）",
+        "图 9  推荐跟踪：52 批 / 65 个交易日，Top5 +8.33% vs 沪深300 -12.45%（区间拼接，非 alpha）",
         st,
         max_h=10.2 * cm,
     )
@@ -549,7 +576,7 @@ def build() -> None:
         ),
         (
             (
-                "(11) 推荐跟踪：49 批 / 61 个交易日，Top5 累计 +8.27% vs 沪深300 -10.52%，超额 +18.79pp"
+                "(11) 推荐跟踪：52 批 / 65 个交易日，Top5 累计 +8.33% vs 沪深300 -12.45%，超额 +20.78pp"
                 "（区间拼接、不计成本，非 alpha）"
             ),
             ["08_tracking.png"],
@@ -616,12 +643,12 @@ def build() -> None:
     flow.append(
         table(
             [
-                ["检查项", "2026-12-01 状态", "判读"],
-                ["实盘样本", "15/20 个交易日", "未达复核门槛，只出描述性快照"],
-                ["T+1 Top2-其余", "+0.11pp，NW p=0.7897", "不显著"],
-                ["T+5", "+0.86pp，有效独立样本 1.8", "p 隐藏"],
-                ["T+20", "无已结算", "p 隐藏"],
-                ["跟踪净值", "49 批 / 61 日，+8.27% vs -10.52%，+18.79pp", "区间拼接、不计成本，非样本外 alpha"],
+                ["检查项", "2026-12-07 状态", "判读"],
+                ["实盘样本", "20/20 个交易日（T+1 门槛已达标）", "门槛达标≠显著；T+1 仍不显著"],
+                ["T+1 Top2-其余", "+0.23pp，NW p=0.5301（18 日结算）", "不显著"],
+                ["T+5", "−0.15pp，有效独立样本 2.8（14 日结算）", "p 隐藏"],
+                ["T+20", "+0.39pp，有效独立样本 1.0（3 日结算）", "p 隐藏"],
+                ["跟踪净值", "52 批 / 65 日，+8.33% vs -12.45%，+20.78pp", "区间拼接、不计成本，非样本外 alpha"],
                 ["事件分校准", "153 条 / 51 case，规则标签网格搜索", "排序先验，不是有效性证明"],
             ],
             st,
@@ -657,6 +684,61 @@ def build() -> None:
         )
     )
 
+    # 6.2 20 日实盘复盘
+    flow.append(PageBreak())
+    flow.append(p("6.2 20 日实盘复盘：2026-08-31 → 2026-12-07", st["h2"]))
+    flow.append(
+        p(
+            "样本口径：实盘交易日 <b>20/20</b>（门槛已达标），live 推荐 48 批 / 228 条；"
+            "技术分回填 35 批 / 175 条只进跟踪页、不进显著性检验。下面五张图全部来自同一台机器、同一份 SQLite 台账，"
+            "每张都是整幅界面截图（非示意图）。",
+            st["body"],
+        )
+    )
+    flow += wide_shot(
+        "17_live_tracking_20d.png",
+        "图 10  推荐跟踪首屏：52 批 / 65 个交易日，Top5 等权 +8.33% vs 沪深300 -12.45%，超额 +20.78pp"
+        "（区间拼接、不计成本，非 alpha 证据）",
+        st,
+    )
+    flow += wide_shot(
+        "18_live_significance.png",
+        "图 11  平均超额表与显著性检验（含回填批次，重叠窗口）：T+1 Top2 +0.33% vs 其余 +0.07%，"
+        "NW p=0.2756、BH p=0.5604 → 不显著；T+5/T+20 有效独立样本不足，p 值隐藏",
+        st,
+        width_cm=15.5,
+    )
+    flow += wide_shot(
+        "19_live_records.png",
+        "图 12  逐条记录（节选）：每个推荐日 × 5 只候选的 run_id、来源、排名、T+1 收益与超额，可逐行回溯",
+        st,
+        width_cm=17.0,
+        crop=(0, 0, 1680, 560),
+    )
+    flow += wide_shot(
+        "20_latest_recommendation.png",
+        "图 13  最新一批实盘（2026-12-07）：五粮液 88.7 / 美的 82.9 / 中国平安 80.3 / 中芯国际 79.8 / 格力 79.4，"
+        "数据截止 12-07、可成交 12-08、生成 16:46",
+        st,
+        width_cm=17.0,
+        crop=(0, 0, 1680, 1180),
+    )
+    flow += wide_shot(
+        "21_latest_evidence.png",
+        "图 14  同一批证据链：5 只候选 4–6 条公告/研报/新闻/政策，带日期与来源；CSV 1.5 KB / JSON 69.9 KB",
+        st,
+        width_cm=17.0,
+        crop=(0, 0, 1680, 900),
+    )
+    flow.append(
+        p(
+            "<b>20 日复盘结论</b>：样本达标只说明「可以开始检验」，不代表有效。T+1 的 Top2−其余 差值为 +0.23pp、"
+            "NW p=0.5301，仍不显著；T+5/T+20 的有效独立样本分别只有 2.8 / 1.0，p 值按 ADR-006 隐藏。"
+            "因此对外只能写「20 个实盘交易日、T+1 不显著、alpha 未证明」，不能把 +20.78pp 的跟踪超额当成策略有效。",
+            st["body"],
+        )
+    )
+
     # 6 路线图
     flow.append(p("7. 路线图", st["h1"]))
     flow.append(
@@ -667,7 +749,7 @@ def build() -> None:
                 ["本阶段", "产品图文说明、PDF、面试教学、GitHub 文案；真实截图与可复现自测", "2026-12-01"],
                 [
                     "下一步",
-                    "GitHub 密钥/历史清理（plan-20261201-002）；实盘到 20 日后复核；详情页百分比修复；生成/历史统一",
+                    "GitHub 密钥/历史清理（plan-20261201-002）；20 日复核已完成（T+1 不显著）；详情页百分比修复；生成/历史统一",
                     "待排期",
                 ],
                 [
@@ -703,12 +785,12 @@ def build() -> None:
                 [
                     "T3 推荐",
                     "「每日推荐」→「加载最近一次（SQLite）」→ 展开证据链",
-                    "抬头 2026-12-01 / 2026-12-02；run_id rec_20261201T164522_605abed8",
+                    "抬头 2026-12-07 / 2026-12-08；run_id rec_20261207T164511_1f0fe7af",
                 ],
                 [
                     "T4 图表",
                     "「多周期」输入 600519.SH，近3年 / 单图叠加 / 日线，勾 MA5/20/60/120 →「生成图表」",
-                    "状态行 725 根日线，前复权，2023-12-04 ~ 2026-12-01",
+                    "状态行 725 根日线，前复权，2023-12-04 ~ 2026-12-07",
                 ],
                 ["T5 导出", "推荐页「下载结果（CSV / JSON）」→ 落盘核对", "csv 约 1.6 KB，json 约 70 KB"],
                 [
@@ -730,7 +812,7 @@ def build() -> None:
             "批次：一次生成写一条 runs（run_id、data_as_of、tradable_from、generated_at、source、diagnostics），条目写 items，证据写 evidence；",
             "跟踪：从 tradable_from 开盘等权买入 Top5，持有到下一批次入场日开盘换仓；T+N 按 qfq 收盘；超额 = 个股 - 沪深300；",
             "显著性：日期层面 NW（lag=horizon-1）+ Student-t + BH；有效独立样本 = 已结算交易日 / horizon，<10 隐藏 p；",
-            "产品口径以 deliverables/product_facts_20261201.json 为准；论文只引用 docs/thesis_product_fact_source_v1.json 的 citable 条目。",
+            "产品口径以 deliverables/product_facts_20261207.json 为准；论文只引用 docs/thesis_product_fact_source_v1.json 的 citable 条目。",
         ],
         st,
     )
