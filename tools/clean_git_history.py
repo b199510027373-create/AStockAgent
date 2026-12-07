@@ -1,0 +1,301 @@
+"""清理 git 历史里的敏感/运行期产物（plan-20261201-002）。
+
+背景
+----
+工作区已经是干净的（``git ls-files`` 里没有 ``.env``、日志或浏览器配置），但 git
+历史里曾经提交过截图流程用到的 Edge 配置目录（``.screenshot-profile/`` 内有
+``Login Data``、``History``、``Vpn Tokens``）、临时日志与 parquet 中间产物。仓库一旦
+公开，这些对象仍可从历史里取出，所以必须在发布前重写历史。
+
+用法::
+
+    python tools/clean_git_history.py --verify
+    python tools/clean_git_history.py --apply --dry-run
+    python tools/clean_git_history.py --apply
+
+安全设计
+--------
+* ``--verify`` 只读：用 ``git log --all --diff-filter=A --name-only`` 枚举历史里出现
+  过的所有路径，按规则分类并打印；命中则以退出码 1 结束。
+* ``--apply`` 先检查工作区是否干净（脏工作区拒绝执行，除非 ``--allow-dirty``），
+  再用 ``git bundle create`` 把全部 refs 备份到 ``.git-history-backup/``，备份失败
+  立即中止。备份目录在 ``.gitignore`` 里，不进仓库。
+* 重写本身用 ``git filter-branch --index-filter``（本机 git 没有 filter-repo，
+  pip 安装受镜像限制），``FILTER_BRANCH_SQUELCH_WARNING=1`` 抑制告警。
+* 重写后删除 ``refs/original``、清 reflog、``git gc --prune=now``，最后自动复跑
+  ``--verify``；仍然命中则报告失败，便于排查规则遗漏。
+* 推送需要 ``git push --force-with-lease --all`` 与 ``--tags``，本脚本**不会**自动推送：
+  强推会影响开放 PR 与其他分支，必须由人确认后执行。
+
+注意：重写历史会改变所有 commit hash。已推送的仓库需要 force push，GitHub 上的
+旧对象在缓存到期前仍可能通过 URL 访问（见发布检查清单的残留风险一节）。
+"""
+
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import os
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+BACKUP_DIR = ".git-history-backup"
+
+# 目录前缀：整棵子树都算敏感（浏览器配置、组合产物）。
+SENSITIVE_DIRS: tuple[str, ...] = (
+    ".screenshot-profile",
+    ".screenshot-profile2",
+    ".thesis_compose_out",
+)
+# 文件名/扩展名规则。
+SENSITIVE_GLOBS: tuple[str, ...] = (
+    "*.log",
+    "*.tmp",
+    "*.parquet",
+    "*.db-journal",
+    ".tmp_*",
+    ".env",
+    "env.env",
+)
+# 传给 git filter-branch 的 pathspec（覆盖上面两类）。
+FILTER_PATHSPECS: tuple[str, ...] = (
+    ".screenshot-profile",
+    ".screenshot-profile2",
+    ".thesis_compose_out*",
+    "*.log",
+    "*.tmp",
+    "*.parquet",
+    "*.db-journal",
+    ".tmp_*",
+    ".env",
+    "env.env",
+)
+
+
+@dataclass(frozen=True)
+class HistoryReport:
+    """历史扫描结果。"""
+
+    total_paths: int
+    sensitive: tuple[str, ...]
+
+    @property
+    def ok(self) -> bool:
+        return not self.sensitive
+
+
+def is_sensitive(path: str) -> bool:
+    """判断一个历史路径是否属于要清理的对象。"""
+
+    normalized = path.strip().strip("/")
+    if not normalized:
+        return False
+    top = normalized.split("/", 1)[0]
+    if top in SENSITIVE_DIRS:
+        return True
+    return any(fnmatch.fnmatchcase(normalized, pattern) for pattern in SENSITIVE_GLOBS)
+
+
+def _run_git(root: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *args],
+        cwd=str(root),
+        check=check,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+
+
+def list_history_paths(root: Path) -> list[str]:
+    """枚举所有分支/标签历史里被新增过的路径（去重，保持首次出现顺序）。"""
+
+    completed = _run_git(
+        root,
+        "log",
+        "--all",
+        "--diff-filter=A",
+        "--pretty=format:",
+        "--name-only",
+        "-z",
+    )
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for raw in completed.stdout.split("\x00"):
+        path = raw.strip("\r\n")
+        if not path or path in seen:
+            continue
+        seen.add(path)
+        ordered.append(path)
+    return ordered
+
+
+def verify_history(root: Path) -> HistoryReport:
+    """扫描历史，返回敏感路径清单。"""
+
+    paths = list_history_paths(root)
+    sensitive = tuple(path for path in paths if is_sensitive(path))
+    return HistoryReport(total_paths=len(paths), sensitive=sensitive)
+
+
+def _summarize_sensitive(sensitive: tuple[str, ...], *, limit: int = 20) -> list[str]:
+    buckets: dict[str, int] = {}
+    for path in sensitive:
+        top = path.split("/", 1)[0]
+        key = f"{top}/*" if top in SENSITIVE_DIRS else path.rsplit("/", 1)[-1]
+        buckets[key] = buckets.get(key, 0) + 1
+    lines = [f"  {key}: {count}" for key, count in sorted(buckets.items(), key=lambda kv: -kv[1])]
+    if len(sensitive) > limit:
+        lines.append(f"  …… 共 {len(sensitive)} 条，仅列前 20 个分类")
+    return lines
+
+
+def worktree_is_clean(root: Path) -> tuple[bool, str]:
+    """返回（是否干净，状态摘要）。"""
+
+    completed = _run_git(root, "status", "--porcelain")
+    status = completed.stdout.strip()
+    return not status, status
+
+
+def create_backup(root: Path) -> Path:
+    """把全部 refs 打包成 bundle 备份。"""
+
+    backup_dir = root / BACKUP_DIR
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+    target = backup_dir / f"history-{stamp}.bundle"
+    _run_git(root, "bundle", "create", str(target), "--all")
+    return target
+
+
+def _filter_branch(root: Path) -> None:
+    env = dict(os.environ)
+    env["FILTER_BRANCH_SQUELCH_WARNING"] = "1"
+    cmd = [
+        "git",
+        "filter-branch",
+        "-f",
+        "--index-filter",
+        "git rm -r --cached --ignore-unmatch -- " + " ".join(FILTER_PATHSPECS),
+        "--prune-empty",
+        "--tag-name-filter",
+        "cat",
+        "--",
+        "--all",
+    ]
+    completed = subprocess.run(
+        cmd,
+        cwd=str(root),
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+    )
+    if completed.returncode != 0:
+        raise RuntimeError(f"git filter-branch 失败：\n{completed.stdout}\n{completed.stderr}")
+
+
+def _drop_original_refs(root: Path) -> None:
+    """删除 filter-branch 留下的 refs/original，并让旧对象可被 gc。"""
+
+    original = _run_git(root, "for-each-ref", "--format=%(refname)", "refs/original/", check=False)
+    for ref in original.stdout.splitlines():
+        ref = ref.strip()
+        if ref:
+            _run_git(root, "update-ref", "-d", ref, check=False)
+    _run_git(root, "reflog", "expire", "--expire=now", "--all", check=False)
+    _run_git(root, "gc", "--prune=now", "--quiet", check=False)
+
+
+def apply_cleanup(root: Path, *, dry_run: bool) -> int:
+    """执行（或演练）历史重写。"""
+
+    report = verify_history(root)
+    print(f"历史路径: {report.total_paths}；敏感路径: {len(report.sensitive)}")
+    for line in _summarize_sensitive(report.sensitive):
+        print(line)
+    if report.ok:
+        print("OK: 历史里没有敏感路径，无需重写")
+        return 0
+    if dry_run:
+        print("dry-run：未重写；确认备份可用后去掉 --dry-run")
+        print("重写命令: git filter-branch -f --index-filter "
+              f"\"git rm -r --cached --ignore-unmatch -- {' '.join(FILTER_PATHSPECS)}\" "
+              "--prune-empty --tag-name-filter cat -- --all")
+        return 0
+
+    if shutil.which("git") is None:  # pragma: no cover - 依赖环境
+        print("ERROR: 找不到 git", file=sys.stderr)
+        return 1
+
+    backup = create_backup(root)
+    print(f"备份完成: {backup}")
+
+    try:
+        _filter_branch(root)
+    except RuntimeError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"可用备份恢复: git clone {backup} AStockAgent-restored", file=sys.stderr)
+        return 1
+    _drop_original_refs(root)
+
+    after = verify_history(root)
+    print(f"重写后敏感路径: {len(after.sensitive)}")
+    if after.sensitive:
+        for line in _summarize_sensitive(after.sensitive):
+            print(line)
+        print("ERROR: 重写后仍有敏感路径，请补充规则后重跑", file=sys.stderr)
+        return 1
+    print("OK: 历史已清理")
+    print("下一步（人工确认后执行）：git push --force-with-lease origin --all && git push --force-with-lease origin --tags")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="检查并清理 git 历史中的敏感路径（.screenshot-profile、日志、临时产物、.env）",
+    )
+    parser.add_argument("--root", type=Path, default=Path.cwd(), help="仓库根目录，默认当前目录")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--verify", action="store_true", help="只扫描历史（默认行为）")
+    mode.add_argument("--apply", action="store_true", help="真正重写历史；先备份")
+    parser.add_argument("--dry-run", action="store_true", help="配合 --apply：只打印将要执行的命令")
+    parser.add_argument("--allow-dirty", action="store_true", help="允许在工作区有改动时重写（不推荐）")
+    args = parser.parse_args(argv)
+
+    root = args.root.expanduser().resolve()
+    try:
+        _run_git(root, "rev-parse", "--show-toplevel")
+    except (OSError, subprocess.CalledProcessError):
+        print(f"ERROR: {root} 不是 git 仓库", file=sys.stderr)
+        return 1
+
+    if args.apply:
+        clean, status = worktree_is_clean(root)
+        if not clean and not args.allow_dirty:
+            print("ERROR: 工作区有未提交改动，重写会丢失上下文；先 commit/stash 或加 --allow-dirty", file=sys.stderr)
+            print(status[:2000], file=sys.stderr)
+            return 1
+        return apply_cleanup(root, dry_run=args.dry_run)
+
+    report = verify_history(root)
+    print(f"历史路径: {report.total_paths}；敏感路径: {len(report.sensitive)}")
+    for line in _summarize_sensitive(report.sensitive):
+        print(line)
+    if report.ok:
+        print("OK: 历史里没有敏感路径")
+        return 0
+    print("ERROR: 历史里仍有敏感路径，发布前请运行 python tools/clean_git_history.py --apply", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

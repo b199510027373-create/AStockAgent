@@ -59,6 +59,13 @@ jobs:
             exit 1
           fi
 
+      # 公开仓库门禁（plan-20261201-002）：扫描被跟踪文件里的 key/token/私钥/个人绝对路径，
+      # 并确认文档里的本机路径已改成 <repo>/<home>/<private> 占位符。
+      - name: Public release scan (no key/token/personal paths)
+        run: |
+          python tools/check_public_release.py
+          python tools/sanitize_local_paths.py --check
+
       - name: Compile Python sources
         run: python -m compileall -q astock app.py
 
