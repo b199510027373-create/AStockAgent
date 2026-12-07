@@ -35,7 +35,7 @@ Noto Sans CJK SC, Microsoft YaHei, SimHei, sans-serif
 | OS | Windows 11 `10.0.26200` |
 | Python | 3.13.5 |
 | plotly / kaleido | 6.7.0 / 1.5.1（依赖 choreographer 1.4.0） |
-| Chrome | `C:\Users\<user>\AppData\Local\Google\Chrome\Application\chrome.exe`（kaleido 自动发现，`BROWSER_PATH` 未设置） |
+| Chrome | `<home>\AppData\Local\Google\Chrome\Application\chrome.exe`（kaleido 自动发现，`BROWSER_PATH` 未设置） |
 | 中文字体 | `C:\Windows\Fonts\msyh.ttc`（微软雅黑）、`simhei.ttf`（黑体） |
 | 测试图 | K 线 + 中文标题「贵州茅台（600519.SH）日 K 线 · 前复权」+ 中文坐标轴/图例 |
 | 首次导出耗时 | 3.227 s（含启动无头 Chrome） |

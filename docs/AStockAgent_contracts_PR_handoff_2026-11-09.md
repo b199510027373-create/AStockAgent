@@ -39,7 +39,7 @@
 ### 3.1 首选：pytest（本次已安装）
 
 ```powershell
-cd C:\Users\b1995\Documents\AStockAgent
+cd <repo>
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt   # 含 pytest
 .\.venv\Scripts\python.exe -m pytest tests -q
 ```

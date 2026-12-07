@@ -2,7 +2,7 @@
 
 日期：2026-11-08  
 用途：交接给其他 Codex / ChatGPT 会话继续开发  
-项目根目录：`C:\Users\b1995\Documents\AStockAgent`
+项目根目录：`<repo>`
 
 > 历史说明（2026-11-21）：本文记录 2026-11-08 的状态。文中涉及 `release/AStockAgent` 的「同步」均为当时行为，现已废弃；该目录仅保留旧提交供查阅，不再作为发布源。当前唯一真源是仓库根，校验命令见 `docs/AStockAgent_repo_source_of_truth.md`。
 
@@ -31,13 +31,13 @@ https://github.com/b199510027373-create/AStockAgent.git
 根目录 Git 仓库：
 
 ```text
-C:\Users\b1995\Documents\AStockAgent
+<repo>
 ```
 
 历史发布目录 Git 仓库（旧独立仓库，已停止同步，不作为发布源）：
 
 ```text
-C:\Users\b1995\Documents\AStockAgent\release\AStockAgent
+<repo>\release\AStockAgent
 ```
 
 远程名：
@@ -69,7 +69,7 @@ detected dubious ownership
 当前可用的临时方式是每条命令显式传入：
 
 ```powershell
-$root = 'C:\Users\b1995\Documents\AStockAgent'
+$root = '<repo>'
 git -c "safe.directory=$root" -C $root status --short
 ```
 
@@ -281,7 +281,7 @@ http://127.0.0.1:1234/tree?token=codex-local
 工作目录：
 
 ```text
-C:\Users\b1995\Documents\AStockAgent
+<repo>
 ```
 
 启动方式说明：
@@ -299,7 +299,7 @@ C:\Users\b1995\Documents\AStockAgent
 如需重新启动，可参考：
 
 ```powershell
-$root = 'C:\Users\b1995\Documents\AStockAgent'
+$root = '<repo>'
 $env:JUPYTER_RUNTIME_DIR = Join-Path $root '.tmp-tests\jupyter-runtime'
 $env:JUPYTER_CONFIG_DIR = Join-Path $root '.tmp-tests\jupyter-config'
 $env:PYTHONPATH = Join-Path $root '.venv\Lib\site-packages'
@@ -363,7 +363,7 @@ Python 3.13.5
 项目虚拟环境：
 
 ```text
-C:\Users\b1995\Documents\AStockAgent\.venv
+<repo>\.venv
 ```
 
 `.venv` 直接启动可能出现：
@@ -375,7 +375,7 @@ ImportError: DLL load failed while importing _ctypes
 当前测试替代方式：
 
 ```powershell
-$env:PYTHONPATH = 'C:\Users\b1995\Documents\AStockAgent\.venv\Lib\site-packages'
+$env:PYTHONPATH = '<repo>\.venv\Lib\site-packages'
 C:\Anaconda\python.exe -m unittest discover -s tests -v
 ```
 
@@ -413,7 +413,7 @@ requirements-dev.txt
 2. 执行：
 
 ```powershell
-$root = 'C:\Users\b1995\Documents\AStockAgent'
+$root = '<repo>'
 git -c "safe.directory=$root" -C $root status --short
 git -c "safe.directory=$root" -C $root log -5 --oneline
 ```
@@ -422,7 +422,7 @@ git -c "safe.directory=$root" -C $root log -5 --oneline
 4. 修改代码后先运行：
 
 ```powershell
-$env:PYTHONPATH = 'C:\Users\b1995\Documents\AStockAgent\.venv\Lib\site-packages'
+$env:PYTHONPATH = '<repo>\.venv\Lib\site-packages'
 C:\Anaconda\python.exe -m unittest discover -s tests -v
 C:\Anaconda\python.exe -m mypy astock app.py
 ```
@@ -436,14 +436,14 @@ C:\Anaconda\python.exe -m mypy astock app.py
 ```text
 请继续开发 AStockAgent。
 
-项目根目录：C:\Users\b1995\Documents\AStockAgent
+项目根目录：<repo>
 GitHub：https://github.com/b199510027373-create/AStockAgent.git
 当前分支：main
 当前提交：3bf61a2
 PR #1、PR #2 已合并，最新 CI 已通过。
 
 根目录现在已经是 Git 仓库，但存在 Windows 所有权提示；读取 Git 状态时使用：
-git -c "safe.directory=C:\Users\b1995\Documents\AStockAgent" -C "C:\Users\b1995\Documents\AStockAgent" status --short
+git -c "safe.directory=<repo>" -C "<repo>" status --short
 
 7 个 notebook 的旧改动保存在本地分支 wip/notebooks-20261108（27df40d），main 工作区是干净的。不要执行 git add -A，不要自动回滚用户文件。
 

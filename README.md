@@ -359,13 +359,25 @@ python -m tools.data_health check --probe --backup --keep 3
 0 20 * * 1-5 cd /path/to/AStockAgent && .venv/bin/python -m tools.data_health check --probe --backup --keep 3 >> cache/data_health.log 2>&1
 ```
 
-Windows 任务计划程序（管理员 PowerShell，路径按实际安装位置调整）：
+Windows 任务计划程序（管理员 PowerShell，把 `<repo>` 换成你的实际仓库路径，例如 `D:\code\AStockAgent`）：
 
 ```powershell
-schtasks /Create /SC DAILY /ST 20:00 /TN "AStockAgentDataHealth" /TR "cmd /c cd /d C:\Users\b1995\Documents\AStockAgent && .venv\Scripts\python.exe -m tools.data_health check --probe --backup --keep 3 >> cache\data_health.log 2>&1" /F
+schtasks /Create /SC DAILY /ST 20:00 /TN "AStockAgentDataHealth" /TR "cmd /c cd /d <repo> && .venv\Scripts\python.exe -m tools.data_health check --probe --backup --keep 3 >> cache\data_health.log 2>&1" /F
 ```
 
 调度器内嵌为独立后续项：owner 为下一维护会话，目标日期 2026-12-15；在完成前以上述系统计划任务为准。
+
+## 安全与密钥
+
+- 仓库内**不含任何真实 key/token**：`TUSHARE_TOKEN`、`DEEPSEEK_API_KEY` 只从环境变量读取（见 `astock/config.py`），`.env` 已被 `.gitignore` 排除，`env.env` 只保留占位符。
+- 发布前门禁：`python tools/check_public_release.py` 扫描所有被跟踪文件里的 key/token/私钥/个人绝对路径，CI 每次 push 与 PR 都会跑，有命中即失败。
+- 路径脱敏：`python tools/sanitize_local_paths.py --check` 检查文档与配置中是否残留本机绝对路径；`--apply` 改写为 `<repo>` / `<home>` / `<private>` 占位符。
+- 历史清理：`python tools/clean_git_history.py --verify` 列出 git 历史里的敏感路径（浏览器配置、`.log`、`.tmp`、`.env` 等），`--apply` 用 `git filter-branch` 重写并先做 `git bundle` 备份；发布后不再回写历史，详见 [发布检查清单](docs/AStockAgent_public_release_checklist.md)。
+- 如果你在自己的机器上运行：复制 `.env.example` 为 `.env` 并填入自己的 Tushare token 与 DeepSeek key，**不要提交**。
+
+## 许可证
+
+[MIT](LICENSE) © 2026 AStockAgent contributors。第三方数据（Tushare、DeepSeek）遵循其各自的服务条款。
 
 ## 免责声明
 
