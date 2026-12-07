@@ -1,0 +1,62 @@
+{
+  "id": "plan-20261201-001",
+  "title": "最新改动后的 5 个实盘交易日复验（空值修复 + 数据缓存 + 证据链）",
+  "description": "在最新 main（含研报空 ts_code 修复、数据缓存与证据链改动）上重新累计连续 5 个实盘交易日：每天按既有 Windows 计划任务跑收盘流水线，记录 success/failed、attempts、心跳；第 5 个交易日收盘后跑 `python -m astock.jobs --report 5` 复核。此前 11/16–11/20 失败样本和 11/23–11/27 旧窗口都不计入本轮。",
+  "status": "in_review",
+  "priority": "P1",
+  "milestone": "ms-product",
+  "owner": "human",
+  "start": "2026-12-02",
+  "due": "2026-12-08",
+  "estimateH": 4,
+  "progress": 90,
+  "acceptance": [
+    "连续 5 个交易日 close job 全部 success，无 EventFrame 空 code 失败",
+    "每天 attempts/heartbeat 记录完整，失败可定位到 run_id",
+    "第 5 日 `python -m astock.jobs --report 5` 输出 5/5 success",
+    "若中途失败，记录原因并从下个交易日重新起算"
+  ],
+  "tags": [
+    "实盘",
+    "验收",
+    "调度",
+    "产品"
+  ],
+  "deps": [
+    "plan-20261121-001",
+    "plan-20261128-005"
+  ],
+  "links": {
+    "branch": "chore/plan-20261201-001-5d-reaccept",
+    "docs": [
+      "docs/AStockAgent_CI_work_calendar.md",
+      "docs/AStockAgent_scheduler_5d_acceptance_2026-12-07.md",
+      "docs/AStockAgent_scheduler_5d_report_2026-12-07.json",
+      "docs/AStockAgent_scheduler_5d_heartbeat_2026-12-07.json",
+      "docs/AStockAgent_live_sample_review.md"
+    ],
+    "followup": "plan-20261207-008",
+    "module": [
+      "scheduler",
+      "jobs",
+      "use_cases"
+    ],
+    "pr": "#77",
+    "review": "rev-20261207-001",
+    "test": [
+      ".venv\\Scripts\\python.exe -m pytest tests/test_scheduler_ledger.py -q => 25 passed (6.71s)",
+      ".venv\\Scripts\\python.exe -m pytest tests/test_research_semantics.py -q => 127 passed (47.28s)",
+      ".venv\\Scripts\\python.exe -m pytest tests -q => 1267 passed, 3 skipped, 52 subtests passed (278.85s)",
+      ".venv\\Scripts\\python.exe -m mypy astock app.py => Success: no issues found in 47 source files",
+      ".venv\\Scripts\\python.exe -m ruff check astock tests => All checks passed!",
+      ".venv\\Scripts\\python.exe -m compileall -q astock app.py => exit 0",
+      "python -m astock.jobs --report 5 => exit 0, 5/5 success, all_success=true",
+      "python -m astock.jobs --heartbeat => ok=true streak=0",
+      "python -m astock.jobs --research-review --force => 报告与 §1.1 同步写入",
+      "gh pr checks 77 (4586ea2) => test pass (4m43s), png-export pass (55s)"
+    ]
+  },
+  "createdAt": "2026-12-01T11:36:26.749Z",
+  "updatedAt": "2026-12-07T15:08:07.907Z",
+  "devSessionId": "session-5b012c6f-1d59-4092-b253-be82e6fc0183"
+}
