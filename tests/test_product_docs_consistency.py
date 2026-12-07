@@ -16,7 +16,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECKER = ROOT / "deliverables" / "check_doc_consistency.py"
-FACTS = ROOT / "deliverables" / "product_facts_20261201.json"
+FACTS = ROOT / "deliverables" / "product_facts_20261207.json"
 
 MISSING_DEPS = [name for name in ("reportlab", "pypdf") if importlib.util.find_spec(name) is None]
 pytestmark = pytest.mark.skipif(bool(MISSING_DEPS), reason=f"缺少交付物依赖: {MISSING_DEPS}")
@@ -48,11 +48,11 @@ def test_checker_catches_wrong_number() -> None:
     module = _checker_module()
     facts = json.loads(FACTS.read_text(encoding="utf-8"))
     tokens = module.expected_tokens(facts)
-    good = "台账：67 个批次 / 323 条推荐 / 932 条证据 / 780 条跟踪记录"
-    bad = good.replace("67 个批次", "68 个批次")
+    good = "台账：83 个批次 / 408 条推荐 / 1070 条证据 / 855 条跟踪记录"
+    bad = good.replace("83 个批次", "84 个批次")
 
-    assert "67 个批次" not in module.missing_tokens(good, tokens)
-    assert "67 个批次" in module.missing_tokens(bad, tokens)
+    assert "83 个批次" not in module.missing_tokens(good, tokens)
+    assert "83 个批次" in module.missing_tokens(bad, tokens)
 
 
 def test_facts_match_database_snapshot() -> None:
