@@ -67,13 +67,13 @@
       "evidence": "Success: no issues found in 3 source files"
     },
     {
-      "command": "python tools/check_thesis_sync.py --check --data-root \"D:\\毕业论文\\论文需要\\data\" --json",
+      "command": "python tools/check_thesis_sync.py --check --data-root \"<private>\\论文需要\\data\" --json",
       "result": "exit 0, five keys only",
       "passed": true,
       "evidence": "EXIT 0；顶层键 ['errors','facts','ok','status','warnings']，无 plan_links；status=ok、mode=full（与文档“不给 --thesis-root 就没有 plan_links 键”一致）"
     },
     {
-      "command": "python tools/check_thesis_sync.py --check --data-root \"D:\\毕业论文\\论文需要\\data\" --thesis-root D:\\毕业论文 --json",
+      "command": "python tools/check_thesis_sync.py --check --data-root \"<private>\\论文需要\\data\" --thesis-root <private> --json",
       "result": "exit 0, plan_links OK",
       "passed": true,
       "evidence": "EXIT 0；顶层键增加 plan_links；patches=[{plan_id: plan-20261123-005, changed: False, conflicts: [], dry_run: True}]、error=None"
@@ -98,7 +98,7 @@
       "status": "granted"
     },
     {
-      "name": "写入 D:\\毕业论文\\.devloop",
+      "name": "写入 <private>\\.devloop",
       "reason": "本轮仍为只读校验（--thesis-root 与 --dry-run），未写论文侧文件",
       "status": "granted"
     },

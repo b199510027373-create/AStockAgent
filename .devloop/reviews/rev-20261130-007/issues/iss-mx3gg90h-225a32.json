@@ -8,7 +8,7 @@
   "lines": "782-788",
   "title": "check --thesis-root 对缺失 links 只打印“待写入”并返回 0，不能作为“两边同源”的失败门禁",
   "evidence": "`main()` 在 `--thesis-root` 下调用 `apply_plan_links(..., dry_run=True)`，只有 `patch.conflicts` 非空才把退出码置 1（astock/thesis_sync.py:785-788）；计划项存在但 `links` 为空时 `_render_plan_patches` 只打印“待写入”，`patch.changed=True`、`conflicts=()`，因此命令仍返回 0。`tests/test_thesis_sync.py:560-576` 明确断言这种“计划项存在但尚未写 links”的场景返回 0。这样 `check --thesis-root` 返回 0 只能证明“没有冲突/没有缺文件”，不能证明两侧计划已引用同一事实源；与 handoff §6 把它列为“完整核对 … 论文侧计划 links”的用法不一致。当前 live 005 五键已在位，所以本轮验收不受影响，但该命令作为 CI/门禁会放过 links 被删掉的漂移。",
-  "suggestion": "把 `--thesis-root` 的语义定成“校验”而不是“预演”：`any(patch.changed or patch.conflicts)` 时返回 1（或新增 `--require-links`，默认 check 模式要求 links 已齐全；dry-run 才允许 changed 返回 0），并把 `tests/test_thesis_sync.py:560-576` 的第一个断言改为 1；若团队希望保留“待写入”提示，则在 handoff/CLI 文档中明确“0 不代表 links 已齐全”，并让 CI 使用 `--require-links`。修完后用 `check --thesis-root D:\\毕业论文` 实测：live 005 已是 SKIP/0，删掉一个 link 的临时副本应返回 1。",
+  "suggestion": "把 `--thesis-root` 的语义定成“校验”而不是“预演”：`any(patch.changed or patch.conflicts)` 时返回 1（或新增 `--require-links`，默认 check 模式要求 links 已齐全；dry-run 才允许 changed 返回 0），并把 `tests/test_thesis_sync.py:560-576` 的第一个断言改为 1；若团队希望保留“待写入”提示，则在 handoff/CLI 文档中明确“0 不代表 links 已齐全”，并让 CI 使用 `--require-links`。修完后用 `check --thesis-root <private>` 实测：live 005 已是 SKIP/0，删掉一个 link 的临时副本应返回 1。",
   "confidence": 0.9,
   "status": "fixed",
   "feedback": {

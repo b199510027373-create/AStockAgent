@@ -143,7 +143,7 @@
     },
     {
       "name": "写入全局 ~/.gitconfig（gh auth setup-git）",
-      "reason": "沙箱 workspace-write 拒绝 C:/Users/b1995/.gitconfig，改用一次性 GIT_ASKPASS，不需要该权限",
+      "reason": "沙箱 workspace-write 拒绝 <home>/.gitconfig，改用一次性 GIT_ASKPASS，不需要该权限",
       "status": "blocked"
     },
     {
