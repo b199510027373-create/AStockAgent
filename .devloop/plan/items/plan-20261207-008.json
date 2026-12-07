@@ -1,0 +1,30 @@
+{
+  "id": "plan-20261207-008",
+  "title": "12-04 首败可追溯性缺口跟进（attempts=2 无失败 run 记录）",
+  "description": "来源：plan-20261201-001 验收（reviewer rev-20261207-001 P1#1）。12-04 close job 的 jobs.attempts=2，但 scheduler.log 只有 16:45:21 一次「开始自动生成」→ success，12-05 20:24 有一次 late_by=1664m 的手动 force 重跑；12-05 重跑未写入 runs 表，12-04 首败的失败输出/run_id 不可见。Windows Task Scheduler Operational 日志（Microsoft-Windows-TaskScheduler/Operational）在 12-04 16:30–18:00 无记录，无法取证。已落地的缓解：astock/scheduler.py 在创建 run 前写「调度尝试开始」、失败分支写带 attempt 的 traceback（tests/test_scheduler_ledger.py::test_run_once_logs_attempt_start_and_failure）。本跟进项负责：确认 12-05 force 重跑为何未落 runs 行并在后续版本修复（非本迭代范围，避免运行时代码回归面扩大），以及持续观察 10 个交易日内 close job 失败 attempt 均可从 scheduler.log + runs 表定位。",
+  "status": "todo",
+  "priority": "P2",
+  "milestone": "ms-product",
+  "owner": "human",
+  "start": "2026-12-14",
+  "due": "2026-12-14",
+  "estimateH": 2,
+  "progress": 0,
+  "acceptance": [
+    "12-04 起所有调度失败 attempt 均能在 scheduler.log 找到 attempt=N + traceback，无需 Task Scheduler 历史",
+    "查清 12-05 force 重跑为何未落 runs 行（backfill 或运行时修复），并给出结论",
+    "连续 10 个交易日 close job 复核无同类不可追溯事件"
+  ],
+  "tags": [
+    "scheduler",
+    "observability",
+    "follow-up"
+  ],
+  "deps": [],
+  "links": {
+    "related": "plan-20261201-001",
+    "review": "rev-20261207-001"
+  },
+  "createdAt": "2026-12-07T14:54:32.967Z",
+  "updatedAt": "2026-12-07T15:01:21.825Z"
+}

@@ -103,17 +103,6 @@
       "notes": "由计划项自动生成"
     },
     {
-      "id": "cal-plan-20261201-001-planned",
-      "type": "planned",
-      "title": "最新改动后的 5 个实盘交易日复验（空值修复 + 数据缓存 + 证据链）",
-      "start": "2026-12-02T00:00:00+08:00",
-      "end": "2026-12-08T23:59:00+08:00",
-      "allDay": true,
-      "planItemId": "plan-20261201-001",
-      "source": "devloop",
-      "notes": "由计划项自动生成"
-    },
-    {
       "id": "cal-plan-20261128-001-planned",
       "type": "planned",
       "title": "产品图文说明与教程：截图、自测、PDF/面试材料与 GitHub 文案素材",
@@ -121,6 +110,17 @@
       "end": "2026-12-05T23:59:00+08:00",
       "allDay": true,
       "planItemId": "plan-20261128-001",
+      "source": "devloop",
+      "notes": "由计划项自动生成"
+    },
+    {
+      "id": "cal-plan-20261201-001-planned",
+      "type": "planned",
+      "title": "最新改动后的 5 个实盘交易日复验（空值修复 + 数据缓存 + 证据链）",
+      "start": "2026-12-02T00:00:00+08:00",
+      "end": "2026-12-08T23:59:00+08:00",
+      "allDay": true,
+      "planItemId": "plan-20261201-001",
       "source": "devloop",
       "notes": "由计划项自动生成"
     },
@@ -134,6 +134,16 @@
       "planItemId": "plan-20261124-001",
       "source": "devloop",
       "notes": "由计划项自动生成"
+    },
+    {
+      "id": "cal-rev-20261207-001-r1",
+      "type": "review",
+      "title": "评审：评审：最新改动后的 5 个实盘交易日复验（空值修复 + 数据缓存 + 证据链）",
+      "start": "2026-12-07T14:24:33.102Z",
+      "end": "2026-12-07T14:28:33.295Z",
+      "planItemId": "plan-20261201-001",
+      "source": "reviewer-agent",
+      "notes": "第 1 轮 · request_changes"
     },
     {
       "id": "cal-plan-20261128-005-planned",
@@ -169,6 +179,28 @@
       "notes": "由计划项自动生成"
     },
     {
+      "id": "cal-plan-20261207-001-planned",
+      "type": "planned",
+      "title": "Advisor Shell 与专业私密设计系统",
+      "start": "2026-12-11T00:00:00+08:00",
+      "end": "2026-12-17T23:59:00+08:00",
+      "allDay": true,
+      "planItemId": "plan-20261207-001",
+      "source": "devloop",
+      "notes": "由计划项自动生成"
+    },
+    {
+      "id": "cal-plan-20261207-002-planned",
+      "type": "planned",
+      "title": "高净值证券资产模型与 IPS",
+      "start": "2026-12-11T00:00:00+08:00",
+      "end": "2026-12-17T23:59:00+08:00",
+      "allDay": true,
+      "planItemId": "plan-20261207-002",
+      "source": "devloop",
+      "notes": "由计划项自动生成"
+    },
+    {
       "id": "cal-plan-20261110-001-planned",
       "type": "planned",
       "title": "修复 P2：compute_tracking 写库失败不应让「推荐跟踪」页整体失败",
@@ -176,6 +208,39 @@
       "end": "2026-12-15T23:59:00+08:00",
       "allDay": true,
       "planItemId": "plan-20261110-001",
+      "source": "devloop",
+      "notes": "由计划项自动生成"
+    },
+    {
+      "id": "cal-plan-20261207-008-planned",
+      "type": "planned",
+      "title": "12-04 首败可追溯性缺口跟进（attempts=2 无失败 run 记录）",
+      "start": "2026-12-14T00:00:00+08:00",
+      "end": "2026-12-14T23:59:00+08:00",
+      "allDay": true,
+      "planItemId": "plan-20261207-008",
+      "source": "devloop",
+      "notes": "由计划项自动生成"
+    },
+    {
+      "id": "cal-plan-20261207-003-planned",
+      "type": "planned",
+      "title": "Today 与 Portfolio 驾驶舱",
+      "start": "2026-12-18T00:00:00+08:00",
+      "end": "2026-12-27T23:59:00+08:00",
+      "allDay": true,
+      "planItemId": "plan-20261207-003",
+      "source": "devloop",
+      "notes": "由计划项自动生成"
+    },
+    {
+      "id": "cal-plan-20261207-004-planned",
+      "type": "planned",
+      "title": "Research 工作区：13 Tab 能力收拢",
+      "start": "2026-12-18T00:00:00+08:00",
+      "end": "2026-12-27T23:59:00+08:00",
+      "allDay": true,
+      "planItemId": "plan-20261207-004",
       "source": "devloop",
       "notes": "由计划项自动生成"
     },
@@ -198,6 +263,17 @@
       "end": "2026-12-30T23:59:00+08:00",
       "allDay": true,
       "planItemId": "plan-20261103-010",
+      "source": "devloop",
+      "notes": "由计划项自动生成"
+    },
+    {
+      "id": "cal-plan-20261207-005-planned",
+      "type": "planned",
+      "title": "Decision Room 与决策记忆",
+      "start": "2026-12-28T00:00:00+08:00",
+      "end": "2027-01-08T23:59:00+08:00",
+      "allDay": true,
+      "planItemId": "plan-20261207-005",
       "source": "devloop",
       "notes": "由计划项自动生成"
     }

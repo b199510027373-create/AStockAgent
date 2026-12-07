@@ -1069,11 +1069,7 @@ def report_markdown(review_result: ResearchReview) -> str:
     """生成可提交进 docs/ 的复核报告（Markdown）。"""
     split = review_result.split
     latest = review_result.latest_live_date or "—"
-    marker = (
-        f"<!-- research-review as_of={review_result.as_of} "
-        f"gate={review_result.gate} live_days={split.live_days} "
-        f"latest={latest if latest != '—' else ''} -->"
-    )
+    marker = _review_marker(review_result)
     gate_line = (
         f"实盘 **{split.live_days}** 个交易日（门槛 {review_result.gate} 个实盘交易日），"
         + (
@@ -1233,21 +1229,183 @@ def write_report(review_result: ResearchReview, path: Path | None = None) -> Pat
     return target
 
 
+CONCLUSIONS_RELPATH = "docs/AStockAgent_research_conclusions_v1.3.md"
+
+
+def default_conclusions_path() -> Path:
+    return Path(BASE_DIR) / CONCLUSIONS_RELPATH
+
+
+def _review_marker(review_result: ResearchReview) -> str:
+    split = review_result.split
+    latest = review_result.latest_live_date or "—"
+    return (
+        f"<!-- research-review as_of={review_result.as_of} "
+        f"gate={review_result.gate} live_days={split.live_days} "
+        f"latest={latest if latest != '—' else ''} -->"
+    )
+
+
+def conclusions_section(review_result: ResearchReview) -> str:
+    """生成结论页 §1.1（实盘样本复核）整节 Markdown。
+
+    与 ``report_markdown`` 共用同一个 ``ResearchReview``：marker、样本表、
+    逐 horizon 数字都从这里取，避免报告与结论页各写一份而漂移
+    （评审 iss-mxdd7nyl-723687：达标后 auto_review 每天重写报告，
+    静态 §1.1 必然落后）。
+    """
+    split = review_result.split
+    due = review_result.due
+    horizons = review_result.horizons
+    cols = " | ".join(f"T+{item.banner.horizon}" for item in horizons)
+
+    def _cell(fn) -> str:
+        return " | ".join(fn(item) for item in horizons)
+
+    def _diff(item: HorizonReview) -> str:
+        banner = item.banner
+        if banner.top2_mean is None or banner.rest_mean is None:
+            return "—"
+        return _format_pp(banner.top2_mean - banner.rest_mean)
+
+    def _p_cell(item: HorizonReview) -> str:
+        if item.banner.p_value is None:
+            return "—"
+        return f"{_format_p(item.banner.p_value)}（{_format_p(item.p_adjusted)}）"
+
+    title = (
+        "## 1.1 实盘样本复核"
+        f"（{review_result.as_of}，{'门槛已达标的实盘快照' if due else '门槛前描述性快照'}）"
+    )
+    lines = [
+        title,
+        "",
+        "> 本节与 `docs/AStockAgent_live_sample_review.md` 由同一份 `ResearchReview` 生成：",
+        "> 调度器在每个收盘批次成功后调用 `use_cases.auto_review()` 重跑并同步覆盖本节，",
+        "> `python -m astock.jobs --research-review --force` 可手动触发当前快照。",
+        "> 数字实时聚合自 `data/astock.db`，不人工录入；本节表格与报告由",
+        "> `tests/test_research_semantics.py::LiveSampleReviewSyncTests` 校验逐项一致（防止结论过期）。",
+        "",
+        _review_marker(review_result),
+        "",
+        "台账现状（实盘与技术分回填分开计数，二者**不合并**做显著性）：",
+        "",
+        "| 来源 | 批次（run） | 交易日 | 推荐记录 | 进入显著性检验 |",
+        "|---|---:|---:|---:|---|",
+        (
+            f"| 实盘（`source=live`） | {split.live_runs} | {split.live_days} | "
+            f"{split.live_records} | 是 |"
+        ),
+        (
+            f"| 技术分回填（`source=backfill_technical`） | {split.backfill_runs} | "
+            f"{split.backfill_days} | {split.backfill_records} | 否（事件分固定 50） |"
+        ),
+        "",
+        (
+            f"- 实盘交易日 **{split.live_days}/{review_result.gate}**："
+            + (
+                "复核门槛已达标，本轮已重跑显著性并更新结论。"
+                if due
+                else "复核门槛未达，本节只是描述性快照，不构成结论更新。"
+            )
+        ),
+        (
+            f"- 同一天多次重跑只算一个交易日批次（{split.live_runs} 个 run → "
+            f"{split.live_days} 个交易日），避免重跑把样本量灌水。"
+        ),
+        "",
+        f"| 分组（实盘、日期层面） | {cols} |",
+        f"|---|{'---:|' * len(horizons)}",
+        f"| 已结算交易日 | {_cell(lambda i: str(i.banner.live_days))} |",
+        f"| 待结算 live 交易日 | {_cell(lambda i: str(i.banner.pending_days))} |",
+        f"| 有效独立样本 | {_cell(lambda i: _format_eff(i.banner.effective_n))} |",
+        f"| Top2 平均超额 | {_cell(lambda i: _format_pp(i.banner.top2_mean))} |",
+        f"| 其余平均超额 | {_cell(lambda i: _format_pp(i.banner.rest_mean))} |",
+        f"| Top2 − 其余 | {_cell(_diff)} |",
+        f"| NW p（BH 后 p） | {_cell(_p_cell)} |",
+        f"| 判读 | {_cell(lambda i: i.verdict)} |",
+        "",
+        (
+            "样本达标后的描述性快照（正式结论见 `AStockAgent_live_sample_review.md` §4 与完整报告）："
+            if due
+            else "门槛前的描述性快照（不构成结论更新；完整报告见 `AStockAgent_live_sample_review.md`）："
+        ),
+        "",
+    ]
+    for item in horizons:
+        banner = item.banner
+        lines.append(
+            f"- T+{banner.horizon}：差值 {_diff(item)}，NW p {_format_p(banner.p_value)}，"
+            f"BH 后 p {_format_p(item.p_adjusted)}；判读：{item.verdict}。"
+        )
+    lines += [
+        (
+            "- 多重检验：同一批数据同时检验 T+1/T+5/T+20，p 可计算者一起做 BH；"
+            "显著性以 BH 后 p<0.05 为准。"
+        ),
+        (
+            "- 样本独立性：重叠窗口按 horizon 折算有效独立样本（T+5 相邻日共享 4 天、T+20 共享 19 天），"
+            "同交易日重跑已去重；单日内股票间相关性未建模，结论仅对该推荐池历史样本成立。"
+        ),
+        "- 实盘与技术分回填批次不合并统计：回填批次事件分固定，混入会人为压低差异且不满足同口径。",
+        f"- 结论：{review_result.verdict_text}",
+    ]
+    return "\n".join(lines)
+
+
+def _replace_conclusions_section(text: str, section: str) -> str:
+    """把结论页里 ``## 1.1`` 到 ``## 2.`` 之间的内容替换成生成稿。"""
+    start = text.index("## 1.1")
+    end = text.index("## 2.", start)
+    return text[:start] + section.rstrip() + "\n\n" + text[end:]
+
+
+def _conclusions_recorded(path: Path, review_result: ResearchReview) -> bool:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    try:
+        expected = _replace_conclusions_section(text, conclusions_section(review_result))
+    except ValueError:  # 缺 §1.1 或 §2. 锚点：视为未记录，交给写入方覆盖
+        return False
+    return text == expected
+
+
+def write_conclusions(review_result: ResearchReview, path: Path | None = None) -> Path:
+    """用同一份复核结果覆写结论页 §1.1（报告与结论页同步的唯一入口）。"""
+    target = Path(path) if path else default_conclusions_path()
+    text = target.read_text(encoding="utf-8")
+    target.write_text(
+        _replace_conclusions_section(text, conclusions_section(review_result)),
+        encoding="utf-8",
+    )
+    return target
+
+
 def auto_review(
     *,
     path: Path | None = None,
+    conclusions_path: Path | None = None,
     gate: int = LIVE_TRADING_DAY_GATE,
 ) -> str | None:
-    """调度器钩子：门槛达到且台账已推进时重跑并写报告。
+    """调度器钩子：门槛达到且台账已推进时重跑，并同步报告与结论页 §1.1。
 
-    返回写入说明；门槛未达或报告已是最新时返回 ``None``。任何异常由调用方
+    返回写入说明；门槛未达或两份产物都已是最新时返回 ``None``。任何异常由调用方
     （调度器）记录，不得影响推荐任务状态。
     """
     review_result = review_snapshot(gate=gate)
     if not review_result.due:
         return None
     target = Path(path) if path else default_report_path()
-    if _already_recorded(target, review_result):
+    conclusions_target = (
+        Path(conclusions_path) if conclusions_path else default_conclusions_path()
+    )
+    if _already_recorded(target, review_result) and _conclusions_recorded(
+        conclusions_target, review_result
+    ):
         return None
     written = write_report(review_result, target)
+    write_conclusions(review_result, conclusions_target)
     return f"实盘复核已重跑（{review_result.verdict}）：{written}"
+

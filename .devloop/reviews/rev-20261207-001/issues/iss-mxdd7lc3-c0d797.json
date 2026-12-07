@@ -1,0 +1,16 @@
+{
+  "id": "iss-mxdd7lc3-c0d797",
+  "threadId": "rev-20261207-001",
+  "roundNo": 1,
+  "severity": "P1",
+  "category": "acceptance",
+  "file": "docs/AStockAgent_scheduler_5d_acceptance_2026-12-07.md",
+  "lines": "68,127-128,156",
+  "title": "AC2 未真正满足：12-04 首败无 run_id/日志，验收表却标 ✅",
+  "evidence": "§9 line 156 marks “每天 attempts/heartbeat 记录完整，失败可定位到 run_id” as ✅（12-04 首败见 §7.2 缺口），while §7.2 lines 127-128 admit: “jobs 表记录 attempts=2，但日志只有一次 close job start（16:45:01），runs 表只有一条成功 run，首败没有留下任何输出或 run_id”“首败原因不可考”。Line 68 repeats that the first attempt was interrupted before run creation. The only 12-04 run_id in §3 is the successful rec_20261204T164521_95a1ca14, which cannot identify or explain the failed attempt. This directly contradicts the plan acceptance criterion “失败可定位到 run_id”; the success evidence cannot compensate for a failed attempt with no trace.",
+  "suggestion": "Do not mark AC2 ✅ or the overall conclusion 通过 for this criterion. Either (a) recover the first-failure evidence from Windows Task Scheduler history / scheduler_task.log (attempt timestamp, exit code, stderr) and attach it, or (b) change AC2 to 部分通过 and create a follow-up plan item with owner/date to add attempt-start/failure logging in astock/scheduler.py before run creation: log attempt number, job key, timestamp, exception/stderr and exit code; add a regression test that raises before _insert_run and asserts the log contains the attempt trace. Close AC2 only when the trace exists or the plan explicitly records the criterion as partial with a tracked remediation.",
+  "confidence": 0.92,
+  "status": "open",
+  "feedback": null,
+  "createdAt": "2026-12-07T14:27:56.739Z"
+}

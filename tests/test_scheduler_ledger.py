@@ -454,6 +454,26 @@ class SchedulerLedgerTests(unittest.TestCase):
                 scheduler.run_once(slot="close", now=datetime(2026, 11, 6, 16, 41))
             )
 
+    def test_run_once_logs_attempt_start_and_failure(self):
+        """创建 run 前失败也必须留下尝试开始行与带 attempt 的 traceback（AC2 缺口）。"""
+
+        def boom(**_kwargs):
+            raise RuntimeError("EventFrame 空 code")
+
+        with patch.object(
+            scheduler, "run_recommendation", side_effect=boom
+        ), patch.object(
+            scheduler, "last_completed_trade_date", return_value=pd.Timestamp("2026-11-06")
+        ):
+            self.assertIsNone(
+                scheduler.run_once(slot="close", now=datetime(2026, 11, 6, 16, 41))
+            )
+        log = scheduler.LOG_PATH.read_text(encoding="utf-8")
+        self.assertIn("调度尝试开始", log)
+        self.assertIn("attempt=1", log)
+        self.assertIn("失败（attempt=1）", log)
+        self.assertIn("RuntimeError: EventFrame 空 code", log)
+
     def test_startup_maintenance_survives_ledger_write_failure(self):
         with patch.object(
             ledger, "save_job", side_effect=sqlite3.OperationalError("database is locked")

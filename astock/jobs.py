@@ -42,7 +42,8 @@ def _research_review(*, force: bool) -> int:
     print(use_cases.report_markdown(result))
     if result.due or force:
         written = use_cases.write_report(result)
-        print(f"\n报告已写入：{written}")
+        conclusions = use_cases.write_conclusions(result)
+        print(f"\n报告已写入：{written}\n结论页 §1.1 已同步：{conclusions}")
         return 0
     print(
         f"\n实盘交易日 {result.split.live_days}/{result.gate}，未到复核门槛，未写报告"

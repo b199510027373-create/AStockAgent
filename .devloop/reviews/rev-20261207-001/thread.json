@@ -1,0 +1,21 @@
+{
+  "id": "rev-20261207-001",
+  "title": "评审：最新改动后的 5 个实盘交易日复验（空值修复 + 数据缓存 + 证据链）",
+  "planItemId": "plan-20261201-001",
+  "sourceDevSessionId": "session-5b012c6f-1d59-4092-b253-be82e6fc0183",
+  "branch": "chore/plan-20261201-001-5d-reaccept",
+  "base": "main",
+  "files": [
+    "astock/use_cases.py",
+    "docs/AStockAgent_live_sample_review.md",
+    "docs/AStockAgent_research_conclusions_v1.3.md",
+    "docs/AStockAgent_scheduler_5d_acceptance_2026-12-07.md",
+    "docs/AStockAgent_scheduler_5d_heartbeat_2026-12-07.json",
+    "docs/AStockAgent_scheduler_5d_report_2026-12-07.json",
+    "tests/test_research_semantics.py"
+  ],
+  "status": "changes_requested",
+  "createdAt": "2026-12-07T14:24:33.003Z",
+  "updatedAt": "2026-12-07T14:28:33.295Z",
+  "reviewSessionId": "session-aa9c4da2-1384-4682-9b95-906ed96d1119"
+}

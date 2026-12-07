@@ -1,0 +1,16 @@
+{
+  "id": "iss-mxdd7qaf-1ddc69",
+  "threadId": "rev-20261207-001",
+  "roundNo": 1,
+  "severity": "P2",
+  "category": "docs",
+  "file": "docs/AStockAgent_research_conclusions_v1.3.md",
+  "lines": "62",
+  "title": "结论页 §1.1 的“正式结论见 §4”指向同文档“口径限制”，不是报告 §4",
+  "evidence": "docs/AStockAgent_research_conclusions_v1.3.md:62 says “样本达标后的描述性观察（正式结论见 §4 与完整报告）”. In the same document §4 is “## 4. 口径限制” (line 93), not the conclusion state; the formal §4 the text means is in docs/AStockAgent_live_sample_review.md. A reader following the pointer lands on limitations, not on the conclusion; this is a concrete broken cross-reference in the newly refreshed §1.1.",
+  "suggestion": "Change the parenthetical to “正式结论见 `AStockAgent_live_sample_review.md` §4 与完整报告” (or “见完整报告 §4”), and keep the local §4 reference only for 口径限制. Re-run the docs sync test after the edit.",
+  "confidence": 0.95,
+  "status": "open",
+  "feedback": null,
+  "createdAt": "2026-12-07T14:28:03.159Z"
+}

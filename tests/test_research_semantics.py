@@ -2500,6 +2500,20 @@ class LiveSampleReviewTests(unittest.TestCase):
         banners = [self._banner(h, p=None) for h in use_cases.REVIEW_HORIZONS]
         return use_cases.review(split, banners, as_of="2026-11-30")
 
+    @staticmethod
+    def _conclusions_doc(live_days: int = 19, gate: int = 20) -> str:
+        """一份带 §1.1 / §2 锚点的旧结论页，供同步用例覆写 §1.1。"""
+        return (
+            "# 研究结论 v1.3\n\n"
+            "## 1.1 实盘样本复核（旧快照）\n\n"
+            f"<!-- research-review as_of=2026-11-01 gate={gate} "
+            f"live_days={live_days} latest=2026-11-01 -->\n\n"
+            "| 来源 | 批次（run） | 交易日 | 推荐记录 | 进入显著性检验 |\n"
+            "|---|---:|---:|---:|---|\n"
+            f"| 实盘（`source=live`） | 1 | {live_days} | 1 | 是 |\n\n"
+            "## 2. PIT 因子 IC\n\n旧内容必须保留。\n"
+        )
+
     def test_gate_counts_distinct_live_trading_days(self):
         split = use_cases.sample_split(self._batches(live_days=14, reruns=2))
         # 28 个 live run 只算 14 个交易日批次：重跑不得把样本量灌水。
@@ -2575,6 +2589,9 @@ class LiveSampleReviewTests(unittest.TestCase):
         self.assertIn("多重检验与样本独立性", text)
         self.assertIn("显著 horizon：T+1, T+5", text)
         self.assertIn("有效独立样本", text)
+        # 达标分支的进度前缀不能被静默删掉（评审 iss-mxdd7uj9）。
+        self.assertIn("实盘交易日 30/20", text)
+        self.assertNotIn("复核门槛未达", text)
 
     def test_auto_review_skips_below_the_gate(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2595,13 +2612,19 @@ class LiveSampleReviewTests(unittest.TestCase):
         due = use_cases.review(split, banners, as_of="2026-11-30")
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "review.md"
+            conclusions = Path(tmp) / "conclusions.md"
+            conclusions.write_text(self._conclusions_doc(20, 20), encoding="utf-8")
             with patch.object(use_cases, "review_snapshot", return_value=due):
-                first = use_cases.auto_review(path=target)
+                first = use_cases.auto_review(
+                    path=target, conclusions_path=conclusions
+                )
                 self.assertIsNotNone(first)
                 self.assertIn("实盘复核已重跑", first)
                 self.assertTrue(target.exists())
                 # 同一台账状态再次调度不得重复写（幂等），台账推进后才重跑。
-                self.assertIsNone(use_cases.auto_review(path=target))
+                self.assertIsNone(
+                    use_cases.auto_review(path=target, conclusions_path=conclusions)
+                )
 
                 advanced = use_cases.review(
                     use_cases.sample_split(self._batches(live_days=22)),
@@ -2609,7 +2632,13 @@ class LiveSampleReviewTests(unittest.TestCase):
                     as_of="2026-12-01",
                 )
             with patch.object(use_cases, "review_snapshot", return_value=advanced):
-                self.assertIsNotNone(use_cases.auto_review(path=target))
+                self.assertIsNotNone(
+                    use_cases.auto_review(path=target, conclusions_path=conclusions)
+                )
+            section = conclusions.read_text(encoding="utf-8")
+            self.assertIn("live_days=22", section)
+            self.assertIn("实盘交易日 22/20", section)
+
 
     def test_cli_research_review_forces_a_snapshot(self):
         split = use_cases.sample_split(self._batches(live_days=14))
@@ -2617,14 +2646,22 @@ class LiveSampleReviewTests(unittest.TestCase):
         self.assertFalse(pending.due)
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "review.md"
+            conclusions = Path(tmp) / "conclusions.md"
+            conclusions.write_text(self._conclusions_doc(14, 20), encoding="utf-8")
             with (
                 patch.object(use_cases, "review_snapshot", return_value=pending),
                 patch.object(use_cases, "default_report_path", return_value=target),
+                patch.object(
+                    use_cases, "default_conclusions_path", return_value=conclusions
+                ),
             ):
                 self.assertEqual(jobs._research_review(force=True), 0)
             text = target.read_text(encoding="utf-8")
+            section = conclusions.read_text(encoding="utf-8")
         self.assertIn("research-review as_of=2026-11-30", text)
         self.assertIn("未达到", text)
+        self.assertIn("live_days=14", section)
+        self.assertIn("复核门槛未达", section)
 
     def test_scheduler_close_success_triggers_auto_review(self):
         from datetime import datetime
@@ -2748,6 +2785,8 @@ class LiveSampleReviewTests(unittest.TestCase):
         split = use_cases.sample_split(self._batches(live_days=21))
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "review.md"
+            conclusions = Path(tmp) / "conclusions.md"
+            conclusions.write_text(self._conclusions_doc(20, 20), encoding="utf-8")
 
             def settled_banners(live_days: int, p: float) -> list[AlphaBanner]:
                 return [
@@ -2762,12 +2801,56 @@ class LiveSampleReviewTests(unittest.TestCase):
                 split, settled_banners(13, 0.6), as_of="2026-11-30"
             )
             with patch.object(use_cases, "review_snapshot", return_value=first):
-                self.assertIsNotNone(use_cases.auto_review(path=target))
+                self.assertIsNotNone(
+                    use_cases.auto_review(path=target, conclusions_path=conclusions)
+                )
             # gate / live_days / latest 都没变，只有结算推进（已结算日数与 p 变化）：
             # 报告必须重写，不能静默停在旧数字。
             with patch.object(use_cases, "review_snapshot", return_value=advanced):
-                self.assertIsNotNone(use_cases.auto_review(path=target))
+                self.assertIsNotNone(
+                    use_cases.auto_review(path=target, conclusions_path=conclusions)
+                )
             self.assertIn("| T+1 | 13 | 0 |", target.read_text(encoding="utf-8"))
+            # 结算推进后 §1.1 的数字也必须跟着走，不能只更新报告。
+            self.assertIn("| 已结算交易日 | 13 | 13 | 13 |", conclusions.read_text(encoding="utf-8"))
+
+    def test_auto_review_advances_conclusions_to_next_close(self):
+        """模拟 12-08 收盘：live_days=21 时报告与 §1.1 必须同步前移（评审 P1#2）。"""
+        banners = [self._banner(h, p=0.5) for h in use_cases.REVIEW_HORIZONS]
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "review.md"
+            conclusions = Path(tmp) / "conclusions.md"
+            conclusions.write_text(self._conclusions_doc(20, 20), encoding="utf-8")
+
+            r20 = use_cases.review(
+                use_cases.sample_split(self._batches(live_days=20)),
+                banners,
+                as_of="2026-12-07",
+            )
+            r21 = use_cases.review(
+                use_cases.sample_split(self._batches(live_days=21)),
+                banners,
+                as_of="2026-12-08",
+            )
+            with patch.object(use_cases, "review_snapshot", return_value=r20):
+                self.assertIsNotNone(
+                    use_cases.auto_review(path=target, conclusions_path=conclusions)
+                )
+            before = conclusions.read_text(encoding="utf-8")
+            self.assertIn("live_days=20", before)
+
+            with patch.object(use_cases, "review_snapshot", return_value=r21):
+                self.assertIsNotNone(
+                    use_cases.auto_review(path=target, conclusions_path=conclusions)
+                )
+            after = conclusions.read_text(encoding="utf-8")
+            self.assertIn("live_days=21", after)
+            self.assertIn("实盘交易日 21/20", after)
+            self.assertNotIn("复核门槛未达", after)
+            # §2 与其他章节不能被 §1.1 的覆写吞掉。
+            self.assertIn("## 2. PIT 因子 IC", after)
+            self.assertIn("旧内容必须保留。", after)
+
 
 
 DOC_CONCLUSIONS = ROOT / "docs" / "AStockAgent_research_conclusions_v1.3.md"

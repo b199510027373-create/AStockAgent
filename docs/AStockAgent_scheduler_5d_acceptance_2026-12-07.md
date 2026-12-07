@@ -137,30 +137,35 @@ python -m astock.jobs --heartbeat
 
 | 命令 | 结果 |
 | --- | --- |
-| `.venv\Scripts\python.exe -m pytest tests/test_scheduler_ledger.py -q` | 24 passed |
-| `.venv\Scripts\python.exe -m pytest tests/test_research_semantics.py -q` | 126 passed（含本轮新增“达标分支结论行带 20/20 进度”断言） |
-| `.venv\Scripts\python.exe -m pytest tests -q` | 1265 passed, 3 skipped, 52 subtests passed |
+| `.venv\Scripts\python.exe -m pytest tests/test_scheduler_ledger.py -q` | 25 passed |
+| `.venv\Scripts\python.exe -m pytest tests/test_research_semantics.py -q` | 127 passed（新增达标分支前缀、§1.1 同步与 live_days=21 次日模拟断言） |
+| `.venv\Scripts\python.exe -m pytest tests -q` | 1267 passed, 3 skipped, 52 subtests passed |
 | `.venv\Scripts\python.exe -m mypy astock app.py` | Success: no issues found in 47 source files |
 | `.venv\Scripts\python.exe -m ruff check astock tests` | All checks passed! |
 | `.venv\Scripts\python.exe -m compileall -q astock app.py` | exit 0 |
 | `python -m astock.jobs --report 5` | exit 0，5/5 success（§2） |
 | `python -m astock.jobs --heartbeat` | exit 0，ok=true，streak=0（§2） |
 
-本轮为验收复验：未改调度/行情运行时代码；唯一代码改动是 `astock/use_cases.py` 的复核报告达标分支文案补上“实盘交易日 N/20”，并把 `docs/AStockAgent_research_conclusions_v1.3.md` §1.1 与 `docs/AStockAgent_live_sample_review.md` 刷新到 20/20 快照——起因是 12-07 收盘批次首次触发 `auto_review` 门槛，旧 §1.1 停留在 19/20，`LiveSampleReviewSyncTests` 按设计报红。上述测试用于确认验收基线代码的回归状态。
+本轮为验收复验；评审返工新增 `astock/scheduler.py` 的 attempt-start/失败 traceback 日志，以及 `astock/use_cases.py` 的 §1.1 自动同步（`conclusions_section`/`write_conclusions`）并补达标分支“实盘交易日 N/20”前缀；12-07 已用 `--research-review --force` 重新生成报告与 §1.1。上述测试确认验收基线代码与返工改动均无回归。
 
 ## 9. 验收结论
 
 | 验收标准 | 结果 | 证据 |
 | --- | --- | --- |
 | 连续 5 个交易日 close job 全部 success，无 EventFrame 空 code 失败 | ✅ | §2 报告 5/5；§7.3 全日志 0 命中 |
-| 每天 attempts/heartbeat 记录完整，失败可定位到 run_id | ✅（12-04 首败见 §7.2 缺口） | §3 jobs 表 + 62 条心跳；12-02 失败逐条可查，成功 run_id 可定位 |
+| 每天 attempts/heartbeat 记录完整，失败可定位到 run_id | ⚠️ 部分通过 | §3 jobs 表 + 62 条心跳；12-02 失败逐条可查、成功 run_id 可定位；12-04 attempts=2 但首败无 run_id/日志 → 跟进项 `plan-20261207-008`（已补 attempt-start 日志与回归测试） |
 | 第 5 日 `python -m astock.jobs --report 5` 输出 5/5 success | ✅ | exit 0，`all_success=true`，`passed=5/5` |
 | 若中途失败，记录原因并从下个交易日重新起算 | ✅（12-02 在补偿窗口内自愈，无需重起算） | §7.1 12 次失败 + 22:45 成功 |
 
 ## 10. 剩余风险
 
-1. **12-04 首败无痕迹**：attempts=2 但无失败输出/run_id，建议在计划任务失败分支补 stderr 落盘，避免同类问题不可追溯。
+1. **12-04 首败无痕迹（部分缓解）**：attempts=2 但首败无失败输出/run_id；`astock/scheduler.py` 已补「调度尝试开始」与带 attempt 的失败 traceback（`test_run_once_logs_attempt_start_and_failure`），之后同类失败会落 `scheduler.log`；历史 12-04 行无法回填，遗留事项由跟进项 `plan-20261207-008` 跟踪（同时查明 12-05 force 重跑未落 runs 行的原因）。
 2. **12-02 依赖外部 provider 恢复**：若 Tushare 故障超过补偿窗口（23:00），该日将 stale 并从下一交易日起算；本轮未触发。
 3. **日志编码混杂**：`scheduler_task.log` 同时含 GBK 与 UTF-8 段落（历史遗留），新增输出为 UTF-8；解析工具需用 `errors=replace`，否则中文行会乱码。
 4. **报告 JSON 不含 run_id/证据链摘要**：`--report 5` 仅输出 jobs 字段，证据链核验需另查 DB（本复盘已手工核对）。如需长期自动化，可扩展报告字段。
-5. **达标后结论页会每日漂移**：`auto_review` 在门槛达标后每个收盘批次都会随结算推进重写 `docs/AStockAgent_live_sample_review.md`，而 `docs/AStockAgent_research_conclusions_v1.3.md` §1.1 是静态快照；本轮已按 20/20 刷新一次，但下个交易日结算推进后 `LiveSampleReviewSyncTests` 会再次报红。后续需把 §1.1 刷新纳入自动流程，或把该测试改为只校验可自动生成的字段。
+5. **达标后结论页漂移（已修复）**：`auto_review` 现在用同一 `ResearchReview` 同步刷新 `docs/AStockAgent_live_sample_review.md` 与 `docs/AStockAgent_research_conclusions_v1.3.md` §1.1（含 marker、台账表、逐 horizon 表与判读）；两者都最新才幂等返回。12-07 已重新生成，下个交易日结算推进后两处会一起前移（`test_auto_review_advances_conclusions_to_next_close` 覆盖 live_days=21 次日模拟）。
+
+## 11. 变更记录（评审返工）
+
+- `rev-20261207-001`（第 1 轮，request_changes，P1×2 + P2×3）：P1#1 AC2 证据缺口 → AC2 标「部分通过」+ 跟进项 `plan-20261207-008`，`astock/scheduler.py` 补 pre-run attempt 日志与失败 traceback；P1#2 §1.1 漂移 → `auto_review` 与 CLI 均同步生成 §1.1（`conclusions_section`/`write_conclusions`），12-07 重新生成两文档；P2#3 §4 引用改为 `AStockAgent_live_sample_review.md` §4；P2#4 §8 断言措辞修正；P2#5 达标分支补 `实盘交易日 30/20` 断言。
+- 新增测试：`test_scheduler_ledger.py::test_run_once_logs_attempt_start_and_failure`；`test_research_semantics.py::test_auto_review_advances_conclusions_to_next_close`、`_conclusions_doc` fixture、CLI 同步断言，以及 auto_review 两个既有用例的 §1.1 同步断言。
