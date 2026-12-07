@@ -1,0 +1,175 @@
+{
+  "id": "ho-20261207-006",
+  "role": "developer",
+  "kind": "update",
+  "planItemId": "plan-20261201-001",
+  "threadId": null,
+  "sessionId": "",
+  "title": "最新改动后的 5 个实盘交易日复验（空值修复 + 数据缓存 + 证据链）",
+  "summary": "返工经 rev-20261207-002 第 2 轮复核通过（approve，0 P0/P1）并合并：PR #77 merge commit 83e9c04 进入 main。5 条评审问题闭环：AC2 部分通过+跟进项 plan-20261207-008（scheduler 补 attempt-start/失败 traceback，测试覆盖）；§1.1 由同一 ResearchReview 与报告同步生成，CLI/调度器同入口，12-07 重新生成；§4 引用、§8 措辞、达标分支 30/20 断言均修正。验收文档 §9 更新，plan-20261201-001 置 done。CI：test/png-export 全 success；本地全量 1267 passed/3 skipped/52 subtests、mypy 47 files 0 错、ruff/compileall 通过。",
+  "requirements": [
+    {
+      "id": "AC1",
+      "text": "连续 5 个交易日 close job 全部 success，无 EventFrame 空 code 失败",
+      "source": "plan-20261201-001 验收标准"
+    },
+    {
+      "id": "AC2",
+      "text": "每天 attempts/heartbeat 记录完整，失败可定位到 run_id（本轮标部分通过，跟进 plan-20261207-008）",
+      "source": "plan-20261201-001 验收标准 + rev-20261207-001 第 1 条"
+    },
+    {
+      "id": "AC3",
+      "text": "第 5 日 python -m astock.jobs --report 5 输出 5/5 success",
+      "source": "plan-20261201-001 验收标准"
+    },
+    {
+      "id": "AC4",
+      "text": "若中途失败，记录原因并从下个交易日重新起算",
+      "source": "plan-20261201-001 验收标准"
+    },
+    {
+      "id": "R1",
+      "text": "REV-001 P1#1：AC2 缺口 → 部分通过 + 跟进项 + attempt 日志与回归测试",
+      "source": "rev-20261207-001 iss-mxdd7lc3-c0d797"
+    },
+    {
+      "id": "R2",
+      "text": "REV-001 P1#2：auto_review 同步 §1.1 + live_days=21 模拟测试",
+      "source": "rev-20261207-001 iss-mxdd7nyl-723687"
+    },
+    {
+      "id": "R3",
+      "text": "REV-001 P2#3：§4 引用指向 live sample review 报告",
+      "source": "rev-20261207-001 iss-mxdd7qaf-1ddc69"
+    },
+    {
+      "id": "R4",
+      "text": "REV-001 P2#4：§8 断言措辞修正",
+      "source": "rev-20261207-001 iss-mxdd7sfs-158293"
+    },
+    {
+      "id": "R5",
+      "text": "REV-001 P2#5：达标分支 30/20 前缀断言",
+      "source": "rev-20261207-001 iss-mxdd7uj9-525af1"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/scheduler.py",
+      "summary": "pre-run「调度尝试开始」+ 失败分支 attempt=N traceback",
+      "commit": "4586ea2"
+    },
+    {
+      "path": "astock/use_cases.py",
+      "summary": "§1.1 与报告同源生成（conclusions_section/write_conclusions）；auto_review 同步两产物",
+      "commit": "4586ea2"
+    },
+    {
+      "path": "astock/jobs.py",
+      "summary": "--research-review 同步写 §1.1",
+      "commit": "4586ea2"
+    },
+    {
+      "path": "tests/test_scheduler_ledger.py",
+      "summary": "新增首败可追溯回归测试",
+      "commit": "4586ea2"
+    },
+    {
+      "path": "tests/test_research_semantics.py",
+      "summary": "§1.1 同步/次日模拟/CLI 同步/30-20 前缀断言",
+      "commit": "4586ea2"
+    },
+    {
+      "path": "docs/AStockAgent_research_conclusions_v1.3.md",
+      "summary": "§1.1 重新生成为 20/20 快照",
+      "commit": "4586ea2"
+    },
+    {
+      "path": "docs/AStockAgent_scheduler_5d_acceptance_2026-12-07.md",
+      "summary": "AC2 部分通过+跟进项；风险 1/5 更新；§11 变更记录",
+      "commit": "4586ea2"
+    },
+    {
+      "path": ".devloop/plan/items/plan-20261207-008.json",
+      "summary": "12-04 首败缺口跟进计划项",
+      "commit": "4586ea2"
+    },
+    {
+      "path": ".devloop/reviews/rev-20261207-002",
+      "summary": "第 2 轮复核通过记录（approve）",
+      "commit": "58f0a1e"
+    }
+  ],
+  "tests": [
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest tests -q",
+      "result": "1267 passed, 3 skipped, 52 subtests passed",
+      "passed": true,
+      "evidence": "1267 passed, 3 skipped, 52 subtests passed in 278.85s"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest tests/test_research_semantics.py -q",
+      "result": "127 passed",
+      "passed": true,
+      "evidence": "127 passed in 47.28s"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest tests/test_scheduler_ledger.py -q",
+      "result": "25 passed",
+      "passed": true,
+      "evidence": "25 passed in 6.71s"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m mypy astock app.py",
+      "result": "Success",
+      "passed": true,
+      "evidence": "Success: no issues found in 47 source files"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m ruff check astock tests",
+      "result": "All checks passed!",
+      "passed": true,
+      "evidence": "All checks passed!"
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m compileall -q astock app.py",
+      "result": "exit 0",
+      "passed": true,
+      "evidence": "exit 0"
+    },
+    {
+      "command": "gh pr checks 77 (head 3a41acc)",
+      "result": "CI pass",
+      "passed": true,
+      "evidence": "test success, png-export success"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "无额外权限",
+      "reason": "PR #77 由本会话创建，GitHub CLI 已登录；合并与推送均在既有权限内",
+      "status": "granted"
+    }
+  ],
+  "delivery": {
+    "branch": "main",
+    "commit": "83e9c04",
+    "pr": "#77",
+    "ci": "PR #77: test success, png-export success (head 3a41acc)",
+    "merge": "已合并到 main（merge commit 83e9c04，PR #77）",
+    "status": "merged"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261207-004",
+  "next": "plan-20261201-001 已置 done（HEAD main=83e9c04）。后续：跟进项 plan-20261207-008（12-04 首败可追溯性、12-05 force 重跑未落 runs 行）按 2026-12-14 开始；12-08 起每日收盘后 auto_review 会继续同步报告与 §1.1，LiveSampleReviewSyncTests 持续守护。",
+  "createdAt": "2026-12-07T15:15:33.586Z",
+  "markdownPath": ".devloop/handoffs/ho-20261207-005.md"
+}
