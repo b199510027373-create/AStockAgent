@@ -1,0 +1,85 @@
+{
+  "id": "ho-20261208-003",
+  "role": "developer",
+  "kind": "update",
+  "planItemId": "plan-20261207-008",
+  "threadId": null,
+  "sessionId": "",
+  "title": "12-04 首败可追溯性缺口跟进（attempts=2 无失败 run 记录）",
+  "summary": "相对 ho-20261208-002 的修改痕迹：无代码改动；仅将交付分支 fix/plan-20261207-008-traceability（981446a）推送到 origin 并确认远端 head 一致，补充交付状态与「未开 PR」的原因（base 选择问题）。10 个交易日观察仍未完成。",
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "12-04 起所有调度失败 attempt 均能在 scheduler.log 找到 attempt=N + traceback，无需 Task Scheduler 历史",
+      "source": "plan-20261207-008 acceptance #1"
+    },
+    {
+      "id": "R2",
+      "text": "查清 12-05 force 重跑为何未落 runs 行（backfill 或运行时修复），并给出结论",
+      "source": "plan-20261207-008 acceptance #2"
+    },
+    {
+      "id": "R3",
+      "text": "连续 10 个交易日 close job 复核无同类不可追溯事件",
+      "source": "plan-20261207-008 acceptance #3"
+    },
+    {
+      "id": "R4",
+      "text": "本跟进项负责确认原因并在后续版本修复，非本迭代范围，避免运行时代码回归面扩大",
+      "source": "plan-20261207-008 description"
+    }
+  ],
+  "changes": [
+    {
+      "path": ".devloop/handoffs/ho-20261208-002.json",
+      "summary": "初始开发交接（根因、改动、测试、观察期与结论）。",
+      "commit": "981446a"
+    },
+    {
+      "path": ".devloop/handoffs/ho-20261208-002.md",
+      "summary": "初始开发交接 Markdown 版本。",
+      "commit": "981446a"
+    }
+  ],
+  "tests": [
+    {
+      "command": "（无新增测试；代码与 ho-20261208-002 相同，commit 981446a 仅新增交接文档）",
+      "result": "不适用",
+      "passed": true,
+      "evidence": "981446a 只包含 .devloop/handoffs/ho-20261208-002.{json,md} 两个文件。"
+    },
+    {
+      "command": "gh api repos/b199510027373-create/AStockAgent/branches/fix/plan-20261207-008-traceability --jq .commit.sha",
+      "result": "981446a4f62891f08db617770f9b458f7a4272c8",
+      "passed": true,
+      "evidence": "远端 head 与本地 HEAD 均为 981446a4f62891f08db617770f9b458f7a4272c8。"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "10 个交易日观察窗口（2026-12-08～12-19）",
+      "reason": "需逐日收盘后运行 audit --since 2026-12-08；本次无法完成。",
+      "status": "needed"
+    }
+  ],
+  "delivery": {
+    "branch": "fix/plan-20261207-008-traceability",
+    "commit": "981446a",
+    "pr": "未创建；分支已 push，可评审后再决定 base（main 与本分支相差 14 个既有提交，直接以 main 为 base 会带入 release/product-docs 提交）",
+    "ci": "未运行（未开 PR）",
+    "merge": "未合并",
+    "status": "branch-ready"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261208-002",
+  "next": "reviewer 拉取 fix/plan-20261207-008-traceability（981446a）复核；确认无代码增量后决定 PR base 或直接合并；12-08 收盘后开始逐日 audit。",
+  "createdAt": "2026-12-07T17:49:10.280Z",
+  "markdownPath": ".devloop/handoffs/ho-20261208-003.md"
+}
