@@ -1,0 +1,104 @@
+{
+  "schema": "astock-product-facts/v1",
+  "captured_at": "2026-12-07T16:46",
+  "as_of": "2026-12-07",
+  "app_url": "http://127.0.0.1:7861",
+  "ledger": {
+    "runs": 83,
+    "live_runs": 48,
+    "backfill_runs": 35,
+    "live_trade_dates": 20,
+    "items": 408,
+    "evidence": 1070,
+    "tracking": 855,
+    "settled": {
+      "T+1": 265,
+      "T+5": 245,
+      "T+20": 190
+    }
+  },
+  "latest_recommendation": {
+    "run_id": "rec_20261207T164511_1f0fe7af",
+    "data_as_of": "2026-12-07",
+    "tradable_from": "2026-12-08",
+    "generated_at": "2026-12-07T16:46:19",
+    "source": "live",
+    "status": "success",
+    "top5": [
+      {
+        "rank": 1,
+        "code": "000858.SZ",
+        "name": "五粮液",
+        "composite": 88.7,
+        "technical": 98.7,
+        "event": 70.1
+      },
+      {
+        "rank": 2,
+        "code": "000333.SZ",
+        "name": "美的集团",
+        "composite": 82.9,
+        "technical": 92.5,
+        "event": 65.1
+      },
+      {
+        "rank": 3,
+        "code": "601318.SH",
+        "name": "中国平安",
+        "composite": 80.3,
+        "technical": 96.6,
+        "event": 50.0
+      },
+      {
+        "rank": 4,
+        "code": "688981.SH",
+        "name": "中芯国际",
+        "composite": 79.8,
+        "technical": 89.4,
+        "event": 62.0
+      },
+      {
+        "rank": 5,
+        "code": "000651.SZ",
+        "name": "格力电器",
+        "composite": 79.4,
+        "technical": 85.6,
+        "event": 67.9
+      }
+    ]
+  },
+  "ui": {
+    "t5_live_days": 14,
+    "t5_independent_windows": "≈3",
+    "t5_p_hidden": true,
+    "tracking_batches": 55,
+    "tracking_records": 275,
+    "tracking_live_records": 100,
+    "tracking_backfill_records": 175,
+    "nav_batches": 52,
+    "nav_trading_days": 65,
+    "nav_start": "2026-08-31",
+    "nav_end": "2026-12-07",
+    "top5_cum_return": "+8.33%",
+    "csi300_cum_return": "-12.45%",
+    "excess_pp": "+20.78pp"
+  },
+  "research": {
+    "live_trading_days": 20,
+    "gate": 20,
+    "t1_settled_days": 18,
+    "t1_excess": "+0.23pp",
+    "t1_p": 0.5301,
+    "t5_excess": "-0.15pp",
+    "t5_independent": 2.8,
+    "t20_excess": "+0.39pp",
+    "t20_independent": 1.0,
+    "t5_p": "hidden",
+    "t20_p": "hidden",
+    "report": "docs/AStockAgent_live_sample_review.md"
+  },
+  "universe": {
+    "stocks": 49,
+    "tabs": 13
+  }
+}
