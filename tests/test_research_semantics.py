@@ -2731,7 +2731,11 @@ class LiveSampleReviewTests(unittest.TestCase):
             self.assertEqual(result.split.backfill_days, 1)
             self.assertEqual(result.split.backfill_runs, 1)
             self.assertTrue(result.due)
-            self.assertIn("**已达到**", use_cases.report_markdown(result))
+            reached = use_cases.report_markdown(result)
+            self.assertIn("**已达到**", reached)
+            # 达标分支的结论行必须带上实盘交易日进度，否则读图者无法判断样本量。
+            self.assertIn("实盘交易日 2/2", reached)
+            self.assertNotIn("复核门槛未达", reached)
 
             # 同日重跑：run 数增加但交易日仍为 2，不得把样本量灌水。
             save("live-2-rerun", "2026-10-02", "live", ("600001.SH", "600002.SH", "600003.SH"))

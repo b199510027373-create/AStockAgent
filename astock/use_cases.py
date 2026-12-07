@@ -1001,8 +1001,14 @@ class ResearchReview:
                 "（同一天多次重跑只算一次），本轮不更新研究结论。"
             )
         if self.verdict == "significant":
-            return "BH 校正后仍有显著差异；需同时复核多重检验与样本独立性（见报告 §3）。"
-        return "样本达标后仍无显著 alpha，维持「alpha 仍未证明」。"
+            return (
+                f"实盘交易日 {self.split.live_days}/{self.gate}，"
+                "BH 校正后仍有显著差异；需同时复核多重检验与样本独立性（见报告 §3）。"
+            )
+        return (
+            f"实盘交易日 {self.split.live_days}/{self.gate}，"
+            "样本达标后仍无显著 alpha，维持「alpha 仍未证明」。"
+        )
 
 
 def review(
