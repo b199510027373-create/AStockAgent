@@ -14,8 +14,9 @@
 | 截图 | 24 张真实运行截图在 `deliverables/screenshots/`，README 表格逐张链接 | `git ls-files deliverables/screenshots` |
 | 工作区密钥 | 无 | `python tools/check_public_release.py` |
 | 工作区个人路径 | 已替换为 `<repo>` / `<home>` / `<private>` | `python tools/sanitize_local_paths.py --check` |
-| 历史敏感路径 | 314 条（Edge 配置 283 / parquet 7 / `.tmp_*` 等 24），需重写 | `python tools/clean_git_history.py --verify` |
-| CI 门禁 | 每次 push / PR 跑发布扫描 | `.github/workflows/ci.yml` 的 `Public release scan` 步骤 |
+| 历史敏感路径 | 可推送历史（branches/tags）**0 条**；本地 stash 另有 314 条（不会被 push，但不要打包外传） | `python tools/clean_git_history.py --verify` |
+| 浏览器凭据轮换 | **待 owner 执行**：历史里有 Edge `Login Data` / `Vpn Tokens` / `EdgePushStorageWithConnectTokenAndKey/*`，重写历史不撤销已泄露的 Cookie/token | 本清单 §8 |
+| CI 门禁 | 每次 push / PR 跑发布扫描 + 路径脱敏检查 | `.github/workflows/ci.yml` 的 `Public release scan` 步骤 |
 
 ## 1. 发布前必须跑的三条命令
 
@@ -44,8 +45,9 @@
 .\.venv\Scripts\python.exe tools\sanitize_local_paths.py --check    # CI 用：还有命中就退出 1
 ```
 
-唯一保留原样的是 `.devloop/project.json` 的 `root`：DevLoop 工具链用它定位工作区，
-写成占位符会让下次会话找不到仓库。该文件只含本机仓库根路径，不含用户名以外的隐私。
+唯一需要本机重建的是 `.devloop/project.json` 的 `root`：DevLoop 工具链用它定位工作区。
+该文件现已写入 `.gitignore`、不再跟踪（`git rm --cached .devloop/project.json`），
+公开仓库里不会出现本机绝对路径；脱敏脚本不再对任何文件开「保留原样」后门。
 
 ## 3. 历史清理（可复现）
 
@@ -58,8 +60,15 @@
   `.thesis_compose_out*`（排版中间产物）；
 - 文件名：`*.log`、`*.tmp`、`*.parquet`、`*.db-journal`、`.tmp_*`、`.env`、`env.env`。
 
-2026-12-08 实测：历史共 2491 个路径，命中 314 条（`.screenshot-profile/*` 153、
-`.screenshot-profile2/*` 130、`.thesis_compose_out/*` 8、parquet 7、`.tmp_*` 与日志 16）。
+2026-12-08 实测：分支/标签历史共 2074 个路径、**0 条敏感**（`.screenshot-profile*`
+从未进入任何 branch/tag）；本地 `refs/stash` 里有 2074 个路径、**314 条敏感**
+（`.screenshot-profile/*` 153、`.screenshot-profile2/*` 130、`.thesis_compose_out/*` 8、
+parquet 7、`.tmp_*` 与日志 16）。stash 不会被 `git push --all` 推送，但它是本地 WIP
+（`stash@{0}` 疑似其他并发会话），本清单不擅自 drop，交由 owner 决定去留。
+
+> 历史结论修正：此前用 `git log --all`（会把 `refs/stash` 算进去）得到「314 条需重写」，
+> 误把本地 stash 当成了公开历史。按 `--branches --tags HEAD` 复验，GitHub 上已推送的
+> 历史是干净的，**不需要**对公开仓库执行 filter-branch / force-push。
 
 ### 3.2 执行步骤
 
@@ -77,30 +86,39 @@
 .\.venv\Scripts\python.exe tools\clean_git_history.py --verify
 ```
 
-脚本内部等价于：
+脚本内部等价于（pathspec 全部加引号，避免 `*.log` 被 shell 在根目录展开；通配项用
+`:(glob)**/` 覆盖任意深度；只重写本地 `--branches --tags`，不改 `refs/remotes/*`）：
 
 ```powershell
 git bundle create .git-history-backup/history-<时间戳>.bundle --all
+git bundle verify .git-history-backup/history-<时间戳>.bundle
 $env:FILTER_BRANCH_SQUELCH_WARNING = '1'
 git filter-branch -f --index-filter `
-  "git rm -r --cached --ignore-unmatch -- .screenshot-profile .screenshot-profile2 .thesis_compose_out* *.log *.tmp *.parquet *.db-journal .tmp_* .env env.env" `
-  --prune-empty --tag-name-filter cat -- --all
+  "git rm -r --cached --ignore-unmatch -- '.screenshot-profile' '.screenshot-profile2' '.thesis_compose_out*' ':(glob)**/*.log' ':(glob)**/*.tmp' ':(glob)**/*.parquet' ':(glob)**/*.db-journal' ':(glob)**/.tmp_*' '.env' 'env.env'" `
+  --prune-empty --tag-name-filter cat -- --branches --tags
 git for-each-ref --format="%(refname)" refs/original/ | ForEach-Object { git update-ref -d $_ }
 git reflog expire --expire=now --all
 git gc --prune=now
 ```
 
+`.git-history-backup/` 已加入 `.gitignore`：bundle 里就是待清除的旧 refs，绝不能被提交。
+
 ### 3.3 推送与分支影响（**需要人工确认**）
 
-历史重写会改变所有 commit hash，必须强推：
+先看 §3.1 的结论：可推送历史目前是干净的，**不需要**为了公开而重写。以下步骤只在两种
+情况下执行：(a) 将来发现敏感文件确实进了 branch/tag；(b) owner 决定连本地 stash 一起
+清理并重建。历史重写会改变所有 commit hash，必须强推：
 
 ```powershell
+git fetch --prune origin
 git push --force-with-lease origin --all
 git push --force-with-lease origin --tags
 ```
 
-- 重写时本仓库只有 PR #75 一个开放 PR，分支 `feat/plan-20261128-001-product-docs` 会被改写，
-  PR 会自动更新；**其他人的 fork / 本地克隆必须重新 clone 或 rebase**。
+- 先 `git fetch --prune`：脚本只重写本地分支/标签，`refs/remotes/origin/*` 仍是旧提交；
+  不 fetch 的话 `--force-with-lease` 会拿旧 remote-tracking 当基准而 stale 失败。
+- 当前开放 PR 是 **#78**（分支 `chore/plan-20261201-002-public-release`），会被一并改写并
+  自动更新；**其他人的 fork / 本地克隆必须重新 clone 或 rebase**。
 - 远端还有约 40 个历史分支，`--all` 会一并改写；不想改的分支应先删除或单独处理。
 - 回滚方式：`git clone .git-history-backup/history-<时间戳>.bundle AStockAgent-restored`。
 
@@ -129,9 +147,12 @@ gh repo view b199510027373-create/AStockAgent --json description,repositoryTopic
 
 ## 6. 残留风险与已知取舍
 
-- **GitHub 缓存对象**：force-push 后旧 commit 在 GitHub 上仍可能通过直接 URL 访问，直到
-  其 GC 或缓存过期；真正的补救是轮换曾经泄露的凭据（本次历史里没有 `.env`/token，只有
-  浏览器配置与日志，风险限于个人信息而非密钥）。
+- **GitHub 缓存对象**：若真的 force-push，旧 commit 在 GitHub 上仍可能通过直接 URL 访问，
+  直到其 GC 或缓存过期。本次**可推送历史里没有** `.env`/API token，也没有
+  `.screenshot-profile*`；但本地 `refs/stash` 含 Edge 的 `Login Data`、`Vpn Tokens`、
+  `EdgePushStorageWithConnectTokenAndKey/*`——这些是浏览器 Cookie / VPN 令牌，
+  **不能**当作「无凭据」处理；补救的第一顺位是 owner 轮换/退出相关会话（见 §8），
+  并决定是否 `git stash drop`。
 - **Fork 与镜像**：无法回收他人 fork 中的旧历史。
 - **MIT 许可证是默认选择**：由开发会话按「公开研究项目」惯例选定，若 owner 需要 Apache-2.0
   或私有条款需在合并前改 `LICENSE` 并同步 README。
@@ -139,3 +160,18 @@ gh repo view b199510027373-create/AStockAgent --json description,repositoryTopic
   `tools/check_public_release.py` 对 `.devloop/` 里的个人路径只记 warning，密钥仍是 error。
 - **未跟踪文件**：`data/app_capture_*.log`、`.tmp_*.py` 等本机临时文件不在 `git ls-files`
   里，脚本不会处理，也不会被提交（已由 `.gitignore` 与人工确认双重兜底）。
+
+## 8. 浏览器凭据轮换（owner 手动，不能由脚本代劳）
+
+历史里的 `.screenshot-profile/`、`.screenshot-profile2/` 是 Edge 用户配置目录，包含
+`Login Data`（保存的网站密码）、`Vpn Tokens`、`EdgePushStorageWithConnectTokenAndKey/*`
+（推送服务 token）。它们目前出现在**本地 stash**（不是 GitHub 历史，但可能随本机备份/
+迁移外泄）。仓库已 Public，这些对象应按「已泄露」处理：
+
+1. 在 Edge 设置里退出/吊销所有已登录会话，修改重要站点密码；
+2. 在 Microsoft 账户安全中心吊销设备与 VPN/推送凭据，重新登录生成新 token；
+3. 若曾在该浏览器登录过 DeepSeek / Tushare / GitHub，按 §5 的密钥轮换流程更新；
+4. 完成后把「已轮换日期 + 操作人」补到 §0 表格，本清单才算闭环。
+
+> 注意：轮换与历史重写是两件独立的事。先轮换（立即降低损失），再重写（减少继续扩散）；
+> 只做重写而不轮换，等于把泄露的 token 换了个 commit 继续公开。

@@ -2,14 +2,17 @@
 
 用法::
 
-    .venv\\Scripts\\python.exe deliverables/collect_facts.py
+    .venv\\Scripts\\python.exe deliverables/collect_facts.py            # 默认写 product_facts_<今天>.json
+    .venv\\Scripts\\python.exe deliverables/collect_facts.py --output x.json
 
-输出 ``deliverables/product_facts_20261201.json``。界面类数字（跟踪页净值、横幅样本）
-来自 2026-12-01 19:5x 的真实界面截图，与 SQLite 计数分开标注，避免混用。
+输出文件名默认带当天日期；校验器 ``check_doc_consistency.py`` 用
+``latest_facts_path()`` 读**最新**的 ``product_facts_*.json``，因此「重采 → 校验」
+始终针对同一份文件，不会出现采集成功但校验旧文件的假阳性。
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import sqlite3
 from datetime import datetime
@@ -17,10 +20,30 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = ROOT / "data" / "astock.db"
-OUT = ROOT / "deliverables" / "product_facts_20261201.json"
 
 
-def main() -> int:
+def default_output(root: Path = ROOT) -> Path:
+    """本次采集的默认输出路径：``deliverables/product_facts_<YYYYMMDD>.json``。"""
+
+    return root / "deliverables" / f"product_facts_{datetime.now():%Y%m%d}.json"
+
+
+def latest_facts_path(root: Path = ROOT) -> Path:
+    """返回 ``deliverables/`` 下最新的 ``product_facts_*.json``（按文件名日期排序）。"""
+
+    candidates = sorted((root / "deliverables").glob("product_facts_*.json"))
+    if not candidates:
+        raise FileNotFoundError(f"{root / 'deliverables'} 下没有 product_facts_*.json")
+    return candidates[-1]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="汇总产品事实到 product_facts_<日期>.json")
+    parser.add_argument("--output", type=Path, default=default_output(), help="输出文件路径")
+    args = parser.parse_args(argv)
+    out = args.output.expanduser()
+    if not out.is_absolute():
+        out = (ROOT / out).resolve()
     con = sqlite3.connect(DB)
     cur = con.cursor()
 
@@ -108,8 +131,10 @@ def main() -> int:
         },
         "universe": {"stocks": 49, "tabs": 13},
     }
-    OUT.write_text(json.dumps(facts, ensure_ascii=False, indent=2), encoding="utf-8")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(facts, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(facts, ensure_ascii=False, indent=2))
+    print(f"\n已写入 {out}")
     return 0
 
 

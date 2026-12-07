@@ -116,6 +116,18 @@ RULES: tuple[Rule, ...] = (
         value_group=1,
     ),
     Rule(
+        "secret.assignment-unquoted",
+        "疑似密钥明文赋值（未加引号）",
+        # 文档与 .env 里更常见的是 `password=<字面量>` 这种不带引号的写法。
+        # 排除函数调用（get_token()）、属性访问（os.environ.X）与 URL 查询参数
+        # （tree?token=...），避免把代码/链接当密钥。
+        re.compile(
+            r"(?i)(?<![?&])\b(?:api[_-]?key|apikey|secret|password|passwd|access[_-]?token|auth[_-]?token|token)"
+            r"\s*[:=]\s*([A-Za-z0-9_\-]{8,})(?![A-Za-z0-9_\-(\[.])"
+        ),
+        value_group=1,
+    ),
+    Rule(
         "path.windows-profile",
         "个人 Windows 用户目录",
         re.compile(r"(?i)(?<![A-Za-z0-9])[A-Z]:[\\/]+Users[\\/]+([^\\/\s\"'`<>*]+)"),
@@ -125,7 +137,8 @@ RULES: tuple[Rule, ...] = (
     Rule(
         "path.posix-home",
         "个人 POSIX 家目录",
-        re.compile(r"/(?:home|Users)/([A-Za-z0-9_.\-]+)/"),
+        # 不要求末尾斜杠：`/home/<user>` 这类同样算个人路径。
+        re.compile(r"(?<![\w.\-])/(?:home|Users)/([A-Za-z0-9._\-]+)(?=[/\s\"'`<>*]|$)"),
         value_group=1,
         journal_downgrade=True,
     ),
@@ -169,6 +182,15 @@ class ScanResult:
     @property
     def ok(self) -> bool:
         return not self.errors
+
+
+ENV_REFERENCE = re.compile(r"^[A-Z][A-Z0-9_]{7,}$")
+
+
+def is_env_reference(value: str) -> bool:
+    """``TOKEN = TUSHARE_TOKEN`` 这类「右边是常量/环境变量名」不是明文密钥。"""
+
+    return bool(ENV_REFERENCE.fullmatch(value.strip()))
 
 
 def is_placeholder(value: str) -> bool:
@@ -220,7 +242,7 @@ def scan_line(line: str, *, rel_path: str) -> list[Finding]:
                 if rule.id.startswith("path."):
                     if is_safe_path_segment(value):
                         continue
-                elif is_placeholder(value):
+                elif is_placeholder(value) or is_env_reference(value):
                     continue
             elif rule.is_secret and is_placeholder(match.group(0)):
                 # 没有捕获组的密钥规则（sk- 前缀）也要放过文档里的伪密钥。
@@ -336,6 +358,9 @@ def scan_repository(
     notes: list[str] = []
     if any(f.path.startswith(JOURNAL_PREFIX) for f in findings):
         notes.append(".devloop/ 里的个人路径按会话日志降级为 warning；密钥仍按 error 处理")
+    pdfs = [path for path in skipped if path.lower().endswith(".pdf")]
+    if pdfs:
+        notes.append(f"{len(pdfs)} 个 PDF 未做文本提取，需人工确认（示例：{', '.join(pdfs[:3])}）")
     return ScanResult(
         root=resolved,
         scanned=tuple(scanned),

@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,6 +21,9 @@ from tools import clean_git_history as history
 from tools import sanitize_local_paths as sanitizer
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "deliverables"))
+from check_doc_consistency import FACTS_PATH  # noqa: E402
+from collect_facts import default_output, latest_facts_path  # noqa: E402
 
 # 规则样例按片段拼装：用例要覆盖真实密钥/个人路径的形态，但仓库自身的发布扫描
 # 会把明文密钥与个人绝对路径记成 error。拼装后本文件不命中任何规则，CI 门禁才
@@ -27,8 +32,10 @@ FAKE_SK_LINE = "key = " + "sk-" + "a1B2c3D4e5F6g7H8i9J0k1L2"
 FAKE_PEM_LINE = "-----BEGIN " + "OPENSSH PRIVATE KEY-----"
 FAKE_TUSHARE_LINE = "TUSHARE_TOKEN=" + "0123456789abcdef" * 3
 FAKE_ASSIGN_LINE = 'api_key = "' + "abcdEFGH" + "12345678" + '"'
+FAKE_UNQUOTED_LINE = "password=" + "supersecret123"
 FAKE_WIN_REPO_LINE = "cd " + "C:" + "\\Users\\alice\\Documents\\AStockAgent" + " && ls"
 FAKE_POSIX_HOME_LINE = "cat " + "/home/" + "alice/project/app.py"
+FAKE_POSIX_BARE_HOME = "cd " + "/Users/" + "alice"
 
 
 class ScanRulesTests(unittest.TestCase):
@@ -41,8 +48,10 @@ class ScanRulesTests(unittest.TestCase):
             (FAKE_PEM_LINE, "secret.private-key"),
             (FAKE_TUSHARE_LINE, "secret.tushare-token"),
             (FAKE_ASSIGN_LINE, "secret.assignment"),
+            (FAKE_UNQUOTED_LINE, "secret.assignment-unquoted"),
             (FAKE_WIN_REPO_LINE, "path.windows-profile"),
             (FAKE_POSIX_HOME_LINE, "path.posix-home"),
+            (FAKE_POSIX_BARE_HOME, "path.posix-home"),
         ]
         for line, rule_id in cases:
             with self.subTest(rule=rule_id):
@@ -54,6 +63,12 @@ class ScanRulesTests(unittest.TestCase):
             'api_key = "your_api_key_here"',
             "TUSHARE_TOKEN=<token>",
             'password = "changeme"',
+            "password=changeme",
+            "token = get_token()",
+            "password = os.environ[\"ASTOCK_PASSWORD\"]",
+            "TOKEN = TUSHARE_TOKEN",
+            "api_key=DEEPSEEK_API_KEY",
+            "http://127.0.0.1:1234/tree?token=codex-local",
             "sk-your_key_here_1234567890",
             "C:\\Users\\<user>\\Documents\\AStockAgent\\app.py",
             "C:\\Users\\Public\\Documents\\AStockAgent",
@@ -146,6 +161,18 @@ class ScanRepositoryTests(unittest.TestCase):
         self.assertEqual(payload["errors"], 1)
         self.assertEqual(payload["findings"][0]["rule"], "secret.deepseek-key")
 
+    def test_pdf_files_are_listed_for_manual_review(self):
+        self._write("README.md", "hello\n")
+        pdf = self.root / "docs" / "report.pdf"
+        pdf.parent.mkdir(parents=True, exist_ok=True)
+        pdf.write_bytes(b"%PDF-1.4\n\x00\xff binary\n")
+        self._git("add", "-A")
+        self._git("commit", "-q", "-m", "init")
+
+        result = scanner.scan_repository(self.root)
+        self.assertTrue(result.ok)
+        self.assertTrue(any("PDF 未做文本提取" in note for note in result.notes), result.notes)
+
 
 class SanitizeTests(unittest.TestCase):
     def test_replacements(self):
@@ -171,13 +198,42 @@ class SanitizeTests(unittest.TestCase):
         self.assertEqual(count, 0)
         self.assertEqual(text, "<repo>/app.py 与 <home> 与 <private>")
 
-    def test_devloop_project_json_is_protected(self):
-        self.assertTrue(sanitizer._is_skipped(".devloop/project.json"))
-        self.assertFalse(sanitizer._is_skipped(".devloop/plan/items/x.json"))
+    def test_devloop_project_json_is_sanitized(self):
+        # project.json 现在由 .gitignore 排除、本机重建；若历史上已被跟踪，脱敏脚本
+        # 必须照常改写它，而不是以「保护」名义放行（评审 P1：原实现直接跳过）。
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".devloop").mkdir()
+            project = root / ".devloop" / "project.json"
+            project.write_text(
+                json.dumps({"root": "C:" + "\\Users\\alice\\Documents\\AStockAgent"}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            subprocess.run(["git", "init", "-q"], cwd=str(root), check=True)
+            subprocess.run(["git", "add", "-A"], cwd=str(root), check=True)
+
+            changes = sanitizer.collect_changes(root)
+            self.assertEqual([change.path for change in changes], [".devloop/project.json"])
+            self.assertEqual(sanitizer.apply_changes(root, changes), [])
+            self.assertIn("<repo>", project.read_text(encoding="utf-8"))
+            self.assertNotIn("alice", project.read_text(encoding="utf-8"))
 
     def test_validate_reports_broken_json(self):
         change = sanitizer.FileChange(path="x.json", replacements=1, before="{}", after="{bad")
         self.assertEqual(len(sanitizer.validate([change])), 1)
+
+    def test_broken_json_is_not_written(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "docs").mkdir()
+            bad = root / "docs" / "bad.json"
+            original = '{"path": C:' + "\\Users\\alice\\Documents\\AStockAgent}\n"
+            bad.write_text(original, encoding="utf-8")
+            subprocess.run(["git", "init", "-q"], cwd=str(root), check=True)
+            subprocess.run(["git", "add", "-A"], cwd=str(root), check=True)
+
+            self.assertEqual(sanitizer.main(["--root", str(root), "--apply"]), 1)
+            self.assertEqual(bad.read_text(encoding="utf-8"), original)
 
     def test_placeholder_usernames_are_left_alone(self):
         # 文档与夹具里的占位符不是泄漏，改写它们只会让 --check 反复报红。
@@ -205,6 +261,23 @@ class SanitizeTests(unittest.TestCase):
             self.assertEqual(sanitizer.main(["--root", str(root), "--apply"]), 0)
             self.assertIn("<repo>", target.read_text(encoding="utf-8"))
             self.assertEqual(sanitizer.main(["--root", str(root), "--check"]), 0)
+
+    def test_apply_fails_when_paths_remain(self):
+        # 规则覆盖不到的个人路径（这里是 POSIX 家目录）改写后仍残留，--apply 必须以
+        # 退出码 1 结束，而不是只打 warning（评审 P1：原实现残留仍返回 0）。
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "docs").mkdir()
+            rewritten = root / "docs" / "windows.md"
+            rewritten.write_text("cd " + "C:" + "\\Users\\alice\\Documents\\AStockAgent" + "\n", encoding="utf-8")
+            leftover = root / "docs" / "posix.md"
+            leftover.write_text("cd " + "/home/" + "alice/project\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q"], cwd=str(root), check=True)
+            subprocess.run(["git", "add", "-A"], cwd=str(root), check=True)
+
+            self.assertEqual(sanitizer.main(["--root", str(root), "--apply"]), 1)
+            self.assertIn("<repo>", rewritten.read_text(encoding="utf-8"))
+            self.assertEqual(sanitizer.main(["--root", str(root), "--check"]), 1)
 
 
 class HistoryCleanerTests(unittest.TestCase):
@@ -250,6 +323,10 @@ class HistoryCleanerTests(unittest.TestCase):
             profile.mkdir(parents=True)
             (profile / "Login Data").write_text("cookies\n", encoding="utf-8")
             (root / "run.log").write_text("trace\n", encoding="utf-8")
+            # 嵌套在子目录里的日志：过滤命令若把 *.log 交给 shell 展开，只会命中根目录，
+            # 这里必须一起清掉（评审 P2：pathspec 被 sh 展开后漏掉嵌套文件）。
+            (root / "cache").mkdir()
+            (root / "cache" / "run.log").write_text("nested\n", encoding="utf-8")
             git("add", "-A")
             git("commit", "-q", "-m", "sensitive")
 
@@ -263,13 +340,115 @@ class HistoryCleanerTests(unittest.TestCase):
 
             bundle = history.create_backup(root)
             self.assertTrue(bundle.exists())
+            git("bundle", "verify", str(bundle))
             self.assertEqual(history.apply_cleanup(root, dry_run=False), 0)
 
             after = history.verify_history(root)
             self.assertTrue(after.ok, after.sensitive)
             self.assertNotIn(".screenshot-profile/Default/Login Data", history.list_history_paths(root))
+            self.assertNotIn("cache/run.log", history.list_history_paths(root))
             self.assertIn("app.py", history.list_history_paths(root))
             self.assertTrue((root / "app.py").exists())
+
+    def test_rewrite_only_local_branches_and_force_push_works(self):
+        # filter-branch 若用 --all 会改写 refs/remotes/origin/*，随后的
+        # --force-with-lease 会因 lease 基准过期被远端拒绝。这里用真实 bare 远端复现：
+        # 重写后本地 refs/remotes 应保持旧值，push --force-with-lease 成功。
+        if shutil.which("git") is None:  # pragma: no cover
+            self.skipTest("git 不可用")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            origin = tmp_path / "origin.git"
+            root = tmp_path / "repo"
+            subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+            subprocess.run(["git", "init", "-q", "--initial-branch=main", str(root)], check=True)
+            env = {
+                "GIT_AUTHOR_NAME": "dev",
+                "GIT_AUTHOR_EMAIL": "dev@example.com",
+                "GIT_COMMITTER_NAME": "dev",
+                "GIT_COMMITTER_EMAIL": "dev@example.com",
+            }
+
+            def git(*args: str) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    ["git", *args],
+                    cwd=str(root),
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    env={**os.environ, **env},
+                )
+
+            git("config", "core.autocrlf", "false")
+            (root / "app.py").write_text("print('ok')\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "safe")
+            git("remote", "add", "origin", str(origin))
+            git("push", "-q", "-u", "origin", "main")
+
+            (root / "run.log").write_text("trace\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "sensitive")
+            git("push", "-q", "origin", "main")
+            old_remote = git("rev-parse", "refs/remotes/origin/main").stdout.strip()
+
+            self.assertEqual(history.apply_cleanup(root, dry_run=False), 0)
+            self.assertEqual(git("rev-parse", "refs/remotes/origin/main").stdout.strip(), old_remote)
+            git("push", "-q", "--force-with-lease", "origin", "--all")
+
+            clone = tmp_path / "clone"
+            subprocess.run(["git", "clone", "-q", "--branch", "main", str(origin), str(clone)], check=True)
+            self.assertTrue(history.verify_history(clone).ok)
+
+    def test_backup_and_project_file_are_gitignored(self):
+        if shutil.which("git") is None:  # pragma: no cover
+            self.skipTest("git 不可用")
+        for path in (".git-history-backup/repo.bundle", ".devloop/project.json"):
+            with self.subTest(path=path):
+                completed = subprocess.run(
+                    ["git", "check-ignore", "-q", path],
+                    cwd=str(ROOT),
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(completed.returncode, 0, f"{path} 未被 .gitignore 忽略")
+
+    def test_stash_sensitive_is_reported_without_blocking(self):
+        # stash 不会被 git push --all 推送，因此不阻断「可推送历史」判定；
+        # 但必须显式报告，否则等于把本地 314 条藏起来（评审 P0 的证据纠正）。
+        if shutil.which("git") is None:  # pragma: no cover
+            self.skipTest("git 不可用")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = {
+                "GIT_AUTHOR_NAME": "dev",
+                "GIT_AUTHOR_EMAIL": "dev@example.com",
+                "GIT_COMMITTER_NAME": "dev",
+                "GIT_COMMITTER_EMAIL": "dev@example.com",
+            }
+
+            def git(*args: str) -> None:
+                subprocess.run(
+                    ["git", *args],
+                    cwd=str(root),
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    env={**os.environ, **env},
+                )
+
+            git("init", "-q")
+            git("config", "core.autocrlf", "false")
+            (root / "app.py").write_text("print('ok')\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "init")
+            (root / "run.log").write_text("trace\n", encoding="utf-8")
+            git("add", "-A")
+            git("stash", "push", "-q", "-m", "wip")
+
+            report = history.verify_history(root)
+            self.assertTrue(report.ok)
+            self.assertEqual(report.stash_sensitive, ("run.log",))
 
     def test_dirty_worktree_blocks_apply(self):
         if shutil.which("git") is None:  # pragma: no cover
@@ -314,6 +493,34 @@ class ReleaseArtifactTests(unittest.TestCase):
         text = doc.read_text(encoding="utf-8")
         for keyword in ("check_public_release", "clean_git_history", "force-push", "不回写"):
             self.assertIn(keyword, text)
+
+    def test_checklist_reflects_current_facts(self):
+        text = (ROOT / "docs" / "AStockAgent_public_release_checklist.md").read_text(encoding="utf-8")
+        self.assertIn("314 条", text)
+        self.assertIn("24 张", text)
+        self.assertIn("#78", text)
+        self.assertIn("0 条", text)
+        self.assertIn("stash", text)
+        # 旧版曾在这里写「没有 token」，与 314 条含浏览器 Cookie/登录数据的扫描结果矛盾。
+        self.assertNotIn("没有 token", text)
+
+    def test_readme_links_every_screenshot(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        linked = set(re.findall(r"deliverables/screenshots/([A-Za-z0-9_.\-]+\.png)", readme))
+        files = {
+            path.name
+            for path in (ROOT / "deliverables" / "screenshots").glob("*.png")
+            if not path.name.startswith("_figure_")
+        }
+        self.assertEqual(linked, files)
+
+    def test_facts_source_is_the_latest_file(self):
+        self.assertEqual(FACTS_PATH.resolve(), latest_facts_path(ROOT).resolve())
+        self.assertRegex(default_output(ROOT).name, r"^product_facts_\d{8}\.json$")
+
+    def test_ci_runs_sanitizer_too(self):
+        workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("tools/sanitize_local_paths.py --check", workflow)
 
 
 if __name__ == "__main__":

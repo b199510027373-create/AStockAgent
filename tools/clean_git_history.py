@@ -15,17 +15,23 @@
 
 安全设计
 --------
-* ``--verify`` 只读：用 ``git log --all --diff-filter=A --name-only`` 枚举历史里出现
-  过的所有路径，按规则分类并打印；命中则以退出码 1 结束。
+* ``--verify`` 只读：用 ``git log --branches --tags HEAD --diff-filter=A --name-only``
+  枚举本地分支/标签历史里出现过的所有路径，按规则分类并打印；命中则以退出码 1 结束。
+  不用 ``--all``：``--all`` 会把 ``refs/remotes/*`` 也算进去，而远端跟踪分支在重写后
+  仍指向旧提交，会让复核永远失败（重写只作用于本地 branches/tags）。
 * ``--apply`` 先检查工作区是否干净（脏工作区拒绝执行，除非 ``--allow-dirty``），
   再用 ``git bundle create`` 把全部 refs 备份到 ``.git-history-backup/``，备份失败
-  立即中止。备份目录在 ``.gitignore`` 里，不进仓库。
+  立即中止；备份完成后执行 ``git bundle verify`` 自检。备份目录已在 ``.gitignore`` 里。
 * 重写本身用 ``git filter-branch --index-filter``（本机 git 没有 filter-repo，
-  pip 安装受镜像限制），``FILTER_BRANCH_SQUELCH_WARNING=1`` 抑制告警。
+  pip 安装受镜像限制），``FILTER_BRANCH_SQUELCH_WARNING=1`` 抑制告警。pathspec 逐项
+  用 ``shlex.quote`` 引号包裹，避免 ``--index-filter`` 的 ``/bin/sh`` 先把 ``*.log``
+  展开成仓库根文件、漏掉嵌套日志。
+* 重写范围是 ``--branches --tags``（**不改** ``refs/remotes/*``），因此随后
+  ``git push --force-with-lease origin --all`` 的 lease 仍能匹配远端旧值。
 * 重写后删除 ``refs/original``、清 reflog、``git gc --prune=now``，最后自动复跑
   ``--verify``；仍然命中则报告失败，便于排查规则遗漏。
 * 推送需要 ``git push --force-with-lease --all`` 与 ``--tags``，本脚本**不会**自动推送：
-  强推会影响开放 PR 与其他分支，必须由人确认后执行。
+  强推会影响开放 PR 与其他分支，必须由人确认后执行（先 ``git fetch --prune``）。
 
 注意：重写历史会改变所有 commit hash。已推送的仓库需要 force push，GitHub 上的
 旧对象在缓存到期前仍可能通过 URL 访问（见发布检查清单的残留风险一节）。
@@ -36,6 +42,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -62,15 +69,17 @@ SENSITIVE_GLOBS: tuple[str, ...] = (
     "env.env",
 )
 # 传给 git filter-branch 的 pathspec（覆盖上面两类）。
+# 通配项用 :(glob)**/ 前缀：git 的默认 pathspec 里 ``*`` 不跨目录，``*.log`` 只能
+# 命中根目录；``:(glob)**/*.log`` 才能覆盖任意深度的日志（评审 P2：cache/run.log）。
 FILTER_PATHSPECS: tuple[str, ...] = (
     ".screenshot-profile",
     ".screenshot-profile2",
     ".thesis_compose_out*",
-    "*.log",
-    "*.tmp",
-    "*.parquet",
-    "*.db-journal",
-    ".tmp_*",
+    ":(glob)**/*.log",
+    ":(glob)**/*.tmp",
+    ":(glob)**/*.parquet",
+    ":(glob)**/*.db-journal",
+    ":(glob)**/.tmp_*",
     ".env",
     "env.env",
 )
@@ -78,10 +87,16 @@ FILTER_PATHSPECS: tuple[str, ...] = (
 
 @dataclass(frozen=True)
 class HistoryReport:
-    """历史扫描结果。"""
+    """历史扫描结果。
+
+    ``sensitive`` 只统计会被 push 的本地分支/标签；``stash_sensitive`` 是本地 stash
+    （``refs/stash``）里的敏感路径——stash 不会被 ``git push --all`` 推送，但若直接在
+    该机器上打包/迁移仓库仍会带出去，所以报告里必须显式提示，而不是静默忽略。
+    """
 
     total_paths: int
     sensitive: tuple[str, ...]
+    stash_sensitive: tuple[str, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -118,15 +133,21 @@ def list_history_paths(root: Path) -> list[str]:
     completed = _run_git(
         root,
         "log",
-        "--all",
+        "--branches",
+        "--tags",
+        "HEAD",
         "--diff-filter=A",
         "--pretty=format:",
         "--name-only",
         "-z",
     )
+    return _parse_paths(completed.stdout)
+
+
+def _parse_paths(output: str) -> list[str]:
     seen: set[str] = set()
     ordered: list[str] = []
-    for raw in completed.stdout.split("\x00"):
+    for raw in output.split("\x00"):
         path = raw.strip("\r\n")
         if not path or path in seen:
             continue
@@ -135,12 +156,36 @@ def list_history_paths(root: Path) -> list[str]:
     return ordered
 
 
+def list_stash_paths(root: Path) -> list[str]:
+    """枚举本地 stash 里被新增过的路径；没有 stash 时返回空列表。"""
+
+    exists = _run_git(root, "rev-parse", "--verify", "-q", "refs/stash", check=False)
+    if exists.returncode != 0:
+        return []
+    completed = _run_git(
+        root,
+        "log",
+        "stash",
+        "--diff-filter=A",
+        "--pretty=format:",
+        "--name-only",
+        "-z",
+        check=False,
+    )
+    return _parse_paths(completed.stdout)
+
+
 def verify_history(root: Path) -> HistoryReport:
-    """扫描历史，返回敏感路径清单。"""
+    """扫描分支/标签历史与本地 stash，返回敏感路径清单。"""
 
     paths = list_history_paths(root)
     sensitive = tuple(path for path in paths if is_sensitive(path))
-    return HistoryReport(total_paths=len(paths), sensitive=sensitive)
+    stash_sensitive = tuple(path for path in list_stash_paths(root) if is_sensitive(path))
+    return HistoryReport(
+        total_paths=len(paths),
+        sensitive=sensitive,
+        stash_sensitive=stash_sensitive,
+    )
 
 
 def _summarize_sensitive(sensitive: tuple[str, ...], *, limit: int = 20) -> list[str]:
@@ -163,14 +208,24 @@ def worktree_is_clean(root: Path) -> tuple[bool, str]:
     return not status, status
 
 
+def _index_filter_command() -> str:
+    """构造 ``--index-filter`` 命令：pathspec 逐项加引号，避免被 sh 提前展开。"""
+
+    quoted = " ".join(shlex.quote(path) for path in FILTER_PATHSPECS)
+    return f"git rm -r --cached --ignore-unmatch -- {quoted}"
+
+
 def create_backup(root: Path) -> Path:
-    """把全部 refs 打包成 bundle 备份。"""
+    """把全部 refs 打包成 bundle 备份，并用 ``git bundle verify`` 自检。"""
 
     backup_dir = root / BACKUP_DIR
     backup_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
     target = backup_dir / f"history-{stamp}.bundle"
     _run_git(root, "bundle", "create", str(target), "--all")
+    verify = _run_git(root, "bundle", "verify", str(target), check=False)
+    if verify.returncode != 0:
+        raise RuntimeError(f"备份 bundle 校验失败：\n{verify.stdout}\n{verify.stderr}")
     return target
 
 
@@ -182,12 +237,13 @@ def _filter_branch(root: Path) -> None:
         "filter-branch",
         "-f",
         "--index-filter",
-        "git rm -r --cached --ignore-unmatch -- " + " ".join(FILTER_PATHSPECS),
+        _index_filter_command(),
         "--prune-empty",
         "--tag-name-filter",
         "cat",
         "--",
-        "--all",
+        "--branches",
+        "--tags",
     ]
     completed = subprocess.run(
         cmd,
@@ -215,6 +271,17 @@ def _drop_original_refs(root: Path) -> None:
     _run_git(root, "gc", "--prune=now", "--quiet", check=False)
 
 
+def _print_stash_note(report: HistoryReport) -> None:
+    if not report.stash_sensitive:
+        return
+    print(
+        f"NOTE: 本地 stash 里还有 {len(report.stash_sensitive)} 条敏感路径"
+        "（stash 不会被 git push --all 推送；确认无用后 git stash drop，或迁到私有仓库）"
+    )
+    for line in _summarize_sensitive(report.stash_sensitive):
+        print(line)
+
+
 def apply_cleanup(root: Path, *, dry_run: bool) -> int:
     """执行（或演练）历史重写。"""
 
@@ -222,22 +289,29 @@ def apply_cleanup(root: Path, *, dry_run: bool) -> int:
     print(f"历史路径: {report.total_paths}；敏感路径: {len(report.sensitive)}")
     for line in _summarize_sensitive(report.sensitive):
         print(line)
+    _print_stash_note(report)
     if report.ok:
         print("OK: 历史里没有敏感路径，无需重写")
         return 0
     if dry_run:
         print("dry-run：未重写；确认备份可用后去掉 --dry-run")
-        print("重写命令: git filter-branch -f --index-filter "
-              f"\"git rm -r --cached --ignore-unmatch -- {' '.join(FILTER_PATHSPECS)}\" "
-              "--prune-empty --tag-name-filter cat -- --all")
+        print(
+            '重写命令: git filter-branch -f --index-filter "'
+            + _index_filter_command()
+            + '" --prune-empty --tag-name-filter cat -- --branches --tags'
+        )
         return 0
 
     if shutil.which("git") is None:  # pragma: no cover - 依赖环境
         print("ERROR: 找不到 git", file=sys.stderr)
         return 1
 
-    backup = create_backup(root)
-    print(f"备份完成: {backup}")
+    try:
+        backup = create_backup(root)
+    except RuntimeError as exc:
+        print(f"ERROR: 备份失败，未重写：{exc}", file=sys.stderr)
+        return 1
+    print(f"备份完成（已 verify）: {backup}")
 
     try:
         _filter_branch(root)
@@ -255,7 +329,10 @@ def apply_cleanup(root: Path, *, dry_run: bool) -> int:
         print("ERROR: 重写后仍有敏感路径，请补充规则后重跑", file=sys.stderr)
         return 1
     print("OK: 历史已清理")
-    print("下一步（人工确认后执行）：git push --force-with-lease origin --all && git push --force-with-lease origin --tags")
+    print(
+        "下一步（人工确认后执行）：git fetch --prune origin && "
+        "git push --force-with-lease origin --all && git push --force-with-lease origin --tags"
+    )
     return 0
 
 
@@ -290,6 +367,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"历史路径: {report.total_paths}；敏感路径: {len(report.sensitive)}")
     for line in _summarize_sensitive(report.sensitive):
         print(line)
+    _print_stash_note(report)
     if report.ok:
         print("OK: 历史里没有敏感路径")
         return 0

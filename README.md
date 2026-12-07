@@ -33,11 +33,15 @@ A 股研究助手（本地优先）：Gradio + Tushare + SQLite 台账。把「�
 | [05_recommendation_evidence.png](deliverables/screenshots/05_recommendation_evidence.png) | 证据链（公告/研报/新闻/政策） |
 | [06_export.png](deliverables/screenshots/06_export.png) | CSV/JSON 下载与单批简报导出 |
 | [07_multiperiod.png](deliverables/screenshots/07_multiperiod.png) | 多周期 K 线（3 年、前复权、725 根日线） |
+| [07_multiperiod_header.png](deliverables/screenshots/07_multiperiod_header.png) | 多周期抬头：股票切换与周期按钮（日/周/月/季/分钟） |
 | [08_tracking.png](deliverables/screenshots/08_tracking.png) | 推荐跟踪：52 批 / 65 交易日，Top5 累计 +8.33% vs 沪深300 -12.45%（+20.78pp，区间拼接，非 alpha 证据） |
 | [09_portfolio.png](deliverables/screenshots/09_portfolio.png) | 组合分析：3 只持仓健康度 6.0/10，集中度 40%/前两大 75%，AI 列 5 条风险 |
 | [10_briefing.png](deliverables/screenshots/10_briefing.png) | 简报：49 只技术面速览表 + 横向对比 + 数据事实小结 |
 | [11_watchlist.png](deliverables/screenshots/11_watchlist.png) | 自选池：49 只代码，增删回写 `stocks.csv` |
 | [12_ai_chat.png](deliverables/screenshots/12_ai_chat.png) | AI 对话：函数调用 trace（kline/indicator）+ K 线 + 结论 |
+| [13_optimize.png](deliverables/screenshots/13_optimize.png) | 参数寻优：MA 参数网格与样本内最优提示 |
+| [14_factor_ic.png](deliverables/screenshots/14_factor_ic.png) | 因子 IC：批量中性化后的 IC 序列与分位 |
+| [15_strategy_lab.png](deliverables/screenshots/15_strategy_lab.png) | 策略实验室：规则组合回测与结果对比 |
 | [16_backtest.png](deliverables/screenshots/16_backtest.png) | 回测：600519.SH MA5/20 三年 23 笔，累计 -24.85%、回撤 -36.01%、Alpha -12.08% |
 | [17_live_tracking_20d.png](deliverables/screenshots/17_live_tracking_20d.png) | 20 日实盘复盘：52 批 / 65 日，Top5 +8.33% vs 沪深300 -12.45%，超额 +20.78pp（区间拼接，非 alpha） |
 | [18_live_significance.png](deliverables/screenshots/18_live_significance.png) | 平均超额与显著性：T+1 Top2 +0.33% vs 其余 +0.07%（NW p=0.2756 / BH p=0.5604，不显著） |
@@ -63,7 +67,7 @@ A 股研究助手（本地优先）：Gradio + Tushare + SQLite 台账。把「�
 - 产品快照：[docs/AStockAgent_product_snapshot_v1.3.md](docs/AStockAgent_product_snapshot_v1.3.md)
 - 架构说明：[docs/AStockAgent_architecture_v1.3.md](docs/AStockAgent_architecture_v1.3.md)
 - 研究结论：[docs/AStockAgent_research_conclusions_v1.3.md](docs/AStockAgent_research_conclusions_v1.3.md)
-- 论文/产品事实源：[docs/thesis_product_fact_source_v1.json](docs/thesis_product_fact_source_v1.json)（论文口径） · [deliverables/product_facts_20261201.json](deliverables/product_facts_20261201.json)（产品口径，2026-12-01）
+- 论文/产品事实源：[docs/thesis_product_fact_source_v1.json](docs/thesis_product_fact_source_v1.json)（论文口径） · [deliverables/product_facts_20261207.json](deliverables/product_facts_20261207.json)（产品口径，2026-12-07）
 - PNG 导出运维：[docs/AStockAgent_png_export_ops.md](docs/AStockAgent_png_export_ops.md)
 - 仓库单一真源：[docs/AStockAgent_repo_source_of_truth.md](docs/AStockAgent_repo_source_of_truth.md)
 

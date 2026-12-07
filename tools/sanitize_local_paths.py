@@ -16,8 +16,10 @@
 * Windows 用户目录（``C:\\Users\\<name>``）→ ``<home>``
 * 本机私有资料目录（盘符 + 中文私有目录名）→ ``<private>``
 
-只处理 ``git ls-files`` 列出的文本文件；二进制、超长文件跳过。``--apply`` 之后会
-重新扫描一遍确认没有残留，并对改过的 ``.json`` 做一次解析校验，避免把配置写坏。
+只处理 ``git ls-files`` 列出的文本文件；二进制、超长文件跳过。``--apply`` 在写盘前
+先对改过的 ``.json`` 做解析校验（失败的文件不落盘），写完后用发布扫描器
+``check_public_release.scan_repository`` 复扫一遍，仍有个人路径或密钥则以退出码 1
+结束——「跳过 + warning」不再被允许，否则验收标准「仓库无个人绝对路径」无法成立。
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ try:  # pragma: no cover - 取决于调用方式
         DEFAULT_MAX_FILE_BYTES,
         list_tracked_files,
         read_text_file,
+        scan_repository,
     )
 except ModuleNotFoundError:  # pragma: no cover
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -43,6 +46,7 @@ except ModuleNotFoundError:  # pragma: no cover
         DEFAULT_MAX_FILE_BYTES,
         list_tracked_files,
         read_text_file,
+        scan_repository,
     )
 
 REPO_PLACEHOLDER = "<repo>"
@@ -78,9 +82,9 @@ PLACEHOLDER_USERNAMES: frozenset[str] = frozenset(
     {"<user>", "<name>", "<用户名>", "<某人>", "<user name>", "public", "you", "runner", "example", "test"}
 )
 
-# 这些路径保留原样：DevLoop 工具链用 project.json 的 root 定位工作区，
-# 占位符会让下次会话找不到仓库。
-SKIP_PATTERNS: tuple[str, ...] = (".devloop/project.json",)
+# 不设「保留原样」白名单：以前放过 ``.devloop/project.json`` 的 root，
+# 结果公开仓库里长期留着一个 Windows 用户名。该文件现在由 .gitignore 排除、
+# 由 DevLoop 在本机重建（见发布清单 §2），扫描范围因此只剩真正会发布的内容。
 
 
 @dataclass(frozen=True)
@@ -126,10 +130,6 @@ def sanitize_text(text: str) -> tuple[str, int]:
     return text, total
 
 
-def _is_skipped(rel_path: str) -> bool:
-    return any(rel_path == pattern or rel_path.startswith(pattern) for pattern in SKIP_PATTERNS)
-
-
 def scan_file(root: Path, rel_path: str, *, max_bytes: int = DEFAULT_MAX_FILE_BYTES) -> FileChange | None:
     """读取并计算单个文件的改写；无变化返回 None。"""
 
@@ -152,8 +152,6 @@ def collect_changes(
 
     changes: list[FileChange] = []
     for rel_path in list_tracked_files(root):
-        if _is_skipped(rel_path):
-            continue
         if not include_journal and rel_path.startswith(".devloop/"):
             continue
         change = scan_file(root, rel_path, max_bytes=max_bytes)
@@ -163,10 +161,20 @@ def collect_changes(
 
 
 def apply_changes(root: Path, changes: list[FileChange]) -> list[str]:
-    """写回文件，返回写失败的路径列表。"""
+    """写回文件，返回未写入/写失败的路径列表。
+
+    写盘前先校验 JSON：改写后的内容无法解析时保持原文件不变，避免「先写坏再报错」。
+    """
 
     failed: list[str] = []
     for change in changes:
+        if change.path.endswith(".json"):
+            try:
+                json.loads(change.after)
+            except json.JSONDecodeError as exc:
+                print(f"ERROR: {change.path} 改写后 JSON 非法，未写盘：{exc}", file=sys.stderr)
+                failed.append(change.path)
+                continue
         target = root / change.path
         try:
             target.write_text(change.after, encoding="utf-8", newline="")
@@ -214,15 +222,26 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
+    if args.check:
+        # 门禁模式同时看两件事：替换表能改的命中，以及替换表覆盖不到、但发布扫描器
+        # 能识别的个人路径（如 POSIX 家目录）。任一存在都不能算通过。
+        remaining = scan_repository(root)
+        if not changes and not remaining.errors:
+            print("OK: 未发现本机绝对路径")
+            return 0
+        if changes:
+            _print_changes(changes)
+        if remaining.errors:
+            for finding in remaining.errors:
+                print(f"  {finding.path}:{finding.line} {finding.rule_id}", file=sys.stderr)
+        print("ERROR: 发现本机绝对路径，请运行 python tools/sanitize_local_paths.py --apply", file=sys.stderr)
+        return 1
+
     if not changes:
         print("OK: 未发现本机绝对路径")
         return 0
 
     _print_changes(changes)
-
-    if args.check:
-        print("ERROR: 发现本机绝对路径，请运行 python tools/sanitize_local_paths.py --apply", file=sys.stderr)
-        return 1
 
     if not args.apply:
         print("dry-run：未写文件；确认后加 --apply")
@@ -233,12 +252,14 @@ def main(argv: list[str] | None = None) -> int:
     for problem in problems:
         print(f"ERROR: {problem}", file=sys.stderr)
 
-    # 写完后复扫，确认没有残留（例如被 SKIP_PATTERNS 排除的文件）。
-    remaining = collect_changes(root, max_bytes=args.max_file_bytes)
-    if remaining:
-        print("WARN: 仍有文件包含本机绝对路径：")
-        for change in remaining:
-            print(f"  {change.path}: {change.replacements} 处")
+    # 写完后用发布扫描器复扫：仍有个人路径/密钥说明规则没覆盖到（例如新写法），
+    # 必须失败而不是只提示。扫描器覆盖 sanitize 规则之外的形态（如 POSIX 家目录）。
+    remaining = scan_repository(root)
+    if remaining.errors:
+        print("ERROR: 仍有文件包含个人路径或密钥：", file=sys.stderr)
+        for finding in remaining.errors:
+            print(f"  {finding.path}:{finding.line} {finding.rule_id}", file=sys.stderr)
+        return 1
 
     if failed or problems:
         return 1

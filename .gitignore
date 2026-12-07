@@ -82,6 +82,12 @@ tests/smoke/agent_ui/.workdir/
 # 根目录清理归档：只留在本地，绝不提交。
 /_archive/
 
+# 历史清理备份：bundle 里含待清除的旧 refs（.screenshot-profile 等），绝不入库。
+.git-history-backup/
+
+# DevLoop 工作区文件：root 是本机绝对路径，由本机按 cwd 重建；公开仓库不保存。
+.devloop/project.json
+
 # DevLoop 草稿与历史归档：正式 handoff / review 记录仍在 .devloop/{handoffs,reviews}。
 /.devloop/drafts/
 /.devloop/handoffs/archive/

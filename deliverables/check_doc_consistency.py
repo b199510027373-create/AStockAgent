@@ -1,10 +1,11 @@
 """校验「GitHub 描述 / PDF / 面试教学」等材料是否共用同一事实源与数字。
 
-事实源：deliverables/product_facts_20261201.json
+事实源：``deliverables/product_facts_*.json`` 中**最新**的一份（由
+``collect_facts.py`` 的 ``latest_facts_path()`` 决定），因此重采后校验的是同一文件。
 比对对象：README.md、docs/AStockAgent_product_snapshot_v1.3.md、
           deliverables/AStockAgent_产品图文说明_v1.1.md、
           deliverables/AStockAgent_面试教学文档_v1.0.md、
-          deliverables/AStockAgent_产品图文说明_v1.1.pdf
+          deliverables/AStockAgent_产品图文说明_v1.4.pdf
 
 用法::
 
@@ -19,7 +20,14 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FACTS_PATH = ROOT / "deliverables" / "product_facts_20261207.json"
+
+try:  # 两种调用方式：脚本（sys.path[0]=deliverables）与测试 importlib 加载
+    from collect_facts import latest_facts_path
+except ModuleNotFoundError:  # pragma: no cover
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from collect_facts import latest_facts_path
+
+FACTS_PATH = latest_facts_path(ROOT)
 PDF_PATH = ROOT / "deliverables" / "AStockAgent_产品图文说明_v1.4.pdf"
 DOCS = [
     ROOT / "README.md",
@@ -72,6 +80,12 @@ def pdf_text() -> str:
 
 
 def main() -> int:
+    # Windows 控制台默认 GBK；测试与 CI 都按 UTF-8 读取子进程输出，这里显式统一，
+    # 避免「本机命令行看着正常、pytest 里解码失败」的环境差异。
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+
     facts = json.loads(FACTS_PATH.read_text(encoding="utf-8"))
     tokens = expected_tokens(facts)
 
