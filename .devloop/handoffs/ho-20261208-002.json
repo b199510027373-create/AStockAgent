@@ -1,0 +1,138 @@
+{
+  "id": "ho-20261208-002",
+  "role": "developer",
+  "kind": "initial",
+  "planItemId": "plan-20261207-008",
+  "threadId": null,
+  "sessionId": "",
+  "title": "12-04 首败可追溯性缺口跟进：根因、孤儿行修复与巡检工具",
+  "summary": "结论：12-05 20:24 的 force 重跑并非「未落 runs」，而是成功写入 run rec_20261205T202404_3ce2c8cb 后，被 12-05 20:26 的人工回滚删除了 runs 1 行与 tracking 15 行；回滚脚本漏删 items 5 / evidence 26，且未把 jobs.attempts 从 2 复原为 1。因此 12-04 根本不存在「首败」，attempts=2 是 12-05 手动重试计数。本次不改 scheduler 运行时（12-04 追溯机制已由 4586ea2 覆盖），新增 ledger 墓碑/孤儿行修复与只读巡检工具，已清理 live 孤儿行；目标测试 39 passed，全量 1291 passed / 2 个环境失败（clean HEAD 761d9cc 复现）。10 个交易日观察（12-08～12-19）尚未完成，需按延期处理。",
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "12-04 起所有调度失败 attempt 均能在 scheduler.log 找到 attempt=N + traceback，无需 Task Scheduler 历史",
+      "source": "plan-20261207-008 acceptance #1"
+    },
+    {
+      "id": "R2",
+      "text": "查清 12-05 force 重跑为何未落 runs 行（backfill 或运行时修复），并给出结论",
+      "source": "plan-20261207-008 acceptance #2"
+    },
+    {
+      "id": "R3",
+      "text": "连续 10 个交易日 close job 复核无同类不可追溯事件",
+      "source": "plan-20261207-008 acceptance #3"
+    },
+    {
+      "id": "R4",
+      "text": "本跟进项负责确认原因并在后续版本修复，非本迭代范围，避免运行时代码回归面扩大",
+      "source": "plan-20261207-008 description"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/ledger.py",
+      "summary": "新增 run_tombstones 表、find_orphans()、prune_orphans(dry_run=True 默认)，sync_json_dir() 跳过 tombstone run，防止已回滚批次被 JSON 重新导入。",
+      "commit": "cc7546c"
+    },
+    {
+      "path": "tools/dispatch_traceability.py",
+      "summary": "新增只读 audit（attempt 标记/失败 traceback/jobs.attempts 与日志缺口/孤儿行，退出码 0/1）与 prune（默认 dry-run，--yes 才删并写 tombstone，删除前 sqlite backup）。",
+      "commit": "cc7546c"
+    },
+    {
+      "path": "tests/test_dispatch_traceability.py",
+      "summary": "新增审计测试：真实日志块解析、缺失 traceback、attempt 缺口、孤儿行、--since 过滤。",
+      "commit": "cc7546c"
+    },
+    {
+      "path": "tests/test_scheduler_ledger.py",
+      "summary": "新增 OrphanRowRepairTests（计数/dry-run/真删写墓碑）；失败 attempt 用例末尾追加 traceability.audit 断言 attempt=N 与 traceback 可从日志定位。",
+      "commit": "cc7546c"
+    },
+    {
+      "path": "tests/test_backfill_ledger_contract.py",
+      "summary": "新增 tombstoned run 不被 sync_json_dir 重新导入的测试。",
+      "commit": "cc7546c"
+    },
+    {
+      "path": "docs/AStockAgent_dispatch_traceability_2026-12-08.md",
+      "summary": "结论文档：时间线、root cause、修复、验收对照、日常巡检命令、测试证据与未决项。",
+      "commit": "cc7546c"
+    },
+    {
+      "path": ".devloop/plan/items/plan-20261207-008.json",
+      "summary": "状态 doing→in_review，progress 80，links.test/links.doc 记录测试与报告。",
+      "commit": "cc7546c"
+    },
+    {
+      "path": ".devloop/worklog/2026-12.jsonl",
+      "summary": "记录本次开发工作单元与结论摘要。",
+      "commit": "cc7546c"
+    }
+  ],
+  "tests": [
+    {
+      "command": "pytest tests/test_scheduler_ledger.py tests/test_backfill_ledger_contract.py tests/test_dispatch_traceability.py -q -p _dsh_tmpfix -p no:cacheprovider",
+      "result": "39 passed（scheduler 27）",
+      "passed": true,
+      "evidence": "目标测试全绿，含新增 tombstone/prune/audit 用例。"
+    },
+    {
+      "command": "python -u -m pytest tests -q -m \"not png and not live\" --timeout=90 -p _dsh_tmpfix -p no:cacheprovider --basetemp=.pytest-tmp\\bt3",
+      "result": "2 failed, 1291 passed, 9 deselected, 70 subtests passed in 309.01s",
+      "passed": false,
+      "evidence": "两个失败均为环境问题且已在 clean HEAD 761d9cc 的独立 worktree 复现：test_product_docs_consistency.py 因 Windows GBK 控制台与 encoding=utf-8 冲突（设 PYTHONIOENCODING=utf-8 后通过）；test_public_release.py 因 git filter-branch 调 sh.exe 报 couldn't create signal pipe, Win32 error 5（本会话沙箱禁止命名管道）。二者与本次改动文件无交集。"
+    },
+    {
+      "command": "python -m ruff check astock/scheduler.py astock/jobs.py astock/ledger.py tools/dispatch_traceability.py tests/test_scheduler_ledger.py tests/test_backfill_ledger_contract.py tests/test_dispatch_traceability.py",
+      "result": "All checks passed!",
+      "passed": true,
+      "evidence": "改动文件 ruff 全绿。"
+    },
+    {
+      "command": "python -m mypy astock tools/dispatch_traceability.py",
+      "result": "Success: no issues found in 47 source files",
+      "passed": true,
+      "evidence": "astock 全包 + 新工具类型检查通过。"
+    },
+    {
+      "command": "python -m tools.dispatch_traceability audit --json",
+      "result": "ok=true, orphans=[], issues=[]（清理后）",
+      "passed": true,
+      "evidence": "清理前发现 rec_20261205T202404_3ce2c8cb 孤儿 items=5 evidence=26 tracking=0；prune --yes --backup data/astock.db.bak-orphans-20261208 后归零。"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "运行时数据修复（data/astock.db 孤儿行清理）",
+      "reason": "删除前已用 sqlite backup API 备份 data/astock.db.bak-orphans-20261208，操作已记录在 docs 与 worklog。",
+      "status": "granted"
+    },
+    {
+      "name": "10 个交易日观察窗口（2026-12-08～12-19）",
+      "reason": "需逐日收盘后运行 tools.dispatch_traceability audit --since 2026-12-08 并记录；无法在本次会话内完成，due=2026-12-14 与观察期冲突。",
+      "status": "needed"
+    }
+  ],
+  "delivery": {
+    "branch": "fix/plan-20261207-008-traceability",
+    "commit": "cc7546c",
+    "pr": "未创建（本地分支，基于 761d9cc，与 main 相差 14 个既有提交；待评审后决定合并/摘取）",
+    "ci": "未运行（无 PR）",
+    "merge": "未合并",
+    "status": "branch-ready"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": null,
+  "next": "1) reviewer 复核本轮结论与工具；重点确认「12-04 无首败」的取证链（ho-20261205-001 + DB 孤儿行 + 备份）。2) 12-08 16:40 收盘批次后运行 python -m tools.dispatch_traceability audit --since 2026-12-08，逐交易日记录，直到 12-19（10 个交易日）。3) 12-14 due 前若观察期未满，按「机制已交付、观察期顺延」复评或拆独立跟进项。4) 评审若要求 CI，推送分支并开 PR（注意 base 选择，避免带入 14 个既有提交）。",
+  "createdAt": "2026-12-07T17:48:21.113Z",
+  "markdownPath": ".devloop/handoffs/ho-20261208-002.md"
+}
