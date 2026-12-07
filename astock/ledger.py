@@ -91,6 +91,11 @@ CREATE TABLE IF NOT EXISTS tracking (
     computed_at TEXT,
     PRIMARY KEY (run_id, code, horizon)
 );
+CREATE TABLE IF NOT EXISTS run_tombstones (
+    run_id TEXT PRIMARY KEY,
+    reason TEXT,
+    created_at TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_runs_asof ON runs(data_as_of);
 CREATE INDEX IF NOT EXISTS idx_items_code ON items(code);
 CREATE INDEX IF NOT EXISTS idx_evidence_code ON evidence(code);
@@ -150,6 +155,21 @@ def _connect() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
     _migrate(conn)
+    return conn
+
+
+def _connect_readonly() -> sqlite3.Connection:
+    """只读连接：不建表、不迁移，供巡检/审计工具使用。
+
+    ``mode=ro`` 与 ``query_only`` 双保险：即便调用方误写 SQL 也会被 SQLite 拒绝，
+    保证 audit 对备份库/旧库不产生任何结构或数据副作用。
+    """
+    path = _db_path()
+    if not path.exists():
+        raise FileNotFoundError(f"ledger 不存在：{path}")
+    conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=10)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA query_only=ON")
     return conn
 
 
@@ -222,8 +242,8 @@ def _opt_float(value: Any) -> float | None:
 
 
 @contextmanager
-def _read():
-    conn = _connect()
+def _read(*, readonly: bool = False):
+    conn = _connect_readonly() if readonly else _connect()
     try:
         yield conn
     finally:
@@ -375,6 +395,7 @@ def list_jobs(
     status: str | None = None,
     slot: str | None = None,
     limit: int = 200,
+    readonly: bool = False,
 ) -> list[dict]:
     sql = "SELECT * FROM jobs"
     clauses: list[str] = []
@@ -391,7 +412,7 @@ def list_jobs(
         sql += " WHERE " + " AND ".join(clauses)
     sql += " ORDER BY trade_date DESC, slot DESC LIMIT ?"
     params.append(max(1, int(limit)))
-    with _read() as conn:
+    with _read(readonly=readonly) as conn:
         return [dict(row) for row in conn.execute(sql, params)]
 
 
@@ -596,6 +617,107 @@ def save_tracking(run_id: str, rows: list[dict]) -> None:
             )
 
 
+def _tombstoned_ids() -> set[str]:
+    with _read() as conn:
+        return {
+            str(row["run_id"])
+            for row in conn.execute("SELECT run_id FROM run_tombstones")
+        }
+
+
+_ORPHAN_SQL = """
+    SELECT run_id, SUM(items) AS items, SUM(evidence) AS evidence,
+           SUM(tracking) AS tracking
+      FROM (
+            SELECT run_id, 1 AS items, 0 AS evidence, 0 AS tracking FROM items
+            UNION ALL
+            SELECT run_id, 0 AS items, 1 AS evidence, 0 AS tracking FROM evidence
+            UNION ALL
+            SELECT run_id, 0 AS items, 0 AS evidence, 1 AS tracking FROM tracking
+      )
+     GROUP BY run_id
+    HAVING run_id NOT IN (SELECT run_id FROM runs)
+     ORDER BY run_id
+"""
+
+
+def _orphan_rows(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return conn.execute(_ORPHAN_SQL).fetchall()
+
+
+def find_orphans(*, readonly: bool = False) -> list[dict[str, Any]]:
+    """列出仍有 items/evidence/tracking 行、但 runs 表已无对应行的 run_id。
+
+    正常写入是同一事务（``save_run``），不会产生孤儿行；它们只会来自手工/脚本
+    回滚 runs 时漏删子表（2026-12-05 回滚 12-04 重复 run 即此情况）。
+    ``readonly=True`` 供 audit 使用，不建表/迁移，对备份库无副作用。
+    """
+    with _read(readonly=readonly) as conn:
+        rows = _orphan_rows(conn)
+    return [dict(row) for row in rows]
+
+
+def prune_orphans(
+    *,
+    dry_run: bool = True,
+    reason: str = "orphan rows pruned",
+) -> dict[str, Any]:
+    """清理孤儿行；默认 dry-run。真正删除时为 run_id 写 tombstone。
+
+    tombstone 让 ``sync_json_dir`` 不再从历史 JSON 把已回滚的批次重新导入——
+    2026-12-05 的 ``recommend_20261205_202422_3ce2c8cb.json`` 仍在磁盘上，没有
+    tombstone 时一次 ``python -m astock.ledger sync`` 就会复活同名重复 run。
+
+    竞态防护：孤儿判定与删除在同一写事务内完成，且 DELETE 再带
+    ``NOT EXISTS (runs.run_id = 子表.run_id)`` 保护。即使另一连接在判定后、
+    删除前用同一 run_id 调 ``save_run`` 写回明细，也不会被误删。
+    """
+    if dry_run:
+        rows = find_orphans(readonly=True)
+        return {
+            "dry_run": True,
+            "run_ids": [str(row["run_id"]) for row in rows],
+            "orphans": rows,
+            "deleted": {"items": 0, "evidence": 0, "tracking": 0},
+            "pruned": False,
+        }
+    report: dict[str, Any] = {
+        "dry_run": False,
+        "run_ids": [],
+        "orphans": [],
+        "deleted": {"items": 0, "evidence": 0, "tracking": 0},
+    }
+    created_at = datetime.now().isoformat(timespec="seconds")
+    with transaction() as conn:
+        rows = [dict(row) for row in _orphan_rows(conn)]
+        run_ids = [str(row["run_id"]) for row in rows]
+        report["run_ids"] = run_ids
+        report["orphans"] = rows
+        if not run_ids:
+            report["pruned"] = False
+            return report
+        placeholders = ",".join("?" for _ in run_ids)
+        for table in ("items", "evidence", "tracking"):
+            cursor = conn.execute(
+                f"""DELETE FROM {table}
+                     WHERE run_id IN ({placeholders})
+                       AND NOT EXISTS (
+                           SELECT 1 FROM runs r WHERE r.run_id = {table}.run_id
+                       )""",
+                run_ids,
+            )
+            report["deleted"][table] = cursor.rowcount
+        for run_id in run_ids:
+            conn.execute(
+                """INSERT OR REPLACE INTO run_tombstones (run_id, reason, created_at)
+                   SELECT ?,?,?
+                    WHERE NOT EXISTS (SELECT 1 FROM runs WHERE run_id=?)""",
+                (run_id, reason, created_at, run_id),
+            )
+    report["pruned"] = True
+    return report
+
+
 def sync_json_dir(path: Path | str | None = None) -> int:
     """One-shot import of existing recommendation JSON files.
 
@@ -603,11 +725,13 @@ def sync_json_dir(path: Path | str | None = None) -> int:
     （DATA-01）。旧文件没有该字段时不再补 ``legacy_*`` run_id 入账——那样会写入
     schema_version/tradable_from 为 NULL 的行，ledger 无法自证数据口径；残缺的 v2
     文件（缺 tradable_from/diagnostics、table/evidence 形状不对）同理拒在库外，
-    逐条告警后跳过，不影响其余文件迁移。
+    逐条告警后跳过，不影响其余文件迁移。tombstone 中的 run_id 视为已明确回滚，
+    即使 JSON 仍可解析也不重新入库。
     """
     folder = Path(path or REC_DIR)
     if not folder.exists():
         return 0
+    tombstoned = _tombstoned_ids()
     count = 0
     for file in sorted(folder.glob("recommend_*.json")):
         try:
@@ -625,6 +749,13 @@ def sync_json_dir(path: Path | str | None = None) -> int:
                 continue
             if not str(payload.get("run_id") or "").strip():
                 logger.warning("skip recommendation JSON without run_id: %s", file)
+                continue
+            if str(payload["run_id"]) in tombstoned:
+                logger.warning(
+                    "skip tombstoned recommendation JSON %s: %s",
+                    payload["run_id"],
+                    file,
+                )
                 continue
             # 完整契约校验：缺字段/形状不对的文件不能以 NULL 口径入库。
             payload = validate_recommendation_run(payload, source=str(file))

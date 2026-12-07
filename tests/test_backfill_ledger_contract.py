@@ -194,6 +194,27 @@ class SyncJsonDirTests(unittest.TestCase):
         self.assertEqual(run["data_as_of"], "2026-01-06")
         self.assertEqual(run["tradable_from"], "2026-01-07")
 
+    def test_tombstoned_run_is_not_reimported(self):
+        # 12-05 回滚的重复 run JSON 仍在 recommendations/ 下；tombstone 必须让
+        # 一次 ledger sync 不能把它重新写成 runs 行。
+        payload = _valid_payload(run_id="rec_rolled_back")
+        (self.rec_dir / "recommend_20260110_120000.json").write_text(
+            json.dumps(payload, ensure_ascii=False), encoding="utf-8"
+        )
+        with ledger.transaction() as conn:
+            conn.execute(
+                """INSERT INTO run_tombstones (run_id, reason, created_at)
+                   VALUES (?,?,?)""",
+                ("rec_rolled_back", "test rollback leftover", "2026-12-08T00:00:00"),
+            )
+
+        with self.assertLogs("astock.ledger", level="WARNING") as logs:
+            imported = ledger.sync_json_dir(self.rec_dir)
+
+        self.assertEqual(imported, 0)
+        self.assertIsNone(ledger.get_run("rec_rolled_back"))
+        self.assertTrue(any("tombstoned" in line for line in logs.output))
+
     def test_incomplete_v2_file_is_rejected_by_contract(self):
         payload = _valid_payload(run_id="rec_missing_tradable")
         del payload["tradable_from"]
