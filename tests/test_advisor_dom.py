@@ -54,7 +54,12 @@ class AdvisorPage:
         )
 
     def click(self, expression: str) -> None:
-        """expression 返回目标元素（会先滚动到视口中央再取坐标）。"""
+        """expression 返回目标元素（会先滚动到视口中央再取坐标）。
+
+        刷新后 Gradio 组件是异步挂载的：先等目标出现，避免 CI 上把
+        「还没渲染」误判成「不存在」（本地快、CI 慢会稳定复现）。
+        """
+        self.cdp.wait_for(f"!!({expression})", timeout=15)
         rect = self.cdp.eval(
             "(() => {"
             f"const el = {expression};"
