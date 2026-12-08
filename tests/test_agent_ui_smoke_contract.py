@@ -253,6 +253,24 @@ def test_nightly_workflow_is_scheduled_and_manual_only() -> None:
     )
 
 
+def test_nightly_runs_advisor_dom_regression() -> None:
+    """plan-20261209-002：六画布可见性/命令跳转必须有真实浏览器回归入口。"""
+    raw = _workflow(NIGHTLY)
+    steps = raw["jobs"]["advisor-dom-e2e"]["steps"]
+    runs = [str(step.get("run", "")) for step in steps]
+    assert any("tests/test_advisor_dom.py" in run and "-m ui" in run for run in runs), (
+        "nightly 需要运行 tests/test_advisor_dom.py -m ui"
+    )
+    uploads = [step for step in steps if "upload-artifact" in str(step.get("uses", ""))]
+    assert uploads, "DOM 回归失败时需要上传截图证据"
+    assert str(uploads[0].get("if", "")).strip().lower() == "always()", (
+        "证据上传必须用 if: always()"
+    )
+    assert uploads[0].get("with", {}).get("include-hidden-files") is True, (
+        "证据目录在 .workdir 下，必须显式包含隐藏文件"
+    )
+
+
 def test_nightly_installs_the_websocket_driver_dependency() -> None:
     assert CDP.is_file()
     assert "websocket" in CDP.read_text(encoding="utf-8"), "cdp.py 应使用 websocket-client"
