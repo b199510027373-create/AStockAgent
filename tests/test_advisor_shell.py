@@ -405,6 +405,32 @@ def test_open_command_object_prefills_target_and_runs_lookup(monkeypatch):
     assert len(calls) == 1
 
 
+def test_app_registers_prefill_and_lookup_on_command_submit():
+    """对象跳转必须是两条独立 submit 监听：预填→代码框，体检→md/plot/pattern（iss-mxf6bh5i）。"""
+    pytest.importorskip("gradio")
+    import app as app_module
+
+    assert app_module._RESEARCH_SINGLE, "单股面板未装配，命令面板对象跳转会静默失效"
+    shell = app_module._SHELL["shell"]
+    listeners = [
+        fn
+        for fn in app_module.app.fns.values()
+        if getattr(fn.fn, "__name__", "") in {"_prefill_command_object", "_open_command_object"}
+    ]
+    assert len(listeners) == 2, "command_box.submit 必须各挂一条预填与体检监听"
+
+    prefill = next(fn for fn in listeners if fn.fn.__name__ == "_prefill_command_object")
+    lookup = next(fn for fn in listeners if fn.fn.__name__ == "_open_command_object")
+
+    assert list(prefill.inputs) == [shell.command_box]
+    assert list(prefill.outputs) == [app_module._RESEARCH_SINGLE["code"]]
+    assert "submit" in {trigger for _block_id, trigger in prefill.targets}
+
+    assert list(lookup.inputs) == [shell.command_box]
+    assert list(lookup.outputs) == [app_module._RESEARCH_SINGLE[key] for key in ("md", "plot", "pattern")]
+    assert "submit" in {trigger for _block_id, trigger in lookup.targets}
+
+
 def test_callbacks_refresh_view_time_instead_of_build_time():
     """构建期 view_time 只用于首屏；切换工作区/命令跳转必须回填当前时刻（iss-mxf558st）。"""
     gr = pytest.importorskip("gradio")
