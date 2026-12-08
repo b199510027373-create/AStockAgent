@@ -139,23 +139,13 @@
 | `.\.venv\Scripts\python.exe -m ruff check tools/dispatch_traceability.py tests/test_dispatch_traceability.py astock/ledger.py` | All checks passed |
 | `.\.venv\Scripts\python.exe -m mypy astock tools/dispatch_traceability.py` | Success: no issues found in 47 source files |
 | `.\.venv\Scripts\python.exe -m tools.dispatch_traceability audit --since 2026-12-04 --until 2026-12-08 --json` | `ok=true`；attempt_markers 8、starts 4、failures 0、dangling 0、failed_without_failure 0、close_jobs 3、coverage missing 0、orphans 0 |
-
-
-全量 2 个失败均已在 clean HEAD（`761d9cc`，worktree `.pytest-tmp/head-check`）复现：
-
-- `tests/test_product_docs_consistency.py::test_product_materials_share_same_facts`：
-  Windows 控制台 GBK 与测试 `encoding="utf-8"` 冲突（`UnicodeDecodeError: 0xb8`）；
-  设 `PYTHONIOENCODING=utf-8` 后通过，clean HEAD 不设时同样失败。
-- `tests/test_public_release.py::HistoryCleanerTests::test_verify_apply_and_recheck`：
-  `git filter-branch` 调起 `sh.exe` 时报
-  `couldn't create signal pipe, Win32 error 5`（本会话沙箱不允许命名管道），
-  clean HEAD 同样失败。该测试只覆盖 `tools/clean_git_history.py`，与本次文件无交集。
-- 从仓库根直接 `pytest -q` 会因 `_archive/` 内不可读目录产生 74 个 collection error；
-  正确入口是 `pytest tests`。
+| `.\.venv\Scripts\python.exe -m pytest tests -q -m "not png and not live" --timeout=120 -p no:cacheprovider` | **1281 passed**, 9 deselected, 52 subtests passed, 331.25s（clean PR worktree `cf76762`+docs） |
 
 > 本机测试环境提示：Python 3.13 的 `tempfile.mkdtemp` 使用 `mkdir(0o700)`，在本会话
 > 沙箱 ACL 下新建目录不可写；本次通过临时插件（`.pytest-tmp/_dsh_tmpfix.py`，不入库）
-> 改用 0o777 并忽略清理错误。CI/Linux 不受影响。
+> 改用 0o777、把临时目录放回仓库内 `.tmp-tests` 并忽略清理错误。CI/Linux 不受影响。
+> 从仓库根直接 `pytest -q` 会因 `_archive/` 内不可读目录产生 collection error；
+> 正确入口是 `pytest tests`。
 
 ## 5. 未决项
 
