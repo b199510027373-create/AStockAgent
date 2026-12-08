@@ -73,10 +73,15 @@ PR ref 单独处理：先 `git ls-remote --refs origin 'refs/pull/*/head'` 确�
 - 本地 branches/tags：2077 个路径、**0 条敏感**（任何分支/标签都没有 `.screenshot-profile*`）；
 - 远端 origin（`--mirror` 拉取 heads/tags，另按需显式拉取并核对 `refs/pull/*/head`）：
   1705 个路径、**0 条敏感**；
-- 本地 `refs/stash`：**314 条敏感**（`.screenshot-profile/*` 153、`.screenshot-profile2/*` 130、
-  `.thesis_compose_out/*` 8、parquet 7、`.tmp_*` 与日志 16）。stash 不会被 `git push --all`
-  推送，但它是本地 WIP（`stash@{0}` 疑似其他并发会话），脚本**不擅自 drop**，`--verify`
-  与未加 `--allow-stash` 的 `--apply` 都会因它退出 1，交由 owner 决定去留（§8）。
+- 本地 `refs/stash`：2026-12-08 曾含 **314 条敏感**（`.screenshot-profile/*` 153、
+  `.screenshot-profile2/*` 130、`.thesis_compose_out/*` 8、parquet 7、`.tmp_*` 与日志 16）。
+  2026-12-09 按 owner 指示 `git stash drop stash@{0}`（wip-devloop-main，f05a5d8）后，
+  `--verify` 输出本地/远端/stash 均 0 条敏感并**退出 0**。脚本仍**不擅自 drop** 任何 stash：
+  只要发现 stash 含敏感路径，`--verify` 与未加 `--allow-stash` 的 `--apply` 都会退出 1。
+
+> 历史结论修正：此前用 `git log --all`（会把 `refs/stash` 算进去）得到「314 条需重写」，
+> 误把本地 stash 当成了公开历史。按 `--branches --tags HEAD` 与远端镜像复验，GitHub 上
+> 已推送的历史是干净的，**不需要**对公开仓库执行 filter-branch / force-push。
 
 > 历史结论修正：此前用 `git log --all`（会把 `refs/stash` 算进去）得到「314 条需重写」，
 > 误把本地 stash 当成了公开历史。按 `--branches --tags HEAD` 与远端镜像复验，GitHub 上
@@ -91,13 +96,18 @@ PR ref 单独处理：先 `git ls-remote --refs origin 'refs/pull/*/head'` 确�
 # 2) 演练：只打印将要执行的 filter-branch 命令
 .\.venv\Scripts\python.exe tools\clean_git_history.py --apply --dry-run
 
-# 3) 真正重写：工作区必须干净；stash 非空默认拒绝（会丢并发会话的 WIP）。
-#    --allow-stash 表示「接受保留 stash、不 drop」，不是删除它；加与不加都会先备份全部 refs。
-#    选了保留还要在 §0 记录轮换日期与理由。
-.\.venv\Scripts\python.exe tools\clean_git_history.py --apply --allow-stash
+# 3) 真正重写（仅当第 1 步 --verify 报出命中时；本地 stash 含敏感时默认拒绝，
+#    避免丢掉并发会话的 WIP）。加与不加都会先备份全部 refs。
+#    「二选一」：
+#    a) 默认（推荐）：stash 必须为空 -> 只重写本地 --branches --tags；
+.\.venv\Scripts\python.exe tools\clean_git_history.py --apply
+#    b) 可选：owner 已决定保留 stash、不 drop（不是删除它），且已在 §0 记录轮换日期与理由；
+#       此模式会重写本地分支/tag 并保留 stash，退出 0，但随后 --verify 仍会因 stash 含敏感
+#       路径 BLOCK 退 1（有意为之，--allow-stash 不改变 --verify 的判定）。
+# .\.venv\Scripts\python.exe tools\clean_git_history.py --apply --allow-stash
 
-# 4) 复核：应输出「历史里没有敏感路径」；stash 还在就仍会 BLOCK 退 1（这是有意为之，
-#    --allow-stash 不改变 --verify 的判定）
+# 4) 复核：三条扫描都干净才输出「历史里没有敏感路径」并退出 0；
+#    有任何命中（含保留的 stash）都会退 1
 .\.venv\Scripts\python.exe tools\clean_git_history.py --verify
 ```
 
@@ -183,8 +193,10 @@ gh repo view b199510027373-create/AStockAgent --json description,repositoryTopic
 
 历史里的 `.screenshot-profile/`、`.screenshot-profile2/` 是 Edge 用户配置目录，包含
 `Login Data`（保存的网站密码）、`Vpn Tokens`、`EdgePushStorageWithConnectTokenAndKey/*`
-（推送服务 token）。它们目前出现在**本地 stash**（不是 GitHub 历史，但可能随本机备份/
-迁移外泄）。仓库已 Public，这些对象应按「已泄露」处理：
+（推送服务 token）。它们曾出现在**本地 stash**（不是 GitHub 历史，但可能随本机备份/
+迁移外泄）；2026-12-09 已 `git stash drop stash@{0}`（wip-devloop-main，f05a5d8），
+但 stash 对象只是解除引用，底层 blob 要等 `git gc`/2 周宽限期后才真正消失，且期间本机
+备份/迁移仍可能带出旧对象。仓库已 Public，这些对象应按「已泄露」处理：
 
 1. 在 Edge 设置里退出/吊销所有已登录会话，修改重要站点密码；
 2. 在 Microsoft 账户安全中心吊销设备与 VPN/推送凭据，重新登录生成新 token；
@@ -192,5 +204,6 @@ gh repo view b199510027373-create/AStockAgent --json description,repositoryTopic
 4. 完成后把「已轮换日期 + 操作人」补到 §0 表格，本清单才算闭环。
 
 > 注意：轮换是**必做项**，历史重写不是。当前可推送历史与远端 refs 都已核对为 0 条敏感，
-> 所以按 §5 发布后**不回写历史**；先让 owner 完成轮换（立即降低损失），再决定 stash 去留。
+> 所以按 §5 发布后**不回写历史**；先让 owner 完成轮换（立即降低损失）。stash 已于
+> 2026-12-09 按 owner 指示删除，§8 不再有「stash 去留」待决项。
 > 只做历史清理而不轮换，等于把泄露的 token 换了个位置继续存在。
