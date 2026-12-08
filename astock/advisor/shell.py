@@ -566,17 +566,21 @@ def search_commands(
 def handle_command(
     query: str | None,
     catalog: Sequence[Command] = DEFAULT_CATALOG,
-) -> tuple[str | None, str]:
-    """命令面板：返回（要跳转的工作区 id 或 None, 结果 HTML）。"""
+) -> tuple[str | None, str | None, str]:
+    """命令面板：返回（要跳转的工作区 id 或 None, 对象 target 或 None, 结果 HTML）。
+
+    ``target`` 只在命中 ``kind="object"`` 时返回具体代码，供 app.py 预填单股输入框；
+    工作区/决策命令只跳转，不返回 target。
+    """
     text = (query or "").strip()
     if not text:
-        return None, (
+        return None, None, (
             '<div class="ad-command-result">输入对象代码、工作区名（今日/组合/研究/决策/记忆/报告）'
             "或「最近决策」；回车跳转。</div>"
         )
     hits = search_commands(text, catalog)
     if not hits:
-        return None, (
+        return None, None, (
             '<div class="ad-command-result">未找到匹配项。试试工作区名、股票代码，或「最近决策」。</div>'
         )
     rows = "".join(
@@ -586,7 +590,18 @@ def handle_command(
         "</div>"
         for command in hits
     )
-    return hits[0].workspace, f'<div class="ad-command-result">{rows}</div>'
+    hit = hits[0]
+    target = hit.target if hit.kind == "object" else None
+    return hit.workspace, target, f'<div class="ad-command-result">{rows}</div>'
+
+
+def resolve_object_target(
+    query: str | None,
+    catalog: Sequence[Command] = DEFAULT_CATALOG,
+) -> str | None:
+    """命令面板 → 对象代码：只有命中 object 命令时才返回 target。"""
+    _workspace, target, _hint = handle_command(query, catalog)
+    return target
 
 
 # ---------------------------------------------------------------------------
@@ -608,6 +623,7 @@ class AdvisorShell:
     workspace_columns: dict[str, Any]
     research_banner: Any
     catalog: tuple[Command, ...]
+    base_state: ContextState
 
 
 _TREE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -741,9 +757,10 @@ def build_advisor_shell(
         return workspace_id
 
     def _on_command_submit(query: str | None):
-        workspace_id, hint = handle_command(query, catalog)
+        workspace_id, _target, hint = handle_command(query, catalog)
         if not workspace_id:
-            return [gr.update() for _ in range(len(workspace_outputs))] + [hint]
+            # 失败/空查询：按 command_outputs 数量返回 no-op，最后一项才是提示 HTML。
+            return [gr.update()] * (len(command_outputs) - 1) + [hint]
         state = state_for_workspace(
             workspace_id, obj=obj, obj_kind=obj_kind, window=window, data_as_of=data_as_of, view_time=view_time
         )
@@ -757,7 +774,7 @@ def build_advisor_shell(
         ]
 
     def _on_command_hint(query: str | None) -> str:
-        _workspace_id, hint = handle_command(query, catalog)
+        _workspace_id, _target, hint = handle_command(query, catalog)
         return hint
 
     workspace_outputs = [context_html, evidence_html, mode_switch, workspace_state]
@@ -780,6 +797,7 @@ def build_advisor_shell(
         workspace_columns=columns,
         research_banner=research_banner,
         catalog=catalog,
+        base_state=base,
     )
 
 
@@ -855,6 +873,7 @@ __all__ = [
     "render_context_bar_html",
     "render_evidence_html",
     "resolve_legacy_tab",
+    "resolve_object_target",
     "search_commands",
     "state_for_workspace",
     "workspace_html",

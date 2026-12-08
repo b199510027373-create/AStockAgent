@@ -2,8 +2,9 @@
 
 唯一事实源：颜色、字体、字号、间距、圆角、动效都只在本文件定义；shell 与
 app.py 只引用 CSS 变量（``var(--ad-...)``），不得再写十六进制色值。Light 与
-Dark 两套 token 都必须齐全，Gradio 的 ``.dark`` 类、``[data-theme="dark"]``
-与系统深色偏好三条路径都会命中 Dark 变量。
+Dark 两套 token 都必须齐全，Dark 变量只挂 Gradio 6 的 ``.dark`` 类
+（``[data-theme="dark"]`` 保留为等价别名），不再用系统深色媒体查询单独切换——
+两条 token 路径必须与 Gradio 组件主题同进同退。
 
 对外入口：
 
@@ -29,7 +30,7 @@ TOKENS: Final[dict[str, dict[str, str]]] = {
         "bg.elevated": "#FFFFFF",
         "text.primary": "#1A1A1A",
         "text.secondary": "#5C5850",
-        "text.muted": "#8A857A",
+        "text.muted": "#6B665C",
         "border.hairline": "#DDD5C8",
         "accent": "#8A6A3B",
         "accent.strong": "#6F532D",
@@ -44,7 +45,7 @@ TOKENS: Final[dict[str, dict[str, str]]] = {
         "bg.elevated": "#1E2226",
         "text.primary": "#EDE8DD",
         "text.secondary": "#B8B2A6",
-        "text.muted": "#7F7A70",
+        "text.muted": "#9C968B",
         "border.hairline": "#2E3338",
         "accent": "#C6A15B",
         "accent.strong": "#D8B873",
@@ -221,12 +222,13 @@ def _scale_variables() -> str:
 
 
 def _dark_media_block() -> str:
-    """系统深色偏好且用户未显式选 Light 时，跟随 Dark。"""
-    lines = ["@media (prefers-color-scheme: dark) {", '  :root:not([data-theme="light"]) {']
-    for name, value in TOKENS["dark"].items():
-        lines.append(f"    {css_var(name)}: {value};")
-    lines.extend(["  }", "}"])
-    return "\n".join(lines)
+    """已停用：系统深色媒体查询与 Gradio 的 ``.dark`` 类可能不同步。
+
+    保留占位以说明取舍：Dark 完全交给 Gradio 6 的 ``.dark`` 类，壳层 token
+    与组件主题由同一机制切换。若未来要支持"显式 Light"，应在 advisor_js 中
+    写 ``document.documentElement.dataset.theme`` 后再启用媒体查询。
+    """
+    return ""
 
 
 _COMPONENT_CSS: Final[str] = """
@@ -404,7 +406,7 @@ button.secondary { background: transparent !important; border: 1px solid var(--a
 /* ---------- 打印/PDF 固定 Light ---------- */
 @media print {
   :root, .dark, [data-theme="dark"] { --ad-bg-canvas: #F4F0E8; --ad-bg-surface: #FBF8F2; --ad-bg-elevated: #FFFFFF;
-    --ad-text-primary: #1A1A1A; --ad-text-secondary: #5C5850; --ad-text-muted: #8A857A; --ad-border-hairline: #DDD5C8;
+    --ad-text-primary: #1A1A1A; --ad-text-secondary: #5C5850; --ad-text-muted: #6B665C; --ad-border-hairline: #DDD5C8;
     --ad-accent: #8A6A3B; --ad-accent-strong: #6F532D; }
   #ad-command-input, #ad-workspaces, #ad-modes { display: none !important; }
 }
