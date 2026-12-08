@@ -1,7 +1,8 @@
-"""Advisor Shell 与视觉 token（ADR-019 / ADR-020）。
+"""Advisor 层：Shell / 视觉 token（ADR-019 / ADR-020）与资产模型 / IPS（plan-20261207-002）。
 
 - :mod:`astock.advisor.shell`：6 工作区壳、Context Bar/Tree、证据栏、作品栏、命令面板。
 - :mod:`astock.advisor.design`：Light/Dark token、组件基线 CSS、Plotly 主题。
+- :mod:`astock.advisor.model` / :mod:`astock.advisor.ips`：高净值证券资产模型与 IPS。
 """
 
 from astock.advisor.design import (
