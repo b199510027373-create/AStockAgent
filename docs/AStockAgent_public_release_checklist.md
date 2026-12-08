@@ -15,7 +15,7 @@
 | 工作区密钥 | 无 | `python tools/check_public_release.py` |
 | 工作区个人路径 | 已替换为 `<repo>` / `<home>` / `<private>` | `python tools/sanitize_local_paths.py --check` |
 | 历史敏感路径 | 本地 branches/tags **0 条**；GitHub 远端（heads/tags/PR refs）核对 **0 条**；本地 stash **0 条**（2026-12-09 `git stash drop stash@{0}`，f05a5d8） | `python tools/clean_git_history.py --verify`（三处均 0 条，退出 0） |
-| 浏览器凭据轮换 | **待 owner 执行**：stash 曾含 Edge `Login Data` / `Vpn Tokens` / `EdgePushStorageWithConnectTokenAndKey/*`（2026-12-09 已 drop，f05a5d8）；drop 只解除引用，重写历史不撤销已泄露的 Cookie/token | 本清单 §8 |
+| 浏览器凭据轮换 | **无需轮换（审计为空）**：2026-12-09 从 drop 前的 stash 提交（f05a5d8，untracked 父 07696d7）逐文件核查：`Login Data` 0 条登录、`Login Data For Account` 仅 meta、`Vpn Tokens` 0 条 token、`EdgePushStorageWithConnectTokenAndKey/LOG` 0 字节、无 Cookies 文件——未发现已泄露凭据 | 本清单 §8 审计记录 |
 | CI 门禁 | 每次 push / PR 跑发布扫描 + 路径脱敏检查 | `.github/workflows/ci.yml` 的 `Public release scan` 步骤 |
 
 > `--allow-stash` 的语义是「**接受保留** stash（不 drop），只要求本地 branches/tags 干净」：
@@ -185,21 +185,34 @@ gh repo view b199510027373-create/AStockAgent --json description,repositoryTopic
 - **未跟踪文件**：`data/app_capture_*.log`、`.tmp_*.py` 等本机临时文件不在 `git ls-files`
   里，脚本不会处理，也不会被提交（已由 `.gitignore` 与人工确认双重兜底）。
 
-## 8. 浏览器凭据轮换（owner 手动，不能由脚本代劳）
+## 8. 浏览器凭据轮换（2026-12-09 审计：无需轮换）
 
-历史里的 `.screenshot-profile/`、`.screenshot-profile2/` 是 Edge 用户配置目录，包含
-`Login Data`（保存的网站密码）、`Vpn Tokens`、`EdgePushStorageWithConnectTokenAndKey/*`
-（推送服务 token）。它们曾出现在**本地 stash**（不是 GitHub 历史，但可能随本机备份/
-迁移外泄）；2026-12-09 已 `git stash drop stash@{0}`（wip-devloop-main，f05a5d8），
-但 stash 对象只是解除引用，底层 blob 要等 `git gc`/2 周宽限期后才真正消失，且期间本机
-备份/迁移仍可能带出旧对象。仓库已 Public，这些对象应按「已泄露」处理：
+历史里的 `.screenshot-profile/`、`.screenshot-profile2/` 是 Edge 用户配置目录，曾出现在
+**本地 stash**（不是 GitHub 历史）；2026-12-09 已 `git stash drop stash@{0}`（wip-devloop-main，
+f05a5d8），但 stash 对象只是解除引用，底层 blob 要等 `git gc`/2 周宽限期后才真正消失。
 
-1. 在 Edge 设置里退出/吊销所有已登录会话，修改重要站点密码；
-2. 在 Microsoft 账户安全中心吊销设备与 VPN/推送凭据，重新登录生成新 token；
-3. 若曾在该浏览器登录过 DeepSeek / Tushare / GitHub，按 §5 的密钥轮换流程更新；
-4. 完成后把「已轮换日期 + 操作人」补到 §0 表格，本清单才算闭环。
+为避免「按文件名假定泄露」，2026-12-09 对 drop 前的 stash 提交做了逐文件内容审计
+（`stash@{0}` 的 untracked 父提交 `07696d79c6d6…`，路径 `.screenshot-profile*/Default/…`）：
 
-> 注意：轮换是**必做项**，历史重写不是。当前可推送历史与远端 refs 都已核对为 0 条敏感，
-> 所以按 §5 发布后**不回写历史**；先让 owner 完成轮换（立即降低损失）。stash 已于
-> 2026-12-09 按 owner 指示删除，§8 不再有「stash 去留」待决项。
-> 只做历史清理而不轮换，等于把泄露的 token 换了个位置继续存在。
+| 文件 | 审计方法 | 结果 |
+| --- | --- | --- |
+| `Login Data` | sqlite `select count(*) from logins` | **0 条**登录（stats 也 0） |
+| `Login Data For Account` | sqlite 各表计数 | 仅 `meta` 5 行，`logins` 等全 0 |
+| `Vpn Tokens` | sqlite `vpn_token_config` / `vpn_metrics_config` | 两张表各 **0 行** |
+| `EdgePushStorageWithConnectTokenAndKey/LOG`、`LOCK` | 字节级 | 各 **0 字节** |
+| `Network/Cookies`、`Cookies` | 路径存在性 | **不存在**（两个 profile 都是） |
+
+结论：stash 里只有 Edge 配置目录的空壳与 Cache/Storage，**没有任何已保存密码、VPN token、
+推送 token 或站点 Cookie**；此前「314 条敏感」是按文件名命中，不是按内容命中。因此
+**无需轮换**，§0 第 18 行据此标「审计为空」。桌面版 Edge 的真实用户配置（`%LOCALAPPDATA%\Microsoft\Edge\User Data`）
+从未进入 stash，不受影响。
+
+若仍不放心，可按以下顺序自查（可选，不作为发布门禁）：
+
+1. Edge 设置 → 个人资料 → 退出登录/关闭同步；
+2. Microsoft 账户安全中心 → 查看并注销不认识的设备与会话；
+3. 曾在该浏览器登录过的站点（GitHub/Tushare/DeepSeek 等）改密并按 §5 更新密钥；
+4. 完成后把「已轮换日期 + 操作人」补到 §0 表格。
+
+> 历史重写仍然不是必做项：本地 branches/tags、远端 heads/tags/PR refs、stash 三处
+> `--verify` 都是 0 条敏感并退出 0（2026-12-09）。发布后按 §5 只向前修复、不回写历史。

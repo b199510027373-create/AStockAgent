@@ -760,6 +760,10 @@ class ReleaseArtifactTests(unittest.TestCase):
         self.assertIn("stash", text)
         # 旧版曾在这里写「没有 token」，与 314 条含浏览器 Cookie/登录数据的扫描结果矛盾。
         self.assertNotIn("没有 token", text)
+        # 2026-12-09 审计：stash 中的 Edge 凭据文件均为空，§0 不得再写“待 owner 轮换”。
+        self.assertIn("审计为空", text)
+        self.assertIn("0 条登录", text)
+        self.assertNotIn("浏览器凭据轮换 | **待 owner 执行**", text)
 
     def test_readme_links_every_screenshot(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
