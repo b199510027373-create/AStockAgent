@@ -1,7 +1,7 @@
 # AStockAgent 开发状态与交接文档
 
-日期：2026-11-08  
-用途：交接给其他 Codex / ChatGPT 会话继续开发  
+日期：2026-11-08
+用途：交接给其他 Codex / ChatGPT 会话继续开发
 项目根目录：`<repo>`
 
 > 历史说明（2026-11-21）：本文记录 2026-11-08 的状态。文中涉及 `release/AStockAgent` 的「同步」均为当时行为，现已废弃；该目录仅保留旧提交供查阅，不再作为发布源。当前唯一真源是仓库根，校验命令见 `docs/AStockAgent_repo_source_of_truth.md`。
@@ -140,7 +140,7 @@ CI 内容（2026-11-17 按 plan-20261103-012 更新到当前形态）：
 
 ```text
 pytest tests -m "not png": 1048 passed, 3 skipped, 6 deselected
-mypy astock app.py: Success, no issues found in 49 source files
+mypy astock app.py: Success, no issues found in 50 source files
 ruff check astock tests: All checks passed!
 coverage: 13773 statements / 2489 miss = 81.93%（13773/2489 = 81.93%；CI Linux 13773/2493 = 81.90%，1047 passed；门禁 80.56%；astock/scoring.py 98.01%）
 ```
@@ -464,4 +464,3 @@ Tushare 已配置在未跟踪的 .env，且 trade_cal 和 daily 已验证可用�
 - 以下本地生成物/临时文件已加入 `.gitignore`：`deliverables/`、`01_test.ipynb`、`daily_report.txt`、`my_stocks.csv`、`notebooks/Untitled.ipynb`、`notebooks/test.ipynb`、`notebooks/app_write.ipynb`、`tools/*.pkl`。
 - PR #2 已合并到 `main`，合并提交 `3bf61a2`。
 - 历史记录：当时 `release/AStockAgent` 曾执行 `git pull --ff-only` 同步到 `3bf61a2`；该做法已于 2026-11-21 废弃，该目录不再同步、不再作为发布源。
-

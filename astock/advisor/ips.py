@@ -222,7 +222,12 @@ class Restriction:
         elif self.limit is not None:
             raise PolicyError(f"{self.code} 的 kind 不接受 limit")
         if self.kind in {RestrictionKind.EXCLUDE_SECURITY, RestrictionKind.EXCLUDE_INDUSTRY}:
-            object.__setattr__(self, "scope", _text(self.scope, "限制 scope") if self.scope else None)
+            if not isinstance(self.scope, str) or not self.scope.strip():
+                raise PolicyError(f"{self.code} 排除范围不能为空")
+            items = [item.strip() for item in self.scope.split(",") if item.strip()]
+            if not items:
+                raise PolicyError(f"{self.code} 排除范围不能为空")
+            object.__setattr__(self, "scope", ", ".join(items))
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -435,12 +440,11 @@ class IpsBook:
         return self.versions[version]
 
     def current(self) -> InvestmentPolicyStatement | None:
+        """返回唯一生效版本；没有 active 时返回 None，绝不把草稿当生效政策。"""
         active = [item for item in self.versions.values() if item.status is IpsStatus.ACTIVE]
         if len(active) > 1:
             raise IpsVersionError("IPS 存在多个 active 版本")
-        if active:
-            return active[0]
-        return self.versions[max(self.versions)] if self.versions else None
+        return active[0] if active else None
 
     def history(self) -> tuple[InvestmentPolicyStatement, ...]:
         return tuple(self.versions[number] for number in sorted(self.versions))
@@ -814,6 +818,14 @@ class AllocationPolicy:
         return cls.from_dict(read_json(path))
 
 
+def _validate_policy_as_of(policy: AllocationPolicy, as_of: date, label: str = "估值日") -> None:
+    """禁止用估值日之后才生效的 SAA/TAA 做历史复盘。"""
+    if policy.saa.effective_date > as_of:
+        raise PolicyError(f"SAA 生效日 {policy.saa.effective_date} 晚于{label} {as_of}，拒绝前视")
+    if policy.taa is not None and policy.taa.as_of > as_of:
+        raise PolicyError(f"TAA 日期 {policy.taa.as_of} 晚于{label} {as_of}，拒绝前视")
+
+
 @dataclass(frozen=True)
 class RebalanceTrade:
     bucket: SaaBucket
@@ -900,7 +912,8 @@ def propose_rebalance(
     force: bool = False,
 ) -> RebalanceProposal:
     """按规则生成逐桶建议；只产出建议，不写交易。"""
-    proposal_date = as_of or report.as_of
+    proposal_date = _date(as_of, "as_of") if as_of is not None else report.as_of
+    _validate_policy_as_of(policy, min(report.as_of, proposal_date))
     current_weights = {bucket: report.bucket_weight(bucket) for bucket in BUCKET_ORDER}
     target_weights = dict(policy.effective_targets())
     rule = policy.rebalance
@@ -1003,6 +1016,7 @@ class IpsCheck:
     alerts: tuple[IpsAlert, ...]
     liquidity_needs_total: float
     liquidity_coverage: float
+    liquidity_by_horizon: Mapping[str, float] = field(default_factory=dict)
 
     def explain(self) -> str:
         if not self.alerts:
@@ -1018,6 +1032,7 @@ class IpsCheck:
             "alerts": [item.to_dict() for item in self.alerts],
             "liquidity_needs_total": self.liquidity_needs_total,
             "liquidity_coverage": self.liquidity_coverage,
+            "liquidity_by_horizon": dict(sorted(self.liquidity_by_horizon.items())),
         }
 
 
@@ -1029,6 +1044,8 @@ def evaluate_ips(
     drawdown: float | None = None,
 ) -> IpsCheck:
     """检查回撤、流动性、单券/单发行人、排除项与 SAA 区间。"""
+    if policy is not None:
+        _validate_policy_as_of(policy, report.as_of)
     alerts: list[IpsAlert] = []
     total = report.total_value
     needs_total = sum(
@@ -1036,14 +1053,25 @@ def evaluate_ips(
         for item in ips.liquidity_needs
     )
     coverage = report.cash_value / needs_total if needs_total > 0 else 1.0
-    if needs_total > 0 and report.cash_value < needs_total:
-        alerts.append(
-            IpsAlert(
-                "LIQUIDITY_SHORTFALL",
-                "breach",
-                f"现金 {report.cash_value:,.0f} 低于 IPS 流动性需求 {needs_total:,.0f}（覆盖 {coverage:.2f}x）",
+    liquidity_by_horizon: dict[str, float] = {}
+    if ips.liquidity_needs:
+        for horizon in sorted({item.within_days for item in ips.liquidity_needs}):
+            horizon_need = sum(
+                convert_currency(item.amount, item.currency, report.base_currency, report.fx_rates)
+                for item in ips.liquidity_needs
+                if item.within_days <= horizon
             )
-        )
+            horizon_coverage = report.cash_value / horizon_need if horizon_need > 0 else 1.0
+            liquidity_by_horizon[f"{horizon}d"] = horizon_coverage
+            if report.cash_value < horizon_need:
+                alerts.append(
+                    IpsAlert(
+                        "LIQUIDITY_SHORTFALL",
+                        "breach",
+                        f"现金 {report.cash_value:,.0f} 低于 {horizon} 天累计流动性需求 "
+                        f"{horizon_need:,.0f}（覆盖 {horizon_coverage:.2f}x）",
+                    )
+                )
     if drawdown is not None:
         magnitude = abs(float(drawdown))
         if magnitude > ips.max_drawdown:
@@ -1054,14 +1082,17 @@ def evaluate_ips(
     for restriction in ips.restrictions:
         if restriction.kind is RestrictionKind.MAX_SINGLE_SECURITY:
             limit = restriction.limit or 0.0
+            security_values: dict[str, float] = {}
             for position in report.positions:
-                weight = position.base_value / total if total > 0 else 0.0
+                security_values[position.ts_code] = security_values.get(position.ts_code, 0.0) + position.base_value
+            for ts_code, value in sorted(security_values.items()):
+                weight = value / total if total > 0 else 0.0
                 if weight > limit + TOL:
                     alerts.append(
                         IpsAlert(
                             "MAX_SINGLE_SECURITY",
                             "breach",
-                            f"{position.ts_code} 权重 {weight:.2%} 超过单券上限 {limit:.2%}",
+                            f"{ts_code} 跨账户合计权重 {weight:.2%} 超过单券上限 {limit:.2%}",
                         )
                     )
         elif restriction.kind is RestrictionKind.MAX_SINGLE_ISSUER:
@@ -1100,6 +1131,28 @@ def evaluate_ips(
             for position in report.positions:
                 if position.is_derivative:
                     alerts.append(IpsAlert("NO_DERIVATIVES", "breach", f"持有 IPS 禁止的衍生品 {position.ts_code}"))
+        elif restriction.kind is RestrictionKind.NO_LEVERAGE:
+            for position in report.positions:
+                if position.is_derivative:
+                    alerts.append(
+                        IpsAlert("NO_LEVERAGE", "breach", f"持有杠杆/衍生品 {position.ts_code}，违反不杠杆限制")
+                    )
+        elif restriction.kind is RestrictionKind.OTHER:
+            alerts.append(
+                IpsAlert(
+                    "UNSUPPORTED_RESTRICTION",
+                    "unsupported",
+                    f"限制 {restriction.code} 为 other，系统无法自动验证，需人工复核",
+                )
+            )
+        else:  # pragma: no cover - 新增 RestrictionKind 时必须显式实现
+            alerts.append(
+                IpsAlert(
+                    "UNSUPPORTED_RESTRICTION",
+                    "unsupported",
+                    f"限制 {restriction.code} 的类型 {restriction.kind.value} 暂无自动检查",
+                )
+            )
 
     if policy is not None:
         for bucket in BUCKET_ORDER:
@@ -1113,13 +1166,14 @@ def evaluate_ips(
                         f"{bucket.value} 当前 {weight:.2%} 偏离 SAA 区间 {low:.2%}–{high:.2%}",
                     )
                 )
-    passed = not any(item.severity == "breach" for item in alerts)
+    passed = not any(item.severity in {"breach", "unsupported"} for item in alerts)
     return IpsCheck(
         as_of=report.as_of,
         passed=passed,
         alerts=tuple(alerts),
         liquidity_needs_total=needs_total,
         liquidity_coverage=coverage,
+        liquidity_by_horizon=liquidity_by_horizon,
     )
 
 
@@ -1205,7 +1259,10 @@ def build_advisor_context(
     report = book.valuate(snapshot, as_of=as_of, allow_demo=allow_demo)
     ips = ips_book.current()
     if ips is None:
-        raise PolicyError("IPS 账本为空，无法构建 AdvisorContext")
+        raise PolicyError("IPS 账本为空或没有生效版本，请先 activate IPS 版本")
+    if ips.status is not IpsStatus.ACTIVE:
+        raise PolicyError(f"IPS v{ips.version} 不是 ACTIVE 状态，不能用于合规检查")
+    _validate_policy_as_of(policy, report.as_of)
     portfolio = build_portfolio_context(book, report)
     rebalance = propose_rebalance(report, policy, as_of=report.as_of, last_rebalanced=last_rebalanced)
     check = evaluate_ips(report, ips, policy, drawdown=drawdown)

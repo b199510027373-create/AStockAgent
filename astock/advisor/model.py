@@ -286,9 +286,11 @@ class Account:
         object.__setattr__(self, "account_id", _id(self.account_id, "account_id"))
         if not self.name or not self.name.strip():
             raise AdvisorModelError("账户 name 不能为空")
-        members = tuple(dict.fromkeys(str(item) for item in self.member_ids))
+        members = tuple(str(item) for item in self.member_ids)
         if not members:
             raise AdvisorModelError("账户至少需要一个成员")
+        if len(set(members)) != len(members):
+            raise AdvisorModelError(f"账户 member_ids 不能重复：{members!r}")
         for member_id in members:
             _id(member_id, "member_id")
         object.__setattr__(self, "member_ids", members)
@@ -1091,6 +1093,7 @@ class GoalProgress:
     funded_value: float
     progress: float
     remaining: float
+    funding: str = "accounts"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1104,6 +1107,7 @@ class GoalProgress:
             "funded_value": self.funded_value,
             "progress": self.progress,
             "remaining": self.remaining,
+            "funding": self.funding,
         }
 
 
@@ -1123,6 +1127,7 @@ class PortfolioContext:
     by_account: Mapping[str, float]
     by_currency: Mapping[str, float]
     by_member: Mapping[str, float]
+    by_member_basis: str
     goals: tuple[GoalProgress, ...]
     valuation: ValuationReport
 
@@ -1143,18 +1148,27 @@ class PortfolioContext:
             "by_account": dict(sorted(self.by_account.items())),
             "by_currency": dict(sorted(self.by_currency.items())),
             "by_member": dict(sorted(self.by_member.items())),
+            "by_member_basis": self.by_member_basis,
             "goals": [item.to_dict() for item in self.goals],
         }
 
 
 def build_portfolio_context(book: SecuritiesBook, report: ValuationReport) -> PortfolioContext:
-    """把估值结果与目标进度合并成统一组合上下文。"""
+    """把估值结果与目标进度合并成统一组合上下文。
+
+    未绑定 ``funding_account_ids`` 的目标不再默认拿全组合市值：同一笔钱不能同时
+    计入多个目标。此类目标标记为 ``funding="unallocated"``，金额按 0 计，等待用户
+    明确资金来源。``by_member`` 采用账户成员等分口径，并通过
+    ``by_member_basis="equal_split"`` 显式声明，避免成员出资比例被误读。
+    """
     goals: list[GoalProgress] = []
     for goal in sorted(book.goals.values(), key=lambda item: (item.priority, item.target_date, item.goal_id)):
         if goal.funding_account_ids:
             funded_base = sum(report.by_account.get(account_id, 0.0) for account_id in goal.funding_account_ids)
+            funding = "accounts"
         else:
-            funded_base = report.total_value
+            funded_base = 0.0
+            funding = "unallocated"
         funded_value = convert_currency(funded_base, book.base_currency, goal.currency, report.fx_rates)
         goals.append(
             GoalProgress(
@@ -1168,6 +1182,7 @@ def build_portfolio_context(book: SecuritiesBook, report: ValuationReport) -> Po
                 funded_value=funded_value,
                 progress=funded_value / goal.target_amount,
                 remaining=max(goal.target_amount - funded_value, 0.0),
+                funding=funding,
             )
         )
     return PortfolioContext(
@@ -1183,6 +1198,7 @@ def build_portfolio_context(book: SecuritiesBook, report: ValuationReport) -> Po
         by_account=report.by_account,
         by_currency=report.by_currency,
         by_member=report.by_member,
+        by_member_basis="equal_split",
         goals=tuple(goals),
         valuation=report,
     )
@@ -1262,10 +1278,41 @@ def demo_family() -> SecuritiesBook:
     )
     book.add_cashflow(Cashflow("demo-cf-3", "demo-acc-growth", date(2026, 12, 1), CashflowKind.FEE, 25, "USD"))
 
-    book.add_goal(Goal("demo-goal-retire", "退休储备", GoalType.RETIREMENT, 20_000_000, "CNY", date(2038, 12, 31), 1))
-    book.add_goal(Goal("demo-goal-edu", "子女教育", GoalType.EDUCATION, 3_000_000, "CNY", date(2032, 9, 1), 2))
     book.add_goal(
-        Goal("demo-goal-liquidity", "家庭流动性", GoalType.LIQUIDITY, 2_000_000, "CNY", date(2027, 12, 31), 1)
+        Goal(
+            "demo-goal-retire",
+            "退休储备",
+            GoalType.RETIREMENT,
+            20_000_000,
+            "CNY",
+            date(2038, 12, 31),
+            1,
+            funding_account_ids=("demo-acc-growth",),
+        )
+    )
+    book.add_goal(
+        Goal(
+            "demo-goal-edu",
+            "子女教育",
+            GoalType.EDUCATION,
+            3_000_000,
+            "CNY",
+            date(2032, 9, 1),
+            2,
+            funding_account_ids=("demo-acc-core",),
+        )
+    )
+    book.add_goal(
+        Goal(
+            "demo-goal-liquidity",
+            "家庭流动性",
+            GoalType.LIQUIDITY,
+            2_000_000,
+            "CNY",
+            date(2027, 12, 31),
+            1,
+            funding_account_ids=("demo-acc-reserve",),
+        )
     )
     book.validate()
     return book

@@ -32,6 +32,7 @@ from astock.advisor.ips import (
     SaaPolicy,
     TaaTilt,
     build_advisor_context,
+    build_portfolio_context,
     demo_advisor_context,
     demo_ips,
     demo_ips_book,
@@ -615,3 +616,178 @@ def test_build_advisor_context_requires_ips_and_demo_flag() -> None:
         build_advisor_context(demo_family(), demo_market_snapshot(), IpsBook("empty"), demo_policy(), allow_demo=True)
     with pytest.raises(NonTushareQuoteError):
         build_advisor_context(demo_family(), demo_market_snapshot(), demo_ips_book(), demo_policy())
+
+
+# ---------------------------------------------------------------------------
+# 5. 评审回归：跨账户聚合、草稿 IPS、前视、未实现限制
+# ---------------------------------------------------------------------------
+
+
+def _same_security_two_accounts() -> tuple[SecuritiesBook, MarketSnapshot]:
+    book = SecuritiesBook("跨账户测试", "CNY")
+    book.add_member(FamilyMember("m1", "成员一", MemberRole.PRINCIPAL, 1980))
+    book.add_instrument(
+        SecurityInstrument("600000.SH", "示例银行", AssetClass.EQUITY, "CNY", SaaBucket.EQUITY, "示例银行", "银行")
+    )
+    for account_id in ("acc-a", "acc-b"):
+        book.add_account(Account(account_id, account_id, ("m1",), "CNY", frozenset({AccountTag.CORE})))
+        book.add_cash_balance(CashBalance(account_id, "CNY", 30_000, "现金"))
+        book.add_holding(Holding(account_id, "600000.SH", 1_000, 10_000, date(2024, 1, 2)))
+    snapshot = MarketSnapshot(
+        AS_OF,
+        {"600000.SH": Quote("600000.SH", 20.0, AS_OF, "tushare", "CNY")},
+        {},
+        "tushare",
+    )
+    return book, snapshot
+
+
+def test_single_security_limit_aggregates_across_accounts() -> None:
+    book, snapshot = _same_security_two_accounts()
+    report = book.valuate(snapshot)
+    assert report.total_value == pytest.approx(100_000)
+    ips = replace(
+        _ips(liquidity_needs=(LiquidityNeed("最低流动性", 1, "CNY", 30),)),
+        restrictions=(Restriction("single", RestrictionKind.MAX_SINGLE_SECURITY, "单券 30%", 0.30),),
+    )
+    check = evaluate_ips(report, ips)
+    assert any(item.code == "MAX_SINGLE_SECURITY" for item in check.alerts)
+    assert check.passed is False
+
+
+def test_draft_ips_is_not_treated_as_active_policy() -> None:
+    book = IpsBook("ips-1")
+    book.add(_ips(status=IpsStatus.DRAFT))
+    assert book.current() is None
+    with pytest.raises(PolicyError, match="生效版本"):
+        build_advisor_context(demo_family(), demo_market_snapshot(), book, demo_policy(), allow_demo=True)
+    book.activate(1)
+    context = build_advisor_context(demo_family(), demo_market_snapshot(), book, demo_policy(), allow_demo=True)
+    assert context.ips.status is IpsStatus.ACTIVE
+
+
+def test_policy_effective_dates_reject_forward_looking_review() -> None:
+    report = demo_advisor_context().portfolio.valuation
+    future_saa = replace(
+        demo_policy(),
+        saa=replace(demo_policy().saa, effective_date=date(2027, 1, 1)),
+        taa=None,
+    )
+    with pytest.raises(PolicyError, match="SAA 生效日"):
+        evaluate_ips(report, demo_ips(), future_saa)
+    with pytest.raises(PolicyError, match="SAA 生效日"):
+        propose_rebalance(report, future_saa, as_of=report.as_of)
+    with pytest.raises(PolicyError, match="SAA 生效日"):
+        build_advisor_context(
+            demo_family(), demo_market_snapshot(), demo_ips_book(), future_saa, allow_demo=True
+        )
+
+    future_taa = replace(
+        demo_policy(),
+        taa=replace(demo_policy().taa, as_of=date(2027, 1, 1)),
+    )
+    with pytest.raises(PolicyError, match="TAA 日期"):
+        evaluate_ips(report, demo_ips(), future_taa)
+    with pytest.raises(PolicyError, match="TAA 日期"):
+        propose_rebalance(report, future_taa, as_of=report.as_of)
+
+
+def test_exclusion_scope_and_unimplemented_restrictions_are_not_silent() -> None:
+    with pytest.raises(PolicyError, match="排除范围"):
+        Restriction("bad", RestrictionKind.EXCLUDE_SECURITY, "空排除", scope="")
+    with pytest.raises(PolicyError, match="排除范围"):
+        Restriction("bad", RestrictionKind.EXCLUDE_INDUSTRY, "空白排除", scope=" , ")
+
+    book = SecuritiesBook("衍生品测试", "CNY")
+    book.add_member(FamilyMember("m1", "成员一", MemberRole.PRINCIPAL, 1980))
+    book.add_account(Account("acc-a", "账户", ("m1",), "CNY", frozenset({AccountTag.CORE})))
+    book.add_instrument(
+        SecurityInstrument(
+            "510050.SH",
+            "示例期权",
+            AssetClass.ETF,
+            "CNY",
+            SaaBucket.EQUITY,
+            "示例发行人",
+            "衍生品",
+            is_derivative=True,
+        )
+    )
+    book.add_holding(Holding("acc-a", "510050.SH", 1_000, 10_000, date(2024, 1, 2)))
+    snapshot = MarketSnapshot(
+        AS_OF,
+        {"510050.SH": Quote("510050.SH", 10.0, AS_OF, "tushare", "CNY")},
+        {},
+        "tushare",
+    )
+    report = book.valuate(snapshot)
+    no_leverage = replace(
+        _ips(liquidity_needs=(LiquidityNeed("最低流动性", 1, "CNY", 30),)),
+        restrictions=(Restriction("no-lev", RestrictionKind.NO_LEVERAGE, "不使用杠杆"),),
+    )
+    check = evaluate_ips(report, no_leverage)
+    assert any(item.code == "NO_LEVERAGE" for item in check.alerts)
+    assert check.passed is False
+
+    other = replace(
+        _ips(liquidity_needs=(LiquidityNeed("最低流动性", 1, "CNY", 30),)),
+        restrictions=(Restriction("manual", RestrictionKind.OTHER, "待人工复核"),),
+    )
+    check = evaluate_ips(report, other)
+    assert any(item.code == "UNSUPPORTED_RESTRICTION" for item in check.alerts)
+    assert check.passed is False
+
+
+# ---------------------------------------------------------------------------
+# 6. 评审回归：目标资金来源、流动性分档、成员口径、包结构
+# ---------------------------------------------------------------------------
+
+
+def test_goal_without_funding_accounts_is_unallocated_not_total_value() -> None:
+    book, snapshot = _book_and_snapshot()
+    report = book.valuate(snapshot)
+    context = build_portfolio_context(book, report)
+    goal = context.goal("goal-1")
+    assert goal is not None
+    assert goal.funding == "unallocated"
+    assert goal.funded_value == pytest.approx(0.0)
+    assert goal.progress == pytest.approx(0.0)
+    assert goal.remaining == pytest.approx(goal.target_amount)
+
+    demo = demo_advisor_context().portfolio
+    assert all(item.funding == "accounts" for item in demo.goals)
+    assert sum(item.funded_value for item in demo.goals) <= demo.total_value + 1
+
+
+def test_liquidity_is_evaluated_by_horizon() -> None:
+    report = demo_advisor_context().portfolio.valuation
+    tight = replace(
+        demo_ips(),
+        liquidity_needs=(
+            LiquidityNeed("应急金", 100_000, "CNY", 30),
+            LiquidityNeed("一年支出", 600_000, "CNY", 365),
+        ),
+    )
+    check = evaluate_ips(report, tight, demo_policy())
+    assert check.liquidity_by_horizon["30d"] > 1
+    assert check.liquidity_by_horizon["365d"] < 1
+    assert any("365 天" in item.message for item in check.alerts)
+    assert check.passed is False
+    assert "liquidity_by_horizon" in check.to_dict()
+
+
+def test_member_ids_are_unique_and_member_basis_is_explicit() -> None:
+    with pytest.raises(AdvisorModelError, match="不能重复"):
+        Account("acc-bad", "重复成员", ("m1", "m1"), "CNY")
+    book, snapshot = _book_and_snapshot()
+    context = build_portfolio_context(book, book.valuate(snapshot))
+    assert context.by_member_basis == "equal_split"
+    assert sum(context.by_member.values()) == pytest.approx(context.total_value)
+    assert context.to_dict()["by_member_basis"] == "equal_split"
+
+
+def test_advisor_package_is_regular_package() -> None:
+    from astock import advisor
+
+    assert advisor.__file__ is not None
+    assert advisor.__file__.endswith("__init__.py")
