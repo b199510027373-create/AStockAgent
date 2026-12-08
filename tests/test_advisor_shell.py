@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import datetime
 import re
 
 import pytest
@@ -368,7 +369,7 @@ def test_command_submit_callback_returns_one_value_per_output():
 
 
 def test_open_command_object_prefills_target_and_runs_lookup(monkeypatch):
-    """app.py 的第二个 submit 回调：对象命令必须把代码填进单股输入框并触发体检。"""
+    """对象命令拆成两个回调：预填只改代码框，体检结果单独返回（iss-mxf558u7）。"""
     import types
 
     pytest.importorskip("gradio")
@@ -388,16 +389,45 @@ def test_open_command_object_prefills_target_and_runs_lookup(monkeypatch):
         {"shell": types.SimpleNamespace(catalog=build_command_catalog(objects=[("600519.SH", "贵州茅台")]))},
     )
 
+    prefill = app_module._prefill_command_object("600519.SH")
+    assert prefill["value"] == "600519.SH"
+    assert calls == [], "预填不得触发取数/LLM"
+
     result = app_module._open_command_object("600519.SH")
-    assert len(result) == 4
-    assert result[0]["value"] == "600519.SH"
-    assert tuple(result[1:]) == ("md", "plot", "pattern")
+    assert len(result) == 3
+    assert tuple(result) == ("md", "plot", "pattern")
     assert calls == [("600519.SH", "basic")]
 
     noop = app_module._open_command_object("决策")
-    assert len(noop) == 4
+    assert len(noop) == 3
     assert all(item.get("__type__") == "update" for item in noop)
+    assert app_module._prefill_command_object("决策").get("__type__") == "update"
     assert len(calls) == 1
+
+
+def test_callbacks_refresh_view_time_instead_of_build_time():
+    """构建期 view_time 只用于首屏；切换工作区/命令跳转必须回填当前时刻（iss-mxf558st）。"""
+    gr = pytest.importorskip("gradio")
+    from astock.advisor.shell import build_advisor_shell
+
+    stale = "2026-01-01 03:00"
+    with gr.Blocks() as demo:
+        build_advisor_shell(research_builder=lambda: None, view_time=stale)
+
+    today = datetime.datetime.now().strftime("%Y-%m-%d")
+    fns = {getattr(fn.fn, "__name__", ""): fn for fn in demo.fns.values()}
+
+    context_html = fns["_on_workspace"].fn("decision")[0]
+    assert stale not in context_html
+    assert today in context_html
+
+    command_html = fns["_on_command_submit"].fn("决策")[1]
+    assert stale not in command_html
+    assert today in command_html
+
+    mode_html = fns["_on_mode"].fn("分析", "decision")
+    assert stale not in mode_html
+    assert today in mode_html
 
 
 def test_data_as_of_label_prefers_trade_date_then_falls_back_to_mtime(tmp_path, monkeypatch):

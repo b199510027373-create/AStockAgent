@@ -9,6 +9,7 @@ Gradio 组件，不计算指标、不读行情、不写台账（ARCH-01）。
 
 from __future__ import annotations
 
+import datetime
 import html
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
@@ -134,6 +135,11 @@ class ContextState:
     @property
     def title(self) -> str:
         return get_workspace(self.workspace).title
+
+
+def _now_label() -> str:
+    """回调内取当前时刻：常驻进程不能复用构建期 view_time（评审 iss-mxf558st）。"""
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
 
 
 def state_for_workspace(
@@ -736,7 +742,12 @@ def build_advisor_shell(
 
     def _on_workspace(value: str | None):
         state = state_for_workspace(
-            value, obj=obj, obj_kind=obj_kind, window=window, data_as_of=data_as_of, view_time=view_time
+            value,
+            obj=obj,
+            obj_kind=obj_kind,
+            window=window,
+            data_as_of=data_as_of,
+            view_time=_now_label(),
         )
         return [
             render_context_bar_html(state),
@@ -750,6 +761,7 @@ def build_advisor_shell(
             base,
             workspace=normalize_workspace(workspace_id or workspace_switch.value),
             mode=mode or base.mode,
+            view_time=_now_label(),
         )
         return render_context_bar_html(state)
 
@@ -762,7 +774,12 @@ def build_advisor_shell(
             # 失败/空查询：按 command_outputs 数量返回 no-op，最后一项才是提示 HTML。
             return [gr.update()] * (len(command_outputs) - 1) + [hint]
         state = state_for_workspace(
-            workspace_id, obj=obj, obj_kind=obj_kind, window=window, data_as_of=data_as_of, view_time=view_time
+            workspace_id,
+            obj=obj,
+            obj_kind=obj_kind,
+            window=window,
+            data_as_of=data_as_of,
+            view_time=_now_label(),
         )
         return [
             gr.update(value=state.workspace),

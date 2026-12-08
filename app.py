@@ -543,16 +543,29 @@ def _data_as_of_label() -> str:
     return f"{stamp} · 本地缓存写入"
 
 
-def _open_command_object(query):
-    """命令面板「对象」命令：预填单股代码并直接触发体检（跳转对象，而不只是跳工作区）。"""
+def _prefill_command_object(query):
+    """命令面板「对象」命令的轻量预填：只写单股代码框，不等取数/LLM。
+
+    预填与体检拆成两个 submit 监听：LLM 慢或失败时，用户也能立刻在代码框看到
+    命中的对象（评审 iss-mxf558u7）。
+    """
     shell = _SHELL.get("shell")
     if shell is None or not _RESEARCH_SINGLE:
-        return [gr.update()] * 4
+        return gr.update()
+    target = resolve_object_target(query, shell.catalog)
+    return gr.update(value=target) if target else gr.update()
+
+
+def _open_command_object(query):
+    """对象命中时触发体检结果（md/plot/pattern）；代码框由预填监听负责。"""
+    shell = _SHELL.get("shell")
+    if shell is None or not _RESEARCH_SINGLE:
+        return [gr.update()] * 3
     target = resolve_object_target(query, shell.catalog)
     if not target:
-        return [gr.update()] * 4
+        return [gr.update()] * 3
     md, plot, pattern = single(target, "basic")
-    return [gr.update(value=target), md, plot, pattern]
+    return [md, plot, pattern]
 
 
 def _refresh_context_bar():
@@ -578,12 +591,17 @@ with gr.Blocks(title="AStockAgent 私人证券研究台") as app:
     _SHELL["shell"] = shell
     # 页面加载/刷新时重新聚合横幅（构建期只算一次，16:40 调度结果进不来）
     bind_banner_refresh(app, shell.research_banner)
-    # 命令面板对象跳转：命中对象时预填单股代码并直接体检
+    # 命令面板对象跳转：轻量预填代码框 + 独立体检，避免 LLM 拖慢「跳转」
     if _RESEARCH_SINGLE:
+        shell.command_box.submit(
+            _prefill_command_object,
+            shell.command_box,
+            _RESEARCH_SINGLE["code"],
+        )
         shell.command_box.submit(
             _open_command_object,
             shell.command_box,
-            [_RESEARCH_SINGLE[key] for key in ("code", "md", "plot", "pattern")],
+            [_RESEARCH_SINGLE[key] for key in ("md", "plot", "pattern")],
         )
     # Context Bar 的时点随页面加载刷新
     app.load(_refresh_context_bar, None, shell.context_html)
