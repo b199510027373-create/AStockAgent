@@ -1,0 +1,230 @@
+"""研究区图表主题回归（ADR-020 / plan-20261209-001）。
+
+验收点：
+- 单股 ``_plot`` / ``_plot_full`` 与组合 ``p_charts`` 的布局只来自
+  ``design.plotly_layout``，不再出现 ``plotly_white``、``lightblue`` 与旧蓝白色。
+- Plotly SVG 的背景/文字/网格在 Dark 下由 ``design.advisor_css`` 的桥接规则
+  跟随 CSS 变量（Dark 无白底）。
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from astock.advisor import design
+
+ROOT = Path(__file__).resolve().parents[1]
+APP_SOURCE = (ROOT / "app.py").read_text(encoding="utf-8")
+
+#: 旧研究区图表用过的硬编码色（验收：这些不能出现在 app.py 的图表代码里）。
+LEGACY_CHART_COLORS = (
+    "#FF8C00",
+    "#2E8B57",
+    "#8B008B",
+    "#1565C0",
+    "#C62828",
+    "#EF5350",
+    "#26A69A",
+    "#FFA726",
+    "#66BB6A",
+    "#00ACC1",
+    "#795548",
+    "#424242",
+    "lightblue",
+    "plotly_white",
+)
+
+
+@pytest.fixture(scope="module")
+def app_module():
+    pytest.importorskip("gradio")
+    import app as module
+
+    return module
+
+
+@pytest.fixture(scope="module")
+def ohlcv() -> pd.DataFrame:
+    days = pd.bdate_range("2026-09-01", periods=40)
+    base = pd.Series(range(40), dtype=float) + 100.0
+    df = pd.DataFrame(
+        {
+            "trade_date": days,
+            "open": base,
+            "high": base + 2,
+            "low": base - 2,
+            "close": base + 0.5,
+            "vol": 1000.0 + base * 10,
+            "ma5": base - 0.5,
+            "ma20": base - 1.0,
+            "ma60": base - 2.0,
+            "upper_band": base + 4,
+            "lower_band": base - 4,
+            "vol_ma20": 1500.0 + base,
+            "ema12": base - 0.3,
+            "ema26": base - 0.6,
+            "obv": base * 100,
+            "macd": (base - 100.0) / 10.0 - 1.0,
+            "macd_sig": (base - 100.0) / 12.0 - 1.0,
+            "k": 50.0 + (base - 100.0),
+            "d": 48.0 + (base - 100.0),
+            "j": 52.0 + (base - 100.0),
+            "cci": (base - 100.0) * 2,
+            "psy": 50.0 + (base - 100.0) / 2,
+            "vr": 80.0 + (base - 100.0),
+            "atr": 1.0 + (base - 100.0) / 10.0,
+        }
+    )
+    return df
+
+
+def _all_colors(fig) -> set[str]:
+    """收集图里所有 line/marker 颜色，用于断言没有旧色板。"""
+    colors: set[str] = set()
+    for trace in fig.data:
+        line = getattr(trace, "line", None)
+        color = getattr(line, "color", None) if line is not None else None
+        if isinstance(color, str):
+            colors.add(color)
+        marker = getattr(trace, "marker", None)
+        if marker is not None:
+            if isinstance(marker.color, str):
+                colors.add(marker.color)
+            elif marker.color is not None:
+                colors.update(str(item) for item in marker.color)
+        for attr in ("increasing", "decreasing"):
+            direction = getattr(trace, attr, None)
+            value = getattr(getattr(direction, "line", None), "color", None)
+            if isinstance(value, str):
+                colors.add(value)
+    return colors
+
+
+def test_app_py_has_no_legacy_chart_palette():
+    """验收 1：图表代码不再写死旧蓝白/旧色板与 plotly_white 模板。"""
+    for legacy in LEGACY_CHART_COLORS:
+        assert legacy not in APP_SOURCE, f"app.py 仍含旧图表色板：{legacy}"
+
+
+def test_plot_uses_design_layout_and_token_colors(app_module, ohlcv):
+    fig = app_module._plot(ohlcv, "600519.SH")
+    layout = fig.layout
+
+    assert layout.paper_bgcolor == "rgba(0,0,0,0)"
+    assert layout.plot_bgcolor == "rgba(0,0,0,0)"
+    assert "plotly_white" not in fig.to_json()
+    # 坐标轴样式必须应用到所有子图（_apply_chart_layout 的 update_xaxes/update_yaxes）
+    hairline = design.TOKENS["light"]["border.hairline"]
+    assert layout.xaxis.gridcolor == hairline
+    assert layout.xaxis2.gridcolor == hairline
+    assert layout.yaxis2.gridcolor == hairline
+
+    light = design.TOKENS["light"]
+    palette = design.plotly_colorway("light")
+    line_colors = {
+        trace.name: trace.line.color
+        for trace in fig.data
+        if getattr(trace, "line", None) is not None
+        and getattr(trace.line, "color", None) is not None
+    }
+    assert line_colors["MA5"] == palette[0]
+    assert line_colors["MA20"] == palette[1]
+    assert line_colors["MA60"] == palette[4]
+
+    candle = next(trace for trace in fig.data if getattr(trace, "type", "") == "candlestick")
+    assert candle.increasing.line.color == light["positive"]
+    assert candle.decreasing.line.color == light["negative"]
+    assert candle.increasing.fillcolor == design.rgba(light["positive"], 0.55)
+
+    vol = next(trace for trace in fig.data if getattr(trace, "type", "") == "bar")
+    assert set(vol.marker.color) <= {light["positive"], light["negative"]}
+
+
+def test_plot_full_stays_on_design_colorway(app_module, ohlcv):
+    fig = app_module._plot_full(ohlcv, "600519.SH")
+    assert "plotly_white" not in fig.to_json()
+    assert fig.layout.paper_bgcolor == "rgba(0,0,0,0)"
+    assert fig.layout.plot_bgcolor == "rgba(0,0,0,0)"
+    assert tuple(fig.layout.colorway) == design.plotly_colorway("light")
+
+    light = design.TOKENS["light"]
+    palette = design.plotly_colorway("light")
+    band = design.rgba(light["text.muted"], 0.55)
+    allowed = set(palette) | {light["accent.strong"], band, light["positive"], light["negative"]}
+    colors = _all_colors(fig)
+    assert colors, "全指标图没有任何颜色，断言会失去意义"
+    assert colors <= allowed, f"出现未托管的图表颜色：{colors - allowed}"
+
+
+def test_p_charts_empty_state_uses_design_layout(app_module):
+    figures = app_module.p_charts({})
+    assert len(figures) == 3
+    for fig in figures:
+        assert fig.layout.paper_bgcolor == "rgba(0,0,0,0)"
+        assert fig.layout.plot_bgcolor == "rgba(0,0,0,0)"
+        assert fig.layout.title.text == "无数据"
+
+
+def test_p_charts_nav_heatmap_vol_use_tokens(app_module):
+    index = pd.bdate_range("2026-09-01", periods=30)
+    rets = {
+        "600519.SH": pd.Series([0.01, -0.005, 0.02] * 10, index=index),
+        "000001.SZ": pd.Series([0.0, 0.004, -0.01] * 10, index=index),
+        "300750.SZ": pd.Series([-0.01, 0.006, 0.015] * 10, index=index),
+    }
+    f1, f2, f3 = app_module.p_charts(rets)
+    palette = design.plotly_colorway("light")
+    light = design.TOKENS["light"]
+
+    assert [trace.line.color for trace in f1.data] == list(palette[:3])
+    assert "plotly_white" not in f1.to_json()
+
+    heatmap = f2.data[0]
+    assert heatmap.type == "heatmap"
+    scale = f2.layout.coloraxis.colorscale
+    assert scale[0][1] == light["negative"]
+    assert scale[-1][1] == light["positive"]
+    assert "plotly_white" not in f2.to_json()
+
+    assert f3.data[0].marker.color == palette[0]
+    assert "plotly_white" not in f3.to_json()
+    for fig in (f1, f2, f3):
+        assert fig.layout.paper_bgcolor == "rgba(0,0,0,0)"
+        assert fig.layout.plot_bgcolor == "rgba(0,0,0,0)"
+
+
+def test_chart_helpers_read_layout_and_colorway_from_design(app_module, monkeypatch, ohlcv):
+    """接入点：改 design.plotly_layout / plotly_colorway 必须直接反映到研究区图表。"""
+    sentinel_layout = design.plotly_layout("light")
+    sentinel_layout["paper_bgcolor"] = "rgba(1,2,3,0.5)"
+    monkeypatch.setattr(app_module, "plotly_layout", lambda theme="light": sentinel_layout)
+    monkeypatch.setattr(
+        app_module, "plotly_colorway", lambda theme="light": ("#010101", "#020202", "#030303", "#040404", "#050505", "#060606")
+    )
+
+    fig = app_module._plot(ohlcv, "600519.SH")
+    assert fig.layout.paper_bgcolor == "rgba(1,2,3,0.5)"
+    assert fig.data[1].line.color == "#010101"
+    assert fig.data[2].line.color == "#020202"
+
+
+def test_advisor_css_bridges_plotly_background_into_dark():
+    css = design.advisor_css()
+    bridge = css.split("Plotly 图表主题桥接", 1)[1].split("响应式：桌面优先", 1)[0]
+
+    assert ".js-plotly-plot .plotly .bg" in bridge
+    assert "var(--ad-bg-surface)" in bridge
+    assert "var(--ad-text-primary)" in bridge
+    assert "var(--ad-border-hairline)" in bridge
+    assert ".hovertext" in bridge
+    # 桥接段全部用 CSS 变量，不能再写死 hex（服务端只输出 Light token）
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", bridge), "Plotly 桥接样式不应写死十六进制色"
+
+
+def test_rgba_helper_builds_plotly_alpha_colors():
+    assert design.rgba("#8A6A3B", 0.1) == "rgba(138,106,59,0.1)"
+    assert design.rgba("#111315", 0.55) == "rgba(17,19,21,0.55)"

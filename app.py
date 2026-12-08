@@ -28,13 +28,17 @@ from astock.llm import chat as llm_chat
 from astock.agent_chat_ui import agent_export_allowed_paths, build_agent_chat_tab
 from astock.agent.store import DEFAULT_DB_PATH as AGENT_DB_PATH
 from astock.advisor import (
+    TOKENS,
     advisor_css,
     advisor_js,
     advisor_theme,
     build_advisor_shell,
+    plotly_colorway,
+    plotly_layout,
     render_context_bar_html,
     resolve_object_target,
 )
+from astock.advisor.design import rgba
 
 # >>>>>>>>>>>> 配置区 <<<<<<<<<<<<<
 TUSHARE_TOKEN = os.getenv("TUSHARE_TOKEN", "")
@@ -144,9 +148,9 @@ def _citation_block(citations):
 # ====== 5. 单股体检（补齐K线图表）=====
 def single(ts_code, view_mode="basic"):
     df = get_df(ts_code)
-    if df.empty: return "❌ 无数据", go.Figure(), "无形态"
+    if df.empty: return "❌ 无数据", _blank_figure("无数据"), "无形态"
     df = ind(df)
-    if df.empty: return "❌ 数据不足", go.Figure(), "无形态"
+    if df.empty: return "❌ 数据不足", _blank_figure("数据不足"), "无形态"
     L = df.iloc[-1]
     trend = "多头" if L.ma5 > L.ma20 else "空头"
     summary = f"【{ts_code}】收{L.close:.2f} MA5/20/60={L.ma5:.1f}/{L.ma20:.1f}/{L.ma60:.1f} RSI={L.rsi:.1f}"
@@ -163,8 +167,66 @@ def single(ts_code, view_mode="basic"):
     fig = _plot(df, ts_code) if view_mode == "basic" else _plot_full(df, ts_code)
     pattern_text = detect_patterns(df)
     return f"{summary}\n\n🤖 {ai}", fig, pattern_text
+# ====== 5b. 图表主题（ADR-020：design.plotly_layout 是唯一布局来源）======
+def _chart_layout(title: str = "", **overrides: object) -> dict[str, object]:
+    """研究区图表统一布局；颜色/字体/网格全部来自 design 模块。"""
+    layout: dict[str, object] = dict(plotly_layout("light"))
+    if title:
+        existing = layout.get("title")
+        title_spec = dict(existing) if isinstance(existing, dict) else {}
+        title_spec["text"] = title
+        layout["title"] = title_spec
+    layout.update(overrides)
+    return layout
+
+
+def _apply_chart_layout(fig: go.Figure, title: str, **overrides: object) -> go.Figure:
+    """把统一布局应用到整张图（含全部子图的坐标轴），透明底跟随壳层。"""
+    layout = _chart_layout(title, **overrides)
+    xaxis = layout.pop("xaxis", {})
+    yaxis = layout.pop("yaxis", {})
+    fig.update_layout(**layout)
+    fig.update_xaxes(**xaxis)  # type: ignore[arg-type]
+    fig.update_yaxes(**yaxis)  # type: ignore[arg-type]
+    return fig
+
+
+def _blank_figure(title: str) -> go.Figure:
+    """空图也走统一布局，避免占位图在 Dark 下闪白。"""
+    return _apply_chart_layout(go.Figure(), title, height=320)
+
+
+def _chart_colors(theme: str = "light") -> dict[str, str]:
+    """图表色映射：色序来自 plotly_colorway，涨跌/布林带来自 token。"""
+    tokens = TOKENS[theme]
+    palette = plotly_colorway(theme)
+    band = tokens["text.muted"]
+    return {
+        "ma5": palette[0],
+        "ma20": palette[1],
+        "ma60": palette[4],
+        "ema12": tokens["accent.strong"],
+        "ema26": palette[3],
+        "band": rgba(band, 0.55),
+        "band_fill": rgba(band, 0.10),
+        "vol_ma20": palette[4],
+        "up": tokens["positive"],
+        "down": tokens["negative"],
+        "obv": palette[1],
+        "signal": palette[3],
+        "k": tokens["accent.strong"],
+        "d": palette[1],
+        "j": palette[2],
+        "cci": palette[3],
+        "psy": palette[2],
+        "vr": palette[0],
+        "atr": palette[1],
+    }
+
+
 def _plot(df, code):
     """绘制基础K线视图：K线 + MA + 布林带 + 成交量，干净可交互"""
+    c = _chart_colors()
     fig = make_subplots(
         rows=2, cols=1,
         shared_xaxes=True,
@@ -173,26 +235,27 @@ def _plot(df, code):
     )
     fig.add_trace(go.Candlestick(
         x=df.trade_date, open=df.open, high=df.high, low=df.low, close=df.close,
-        name="K线", showlegend=False
+        name="K线", showlegend=False,
+        increasing_line_color=c["up"], decreasing_line_color=c["down"],
+        increasing_fillcolor=rgba(c["up"], 0.55), decreasing_fillcolor=rgba(c["down"], 0.55),
     ), row=1, col=1)
-    fig.add_trace(go.Scatter(x=df.trade_date, y=df.ma5, line=dict(color="#FF8C00", width=1.5), name="MA5"), row=1, col=1)
-    fig.add_trace(go.Scatter(x=df.trade_date, y=df.ma20, line=dict(color="#2E8B57", width=1.5), name="MA20"), row=1, col=1)
-    fig.add_trace(go.Scatter(x=df.trade_date, y=df.ma60, line=dict(color="#8B008B", width=1.5), name="MA60"), row=1, col=1)
-    fig.add_trace(go.Scatter(x=df.trade_date, y=df.upper_band, line=dict(color="rgba(128,128,128,0.5)", width=1, dash="dash"), name="上轨"), row=1, col=1)
-    fig.add_trace(go.Scatter(x=df.trade_date, y=df.lower_band, line=dict(color="rgba(128,128,128,0.5)", width=1, dash="dash"), name="下轨", fill='tonexty', fillcolor='rgba(128,128,128,0.06)'), row=1, col=1)
-    vol_colors = ["#EF5350" if c >= o else "#26A69A" for c, o in zip(df.close, df.open)]
+    fig.add_trace(go.Scatter(x=df.trade_date, y=df.ma5, line=dict(color=c["ma5"], width=1.5), name="MA5"), row=1, col=1)
+    fig.add_trace(go.Scatter(x=df.trade_date, y=df.ma20, line=dict(color=c["ma20"], width=1.5), name="MA20"), row=1, col=1)
+    fig.add_trace(go.Scatter(x=df.trade_date, y=df.ma60, line=dict(color=c["ma60"], width=1.5), name="MA60"), row=1, col=1)
+    fig.add_trace(go.Scatter(x=df.trade_date, y=df.upper_band, line=dict(color=c["band"], width=1, dash="dash"), name="上轨"), row=1, col=1)
+    fig.add_trace(go.Scatter(x=df.trade_date, y=df.lower_band, line=dict(color=c["band"], width=1, dash="dash"), name="下轨", fill='tonexty', fillcolor=c["band_fill"]), row=1, col=1)
+    vol_colors = [c["up"] if close >= open_ else c["down"] for close, open_ in zip(df.close, df.open)]
     fig.add_trace(go.Bar(x=df.trade_date, y=df.vol, marker_color=vol_colors, name="成交量", showlegend=False), row=2, col=1)
-    fig.add_trace(go.Scatter(x=df.trade_date, y=df.vol_ma20, line=dict(color="#FFA726", width=1.5, dash="dot"), name="量MA20"), row=2, col=1)
-    fig.update_layout(
-        title=f"{code} 基础K线图",
+    fig.add_trace(go.Scatter(x=df.trade_date, y=df.vol_ma20, line=dict(color=c["vol_ma20"], width=1.5, dash="dot"), name="量MA20"), row=2, col=1)
+    _apply_chart_layout(
+        fig, f"{code} 基础K线图",
         height=650,
-        template="plotly_white",
         hovermode="x unified",
         showlegend=True,
         legend=dict(orientation="h", y=1.12, x=0.5, xanchor="center"),
         xaxis_rangeslider_visible=True,
         xaxis_rangeslider_thickness=0.06,
-        margin=dict(t=60, b=30, l=50, r=20)
+        margin=dict(t=60, b=30, l=50, r=20),
     )
     fig.update_yaxes(title_text="价格", row=1, col=1)
     fig.update_yaxes(title_text="成交量", row=2, col=1)
@@ -200,36 +263,44 @@ def _plot(df, code):
 
 def _plot_full(df, code):
     """全指标视图：6行子图"""
+    c = _chart_colors()
     fig = make_subplots(
         rows=6, cols=1, shared_xaxes=True, vertical_spacing=0.02,
         row_heights=[0.40, 0.10, 0.12, 0.12, 0.12, 0.14]
     )
-    fig.add_trace(go.Candlestick(x=df.trade_date, open=df.open, high=df.high, low=df.low, close=df.close, name="K线", showlegend=False), row=1, col=1)
-    fig.add_trace(go.Scatter(x=df.trade_date, y=df.ma5, line=dict(color="#FF8C00", width=1), name="MA5"), row=1, col=1)
-    fig.add_trace(go.Scatter(x=df.trade_date, y=df.ma20, line=dict(color="#2E8B57", width=1), name="MA20"), row=1, col=1)
-    fig.add_trace(go.Scatter(x=df.trade_date, y=df.ma60, line=dict(color="#8B008B", width=1), name="MA60"), row=1, col=1)
-    fig.add_trace(go.Scatter(x=df.trade_date, y=df.ema12, line=dict(color="#1565C0", width=1, dash="dot"), name="EMA12"), row=1, col=1)
-    fig.add_trace(go.Scatter(x=df.trade_date, y=df.ema26, line=dict(color="#C62828", width=1, dash="dot"), name="EMA26"), row=1, col=1)
-    fig.add_trace(go.Scatter(x=df.trade_date, y=df.upper_band, line=dict(color="rgba(128,128,128,0.4)", width=1, dash="dash"), name="上轨"), row=1, col=1)
-    fig.add_trace(go.Scatter(x=df.trade_date, y=df.lower_band, line=dict(color="rgba(128,128,128,0.4)", width=1, dash="dash"), name="下轨", fill='tonexty', fillcolor='rgba(128,128,128,0.06)'), row=1, col=1)
-    vol_colors = ["#EF5350" if c>=o else "#26A69A" for c,o in zip(df.close, df.open)]
+    fig.add_trace(go.Candlestick(
+        x=df.trade_date, open=df.open, high=df.high, low=df.low, close=df.close,
+        name="K线", showlegend=False,
+        increasing_line_color=c["up"], decreasing_line_color=c["down"],
+        increasing_fillcolor=rgba(c["up"], 0.55), decreasing_fillcolor=rgba(c["down"], 0.55),
+    ), row=1, col=1)
+    fig.add_trace(go.Scatter(x=df.trade_date, y=df.ma5, line=dict(color=c["ma5"], width=1), name="MA5"), row=1, col=1)
+    fig.add_trace(go.Scatter(x=df.trade_date, y=df.ma20, line=dict(color=c["ma20"], width=1), name="MA20"), row=1, col=1)
+    fig.add_trace(go.Scatter(x=df.trade_date, y=df.ma60, line=dict(color=c["ma60"], width=1), name="MA60"), row=1, col=1)
+    fig.add_trace(go.Scatter(x=df.trade_date, y=df.ema12, line=dict(color=c["ema12"], width=1, dash="dot"), name="EMA12"), row=1, col=1)
+    fig.add_trace(go.Scatter(x=df.trade_date, y=df.ema26, line=dict(color=c["ema26"], width=1, dash="dot"), name="EMA26"), row=1, col=1)
+    fig.add_trace(go.Scatter(x=df.trade_date, y=df.upper_band, line=dict(color=c["band"], width=1, dash="dash"), name="上轨"), row=1, col=1)
+    fig.add_trace(go.Scatter(x=df.trade_date, y=df.lower_band, line=dict(color=c["band"], width=1, dash="dash"), name="下轨", fill='tonexty', fillcolor=c["band_fill"]), row=1, col=1)
+    vol_colors = [c["up"] if close >= open_ else c["down"] for close, open_ in zip(df.close, df.open)]
     fig.add_trace(go.Bar(x=df.trade_date, y=df.vol, marker_color=vol_colors, name="成交量"), row=2, col=1)
-    fig.add_trace(go.Scatter(x=df.trade_date, y=df.obv, line=dict(color="#00ACC1", width=1), name="OBV"), row=2, col=1)
-    macd_colors = ["#EF5350" if v<0 else "#66BB6A" for v in df.macd]
+    fig.add_trace(go.Scatter(x=df.trade_date, y=df.obv, line=dict(color=c["obv"], width=1), name="OBV"), row=2, col=1)
+    macd_colors = [c["up"] if v >= 0 else c["down"] for v in df.macd]
     fig.add_trace(go.Bar(x=df.trade_date, y=df.macd, marker_color=macd_colors, name="MACD"), row=3, col=1)
-    fig.add_trace(go.Scatter(x=df.trade_date, y=df.macd_sig, line=dict(color="#C62828", width=1), name="Signal"), row=3, col=1)
-    fig.add_trace(go.Scatter(x=df.trade_date, y=df.k, line=dict(color="#1565C0", width=1), name="K"), row=4, col=1)
-    fig.add_trace(go.Scatter(x=df.trade_date, y=df.d, line=dict(color="#FF8C00", width=1), name="D"), row=4, col=1)
-    fig.add_trace(go.Scatter(x=df.trade_date, y=df.j, line=dict(color="#8B008B", width=1), name="J"), row=4, col=1)
-    fig.add_trace(go.Scatter(x=df.trade_date, y=df.cci, line=dict(color="#C62828", width=1), name="CCI"), row=5, col=1)
-    fig.add_trace(go.Scatter(x=df.trade_date, y=df.psy, line=dict(color="#2E8B57", width=1), name="PSY"), row=5, col=1)
-    fig.add_trace(go.Scatter(x=df.trade_date, y=df.vr, line=dict(color="#795548", width=1), name="VR"), row=6, col=1)
-    fig.add_trace(go.Scatter(x=df.trade_date, y=df.atr, line=dict(color="#424242", width=1), name="ATR"), row=6, col=1)
-    fig.update_layout(
-        title=f"{code} 全指标技术分析",
-        height=1150, template="plotly_white", hovermode="x unified",
-        showlegend=True, xaxis_rangeslider_visible=False,
-        margin=dict(t=50, b=20, l=50, r=20)
+    fig.add_trace(go.Scatter(x=df.trade_date, y=df.macd_sig, line=dict(color=c["signal"], width=1), name="Signal"), row=3, col=1)
+    fig.add_trace(go.Scatter(x=df.trade_date, y=df.k, line=dict(color=c["k"], width=1), name="K"), row=4, col=1)
+    fig.add_trace(go.Scatter(x=df.trade_date, y=df.d, line=dict(color=c["d"], width=1), name="D"), row=4, col=1)
+    fig.add_trace(go.Scatter(x=df.trade_date, y=df.j, line=dict(color=c["j"], width=1), name="J"), row=4, col=1)
+    fig.add_trace(go.Scatter(x=df.trade_date, y=df.cci, line=dict(color=c["cci"], width=1), name="CCI"), row=5, col=1)
+    fig.add_trace(go.Scatter(x=df.trade_date, y=df.psy, line=dict(color=c["psy"], width=1), name="PSY"), row=5, col=1)
+    fig.add_trace(go.Scatter(x=df.trade_date, y=df.vr, line=dict(color=c["vr"], width=1), name="VR"), row=6, col=1)
+    fig.add_trace(go.Scatter(x=df.trade_date, y=df.atr, line=dict(color=c["atr"], width=1), name="ATR"), row=6, col=1)
+    _apply_chart_layout(
+        fig, f"{code} 全指标技术分析",
+        height=1150,
+        hovermode="x unified",
+        showlegend=True,
+        xaxis_rangeslider_visible=False,
+        margin=dict(t=50, b=20, l=50, r=20),
     )
     for i, lbl in enumerate(["价格","量能","MACD","KDJ","CCI/PSY","VR/ATR"], 1):
         fig.update_yaxes(title_text=lbl, row=i, col=1)
@@ -256,13 +327,25 @@ def portfolio(text):
     return f"📊 组合健康度 {score:.1f}/10\n"+"\n".join(reps)+f"\n\n🤖 {ai}", rets, None
 
 def p_charts(rets):
-    if not rets: e=go.Figure(); e.update_layout(title="无数据"); return e,e,e
+    if not rets: return _blank_figure("无数据"), _blank_figure("无数据"), _blank_figure("无数据")
     dfr = pd.DataFrame(rets).sort_index()
     nav = (1 + dfr.fillna(0)).cumprod()
-    f1 = go.Figure([go.Scatter(x=nav.index,y=nav[c],mode="lines",name=c) for c in nav.columns]); f1.update_layout(title="净值曲线",template="plotly_white")
-    f2 = px.imshow(dfr.corr(),text_auto=".2f",title="相关性热力图",template="plotly_white")
+    c = _chart_colors()
+    palette = plotly_colorway()
+    f1 = go.Figure([
+        go.Scatter(x=nav.index, y=nav[col], mode="lines", name=col,
+                   line=dict(color=palette[i % len(palette)]))
+        for i, col in enumerate(nav.columns)
+    ])
+    _apply_chart_layout(f1, "净值曲线", height=360, hovermode="x unified")
+    f2 = px.imshow(
+        dfr.corr(), text_auto=".2f", title="相关性热力图",
+        color_continuous_scale=[[0.0, c["down"]], [0.5, "rgba(0,0,0,0)"], [1.0, c["up"]]],
+    )
+    _apply_chart_layout(f2, "相关性热力图", height=360)
     vol = dfr.std()*np.sqrt(252)
-    f3 = go.Figure([go.Bar(x=vol.index,y=vol.values,marker_color="lightblue")]); f3.update_layout(title="年化波动率",template="plotly_white")
+    f3 = go.Figure([go.Bar(x=vol.index, y=vol.values, marker_color=c["ma5"])])
+    _apply_chart_layout(f3, "年化波动率", height=360)
     return f1,f2,f3
 
 # ====== 7. 每日简报 ======

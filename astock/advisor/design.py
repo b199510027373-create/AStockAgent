@@ -177,6 +177,12 @@ def contrast_ratio(foreground: str, background: str) -> float:
     return (lighter + 0.05) / (darker + 0.05)
 
 
+def rgba(hex_color: str, alpha: float) -> str:
+    """把 token 的十六进制色转成 Plotly 可用的 rgba()，避免图表里再写死颜色。"""
+    red, green, blue = (round(channel * 255) for channel in _channels(hex_color))
+    return f"rgba({red},{green},{blue},{alpha:g})"
+
+
 # ---------------------------------------------------------------------------
 # CSS
 # ---------------------------------------------------------------------------
@@ -388,6 +394,36 @@ button.secondary { background: transparent !important; border: 1px solid var(--a
 .ad-tray-item { border-top: 1px solid var(--ad-border-hairline); padding-top: var(--ad-space-xs); }
 .ad-tray-item .ad-kicker { letter-spacing: 0.06em; }
 
+/* ---------- Plotly 图表主题桥接 ----------
+   图表由服务端按 Light token 生成，颜色写进 SVG；这里用 CSS 变量把
+   背景/文字/网格/悬停框/工具栏跟随 Gradio 的 .dark 类，避免 Dark 下白底。 */
+.js-plotly-plot .plotly .bg,
+.js-plotly-plot .plotly .plotbg { fill: var(--ad-bg-surface) !important; }
+.js-plotly-plot .plotly .gtitle { fill: var(--ad-text-primary) !important; }
+.js-plotly-plot .plotly .xtitle,
+.js-plotly-plot .plotly .ytitle { fill: var(--ad-text-muted) !important; }
+.js-plotly-plot .plotly .xtick text,
+.js-plotly-plot .plotly .ytick text,
+.js-plotly-plot .plotly .colorbar .ytick text { fill: var(--ad-text-muted) !important; }
+.js-plotly-plot .plotly .legendtext { fill: var(--ad-text-secondary) !important; }
+.js-plotly-plot .plotly .heatmaplayer text { fill: var(--ad-text-primary) !important; }
+.js-plotly-plot .plotly .gridlayer .grid,
+.js-plotly-plot .plotly .zerolinelayer .zeroline,
+.js-plotly-plot .plotly .axis .domain,
+.js-plotly-plot .plotly .axis .tick line { stroke: var(--ad-border-hairline) !important; }
+.js-plotly-plot .plotly .hoverlayer .hovertext path {
+  fill: var(--ad-bg-elevated) !important;
+  stroke: var(--ad-border-hairline) !important;
+}
+.js-plotly-plot .plotly .hoverlayer .hovertext text { fill: var(--ad-text-primary) !important; }
+.js-plotly-plot .plotly .rangeslider-bg {
+  fill: var(--ad-bg-surface) !important;
+  stroke: var(--ad-border-hairline) !important;
+}
+.js-plotly-plot .plotly .rangeslider-mask-min,
+.js-plotly-plot .plotly .rangeslider-mask-max { fill: var(--ad-bg-surface) !important; opacity: 0.35 !important; }
+.js-plotly-plot .plotly .modebar-btn path { fill: var(--ad-text-muted) !important; }
+
 /* ---------- 响应式：桌面优先 1440，最小 1280 ---------- */
 @media (max-width: 1280px) {
   .ad-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -456,6 +492,7 @@ def plotly_layout(theme: str = "light") -> dict[str, object]:
     """图表统一布局：透明底、hairline 网格、低饱和色序，不用 Plotly 默认蓝。"""
     tokens = TOKENS[theme]
     return {
+        "template": "none",
         "paper_bgcolor": "rgba(0,0,0,0)",
         "plot_bgcolor": "rgba(0,0,0,0)",
         "font": {
@@ -523,6 +560,7 @@ __all__ = [
     "plotly_colorway",
     "plotly_layout",
     "relative_luminance",
+    "rgba",
     "token",
     "validate_tokens",
 ]
