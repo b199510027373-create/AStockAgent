@@ -186,7 +186,7 @@ https://github.com/b199510027373-create/AStockAgent/actions/runs/41402554097
 - `git ls-files` 未发现 `.env`、`env.env`、`.venv/`、`cache/`、`data/recommendations/`、`__pycache__/`、`*.pyc`；`.env.example` 已跟踪。
 - CI 覆盖「依赖安装（精确锁定）+ 敏感文件检查 + 语法编译 + 全仓 `ruff check astock tests` + `mypy astock app.py` + pytest + 覆盖率门槛（`.coveragerc`，当前 80.56%）」；UI/图表模块在 `.coveragerc` 中排除。
 - 历史基线（2026-11-03，已被取代）：`mypy` 覆盖 22 个源文件；覆盖率 57%（3492 statements / 1493 miss）。
-- 当前基线（2026-11-29 更新，main `0ff93aa` 合并后）：`mypy astock app.py` = 47 source files Success；`pytest tests -q -m "not png"` 本地 1048 passed / 3 skipped / 6 deselected、CI Linux 1047 passed / 4 skipped；覆盖率本地 13773/2489 = 81.93%、CI Linux 13773/2493 = 81.90%（PR #55 run 46171968986，门禁 80.56%），`astock/scoring.py` 98.01%。
+- 当前基线（2026-11-29 更新，main `0ff93aa` 合并后；2026-12-09 plan-20261207-002 新增 advisor 后复核）：`mypy astock app.py` = 50 source files Success；`pytest tests -q -m "not png"` 本地 1048 passed / 3 skipped / 6 deselected、CI Linux 1047 passed / 4 skipped；覆盖率本地 13773/2489 = 81.93%、CI Linux 13773/2493 = 81.90%（PR #55 run 46171968986，门禁 80.56%），`astock/scoring.py` 98.01%。
 
 ## 5. 安全红线
 
