@@ -1,4 +1,5 @@
 import sys, os, time, json, datetime, requests
+from dataclasses import replace
 os.environ.setdefault("NO_PROXY", "127.0.0.1,localhost,::1")
 os.environ.setdefault("no_proxy", "127.0.0.1,localhost,::1")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -26,6 +27,14 @@ from astock.events import build_ai_context
 from astock.llm import chat as llm_chat
 from astock.agent_chat_ui import agent_export_allowed_paths, build_agent_chat_tab
 from astock.agent.store import DEFAULT_DB_PATH as AGENT_DB_PATH
+from astock.advisor import (
+    advisor_css,
+    advisor_js,
+    advisor_theme,
+    build_advisor_shell,
+    render_context_bar_html,
+    resolve_object_target,
+)
 
 # >>>>>>>>>>>> 配置区 <<<<<<<<<<<<<
 TUSHARE_TOKEN = os.getenv("TUSHARE_TOKEN", "")
@@ -378,13 +387,19 @@ def _chat_page_context(question, p_text=""):
         parts.append(_citation_block(citations))
     return "\n".join(parts)
 
-# ====== 11. UI ======
-with gr.Blocks(title="AStockAgent") as app:
-    gr.Markdown("# 📈 AStockAgent 智能投顾（全功能·全指标·真实请求）")
-    
-    portfolio_in = gr.Textbox(label="持仓 代码:权重", placeholder="例如: 600519.SH:0.6,000001.SZ:0.4", lines=2)
-    stocks_cur  = gr.State(",".join(load_stocks()))
+# ====== 11. UI（ADR-019 Advisor Shell：6 工作区；旧 13 Tab 全部保留在研究区） ======
 
+_RESEARCH_SINGLE: dict[str, object] = {}
+_SHELL: dict[str, object] = {}
+
+
+def build_research_tabs():
+    """旧 13 Tab 全部保留，作为「研究」工作区的唯一内容来源。
+
+    不删除任何入口：标签、控件与回调原样挂载，只是从一级 Tab 变为研究区内的
+    二级 Tab；旧路由由 astock.advisor.shell.LEGACY_ROUTES 继续兼容。
+    单股输入框/结果引用登记到 ``_RESEARCH_SINGLE``，供命令面板"跳转对象"预填。
+    """
     with gr.Tabs():
         # — 单股
         with gr.Tab("🔍 单股"):
@@ -395,9 +410,11 @@ with gr.Blocks(title="AStockAgent") as app:
             p = gr.Plot()
             pat = gr.Markdown(label="📊 图形策略识别")
             b.click(lambda c, m: single(c, "basic" if m == "基础视图" else "full"), [c, view_mode], [t, p, pat])
+            _RESEARCH_SINGLE.update({"code": c, "view_mode": view_mode, "md": t, "plot": p, "pattern": pat})
 
         # — 组合
         with gr.Tab("📊 组合"):
+            portfolio_in = gr.Textbox(label="持仓 代码:权重", placeholder="例如: 600519.SH:0.6,000001.SZ:0.4", lines=2)
             b1 = gr.Button("分析组合", variant="primary")
             b2 = gr.Button("统计图表")
             o = gr.Markdown()
@@ -501,8 +518,75 @@ with gr.Blocks(title="AStockAgent") as app:
         # — 回测（新）
         build_backtest_tab()
 
+    return recommend_banner
+
+
+def _data_as_of_label() -> str:
+    """Context Bar 的「数据时点」：优先显示缓存内最新交易日；无交易日再退回写入时间。"""
+    from pathlib import Path
+
+    from astock.config import CACHE_DIR
+
+    daily = Path(CACHE_DIR) / "daily"
+    files = list(daily.glob("*.parquet")) if daily.exists() else []
+    if not files:
+        return "—（无本地缓存）"
+    newest = max(files, key=lambda path: path.stat().st_mtime)
+    try:
+        frame = pd.read_parquet(newest, columns=["trade_date"])
+        latest = pd.to_datetime(frame["trade_date"]).max()
+    except (KeyError, ValueError, OSError):
+        latest = None
+    if latest is not None and not pd.isna(latest):
+        return f"{latest.strftime('%Y-%m-%d')} · 本地缓存（交易日）"
+    stamp = datetime.datetime.fromtimestamp(newest.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+    return f"{stamp} · 本地缓存写入"
+
+
+def _open_command_object(query):
+    """命令面板「对象」命令：预填单股代码并直接触发体检（跳转对象，而不只是跳工作区）。"""
+    shell = _SHELL.get("shell")
+    if shell is None or not _RESEARCH_SINGLE:
+        return [gr.update()] * 4
+    target = resolve_object_target(query, shell.catalog)
+    if not target:
+        return [gr.update()] * 4
+    md, plot, pattern = single(target, "basic")
+    return [gr.update(value=target), md, plot, pattern]
+
+
+def _refresh_context_bar():
+    """每次页面加载刷新视图时点与数据时点，避免常驻进程显示启动时刻。"""
+    shell = _SHELL.get("shell")
+    if shell is None:
+        return gr.update()
+    state = replace(
+        shell.base_state,
+        data_as_of=_data_as_of_label(),
+        view_time=datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+    )
+    return render_context_bar_html(state)
+
+
+with gr.Blocks(title="AStockAgent 私人证券研究台") as app:
+    shell = build_advisor_shell(
+        research_builder=build_research_tabs,
+        objects=[(code, "") for code in load_stocks()],
+        data_as_of=_data_as_of_label(),
+        view_time=datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+    )
+    _SHELL["shell"] = shell
     # 页面加载/刷新时重新聚合横幅（构建期只算一次，16:40 调度结果进不来）
-    bind_banner_refresh(app, recommend_banner)
+    bind_banner_refresh(app, shell.research_banner)
+    # 命令面板对象跳转：命中对象时预填单股代码并直接体检
+    if _RESEARCH_SINGLE:
+        shell.command_box.submit(
+            _open_command_object,
+            shell.command_box,
+            [_RESEARCH_SINGLE[key] for key in ("code", "md", "plot", "pattern")],
+        )
+    # Context Bar 的时点随页面加载刷新
+    app.load(_refresh_context_bar, None, shell.context_html)
 
 # ====== 12. 启动 ======
 if __name__ == "__main__":
@@ -514,7 +598,9 @@ if __name__ == "__main__":
             app.launch(
                 server_port=candidate,
                 share=False,
-                theme="soft",
+                theme=advisor_theme(),
+                css=advisor_css(),
+                head=advisor_js(),
                 allowed_paths=agent_export_allowed_paths(),
             )
             break

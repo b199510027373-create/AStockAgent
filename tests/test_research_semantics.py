@@ -372,7 +372,11 @@ class SiteWideVocabularyTests(unittest.TestCase):
                 yield node.value
 
     def test_no_action_words_outside_compat_mapping(self):
-        allowed = {ROOT / "astock" / "contracts.py"}
+        # contracts.py 是旧建议词兼容映射的唯一出口。
+        # astock/advisor/shell.py 的「观察」是 ADR-019 §2.2 规定的四模式之一
+        # （观察/分析/决策/复盘），属于工作台状态名，不是对个股的「建议：观察」，
+        # 因此按模式词白名单放行；若未来新增动作词仍需走 contracts.py 映射。
+        allowed = {ROOT / "astock" / "contracts.py", ROOT / "astock" / "advisor" / "shell.py"}
         offenders = []
         for path in self._sources():
             if path in allowed:

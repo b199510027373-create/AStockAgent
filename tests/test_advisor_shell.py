@@ -1,0 +1,448 @@
+"""ADR-019/020：Advisor Shell 导航、命令面板与视觉 token 的回归测试。
+
+原则：只测纯函数与「可观察的装配结果」，不依赖网络/行情；Gradio 装配用最小
+``Blocks`` 验证组件 id 与工作区可见性，避免截图前才发现壳层断链。
+"""
+
+from __future__ import annotations
+
+import re
+
+import pytest
+
+from astock.advisor import design
+from astock.advisor.shell import (
+    DISCLAIMER,
+    LEGACY_TAB_LABELS,
+    LEGACY_TABS,
+    MODES,
+    WORKSPACE_IDS,
+    WORKSPACES,
+    ContextState,
+    build_command_catalog,
+    context_bar_fields,
+    evidence_items,
+    get_workspace,
+    handle_command,
+    normalize_workspace,
+    render_artifact_tray_html,
+    render_context_bar_html,
+    render_evidence_html,
+    resolve_legacy_tab,
+    resolve_object_target,
+    search_commands,
+    state_for_workspace,
+    workspace_html,
+    workspace_visibility,
+)
+
+HEX = re.compile(r"#[0-9a-fA-F]{6}")
+BLUE_HINTS = ("#3b82f6", "#2563eb", "#1d4ed8", "#1f77b4", "#60a5fa")
+
+
+# ---------------------------------------------------------------------------
+# 工作区与旧路由兼容
+# ---------------------------------------------------------------------------
+
+
+def test_six_workspaces_with_unique_ids_and_titles():
+    assert len(WORKSPACES) == 6
+    assert len(set(WORKSPACE_IDS)) == 6
+    assert WORKSPACE_IDS == ("today", "portfolio", "research", "decision", "memory", "reports")
+    assert [ws.title for ws in WORKSPACES] == ["今日", "组合", "研究", "决策", "记忆", "报告"]
+
+
+def test_each_workspace_declares_adr_mode():
+    for workspace in WORKSPACES:
+        assert workspace.mode in MODES
+    assert get_workspace("decision").mode == "决策"
+    assert get_workspace("memory").mode == "复盘"
+
+
+def test_legacy_thirteen_tabs_all_preserved_under_research():
+    assert len(LEGACY_TABS) == 13
+    assert len(LEGACY_TAB_LABELS) == 13
+    for label, key in LEGACY_TABS:
+        assert normalize_workspace(label) == "research"
+        if key not in WORKSPACE_IDS:
+            assert normalize_workspace(key) == "research"
+        assert resolve_legacy_tab(label) == (label, key)
+        assert resolve_legacy_tab(key) == (label, key)
+
+
+def test_unknown_route_falls_back_to_today_without_error():
+    assert normalize_workspace("不存在的入口") == "today"
+    assert normalize_workspace(None) == "today"
+    assert resolve_legacy_tab("不存在的入口") is None
+
+
+def test_workspace_visibility_is_exclusive():
+    for workspace_id in WORKSPACE_IDS:
+        visibility = workspace_visibility(workspace_id)
+        assert sum(visibility.values()) == 1
+        assert visibility[workspace_id] is True
+    # 旧路由切过去也高亮研究区
+    assert workspace_visibility("🔍 单股")["research"] is True
+
+
+# ---------------------------------------------------------------------------
+# Context Bar
+# ---------------------------------------------------------------------------
+
+
+def test_context_bar_shows_object_window_and_data_as_of():
+    state = ContextState(data_as_of="2026-12-08 15:00", view_time="2026-12-09 09:30")
+    fields = {label: value for label, value, _ in context_bar_fields(state)}
+    assert fields["对象"] == "组合 · 我的证券组合"
+    assert fields["时间窗"] == "近 20 个交易日"
+    assert fields["数据时点"] == "2026-12-08 15:00"
+    assert fields["视图时点"] == "2026-12-09 09:30"
+
+    html = render_context_bar_html(state)
+    assert 'data-workspace="today"' in html
+    assert "2026-12-08 15:00" in html
+    assert "ad-bar-meta" in html
+
+
+def test_switching_workspace_resets_mode_to_workspace_default():
+    state = state_for_workspace("memory", data_as_of="2026-12-08", view_time="2026-12-09")
+    assert state.mode == "复盘"
+    assert state.workspace == "memory"
+    assert state.data_as_of == "2026-12-08"
+
+
+def test_context_bar_escapes_untrusted_object_text():
+    state = ContextState(obj="<script>alert(1)</script>")
+    html = render_context_bar_html(state)
+    assert "<script>" not in html
+    assert "&lt;script&gt;" in html
+
+
+# ---------------------------------------------------------------------------
+# 工作区画布 / 证据栏 / 作品栏
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("workspace_id", WORKSPACE_IDS)
+def test_each_workspace_renders_a_page_head(workspace_id):
+    html = workspace_html(workspace_id)
+    assert "ad-page-head" in html
+    assert get_workspace(workspace_id).title in html
+
+
+def test_research_workspace_explicitly_preserves_legacy_tabs():
+    html = workspace_html("research")
+    assert "旧 13 Tab" in html or "13 Tab" in html
+    assert "旧入口不会失效" in html
+
+
+def test_decision_workspace_always_offers_do_nothing_option():
+    html = workspace_html("decision")
+    assert "什么都不做" in html
+    assert "Red Team" in html
+    assert "认错条件" in html
+
+
+def test_evidence_rail_lists_source_caliber_and_counter_evidence():
+    items = {label for label, _, _ in evidence_items("decision", ContextState(data_as_of="2026-12-08"))}
+    assert {"数据来源", "数据时点", "口径", "反证", "置信度"} <= items
+    html = render_evidence_html("decision")
+    assert "Tushare" in html
+    assert "证据栏" in html
+
+
+def test_artifact_tray_has_five_groups():
+    html = render_artifact_tray_html()
+    for group in ("图表", "表格", "导出", "历史版本", "引用"):
+        assert group in html
+
+
+def test_disclaimer_is_explicit():
+    assert "非投资建议" in DISCLAIMER
+    assert "不自动下单" in DISCLAIMER
+
+
+# ---------------------------------------------------------------------------
+# 命令面板
+# ---------------------------------------------------------------------------
+
+
+def test_command_catalog_contains_workspaces_objects_decisions_and_recent():
+    catalog = build_command_catalog(
+        objects=[("600519.SH", "贵州茅台")],
+        decisions=[("2026-12-01 减仓 A 股", "结果：跑赢基准 0.8%")],
+    )
+    ids = {command.id for command in catalog}
+    assert {"ws:today", "ws:decision", "obj:600519.SH", "decision:recent"} <= ids
+    assert any(command.id.startswith("decision:2026-12-01") for command in catalog)
+
+
+def test_command_palette_jumps_to_workspace():
+    workspace, target, html = handle_command("决策")
+    assert workspace == "decision"
+    assert target is None
+    assert "工作区" in html
+    assert "ad-command-hit" in html
+
+
+def test_command_palette_jumps_to_object():
+    catalog = build_command_catalog(objects=[("600519.SH", "贵州茅台")])
+    workspace, target, html = handle_command("600519", catalog)
+    assert workspace == "research"
+    assert target == "600519.SH"
+    assert "600519.SH" in html
+
+
+def test_command_palette_jumps_to_recent_decisions():
+    workspace, target, html = handle_command("最近决策")
+    assert workspace == "memory"
+    assert target is None
+    assert "决策" in html
+
+
+def test_empty_command_palette_does_not_navigate():
+    workspace, target, html = handle_command("   ")
+    assert workspace is None
+    assert target is None
+    assert "输入对象代码" in html
+
+
+def test_unknown_command_keeps_current_workspace():
+    workspace, target, html = handle_command("zzz-不存在")
+    assert workspace is None
+    assert target is None
+    assert "未找到匹配项" in html
+
+
+def test_resolve_object_target_only_consumes_object_hits():
+    catalog = build_command_catalog(objects=[("600519.SH", "贵州茅台")])
+    assert resolve_object_target("600519.SH", catalog) == "600519.SH"
+    assert resolve_object_target("决策", catalog) is None
+    assert resolve_object_target("zzz", catalog) is None
+
+
+def test_search_prefers_exact_label_and_is_stable():
+    hits = search_commands("组合")
+    assert hits[0].id == "ws:portfolio"
+    assert search_commands("组合")[0].id == "ws:portfolio"
+    assert search_commands("") != []
+
+
+# ---------------------------------------------------------------------------
+# 视觉 token（ADR-020）
+# ---------------------------------------------------------------------------
+
+
+def test_light_and_dark_tokens_share_keys_and_are_valid_hex():
+    design.validate_tokens()
+    assert set(design.TOKENS["light"]) == set(design.TOKENS["dark"])
+    for theme in design.THEMES:
+        for value in design.TOKENS[theme].values():
+            assert HEX.fullmatch(value), value
+
+
+def test_css_contains_both_theme_variables_and_no_blue_white_tool_hex():
+    css = design.advisor_css()
+    assert "--ad-bg-canvas: #F4F0E8" in css  # 暖米白
+    assert "--ad-bg-canvas: #111315" in css  # 深墨
+    assert ".dark" in css and '[data-theme="dark"]' in css
+    # Dark 只跟 Gradio 的 .dark 类切换：不得再用系统深色媒体查询单独换 token
+    assert "prefers-color-scheme: dark" not in css
+    lowered = css.lower()
+    for hint in design.FORBIDDEN_HINTS + BLUE_HINTS:
+        assert hint not in lowered, f"样式表仍含旧蓝白特征：{hint}"
+
+
+def test_text_contrast_meets_wcag_in_both_themes():
+    for theme in design.THEMES:
+        tokens = design.TOKENS[theme]
+        assert design.contrast_ratio(tokens["text.primary"], tokens["bg.canvas"]) >= 7.0
+        assert design.contrast_ratio(tokens["text.secondary"], tokens["bg.canvas"]) >= 4.5
+        assert design.contrast_ratio(tokens["accent.strong"], tokens["bg.canvas"]) >= 4.5
+        # muted 用于 12px 正文级标签，对 canvas 与 surface 都必须达到 AA 4.5:1
+        assert design.contrast_ratio(tokens["text.muted"], tokens["bg.canvas"]) >= 4.5
+        assert design.contrast_ratio(tokens["text.muted"], tokens["bg.surface"]) >= 4.5
+
+
+def test_plotly_layout_avoids_default_blue_and_uses_tokens():
+    layout = design.plotly_layout("dark")
+    assert layout["paper_bgcolor"] == "rgba(0,0,0,0)"
+    assert "#1f77b4" not in design.plotly_colorway("dark")
+    assert design.plotly_colorway("light")[0] == design.TOKENS["light"]["accent"]
+
+
+def test_unknown_theme_or_token_raises_instead_of_silent_fallback():
+    with pytest.raises(KeyError):
+        design.token("bg.canvas", "sepia")
+    with pytest.raises(KeyError):
+        design.token("bg.unknown", "light")
+
+
+# ---------------------------------------------------------------------------
+# Gradio 装配（最小 Blocks，不触网）
+# ---------------------------------------------------------------------------
+
+
+def test_gradio_shell_wires_six_workspaces_into_one_exclusive_view():
+    gr = pytest.importorskip("gradio")
+    from astock.advisor.shell import advisor_js, build_advisor_shell
+
+    with gr.Blocks() as demo:
+        shell = build_advisor_shell(
+            research_builder=lambda: None,
+            data_as_of="2026-12-08 15:00",
+            view_time="2026-12-09 09:30",
+        )
+
+    assert shell.workspace_switch.value == "today"
+    assert set(shell.workspace_columns) == set(WORKSPACE_IDS)
+    # 六块画布常驻挂载，只由 CSS 类控制可见性：恰好一个 ad-workspace-on
+    active = [
+        workspace_id
+        for workspace_id, column in shell.workspace_columns.items()
+        if "ad-workspace-on" in column.elem_classes
+    ]
+    assert active == ["today"]
+    assert all("ad-workspace" in column.elem_classes for column in shell.workspace_columns.values())
+    assert shell.command_box.elem_id == "ad-command-input"
+    assert shell.evidence_html.elem_id == "ad-evidence"
+    script = advisor_js()
+    assert "ctrlKey" in script
+    assert "ad-workspace-on" in script
+    # 组件树里 6 个工作区列 + 证据栏 + 上下文栏都存在
+    config = demo.get_config_file()
+    elem_ids = {
+        component.get("props", {}).get("elem_id")
+        for component in config["components"]
+    }
+    assert {"ad-context-meta", "ad-evidence", "ad-artifact-tray", "ad-command-input"} <= elem_ids
+    assert {f"ad-workspace-{workspace_id}" for workspace_id in WORKSPACE_IDS} <= elem_ids
+
+
+def test_gradio_shell_keeps_research_banner_after_later_workspaces():
+    """research 不是最后一个工作区：后面几个区不能把 research_banner 覆盖成 None。"""
+    gr = pytest.importorskip("gradio")
+    from astock.advisor.shell import build_advisor_shell
+
+    with gr.Blocks() as demo:
+        shell = build_advisor_shell(
+            research_builder=lambda: gr.Markdown("banner", elem_id="alpha-banner"),
+        )
+
+    config = demo.get_config_file()
+    elem_ids = {
+        component.get("props", {}).get("elem_id")
+        for component in config["components"]
+    }
+    assert "alpha-banner" in elem_ids
+    assert shell.research_banner.elem_id == "alpha-banner"
+
+
+def _command_submit_fn(demo):
+    """取出 command_box.submit 注册的 BlockFunction（回调级测试用）。"""
+    for block_fn in demo.fns.values():
+        if getattr(block_fn.fn, "__name__", "") == "_on_command_submit":
+            return block_fn
+    raise AssertionError("command_box.submit 未注册 _on_command_submit")
+
+
+def test_command_submit_callback_returns_one_value_per_output():
+    """空查询/未命中走失败分支：必须按 command_outputs 数量返回，不能少一项。"""
+    gr = pytest.importorskip("gradio")
+    from astock.advisor.shell import build_advisor_shell
+
+    with gr.Blocks() as demo:
+        shell = build_advisor_shell(research_builder=lambda: None)
+
+    block_fn = _command_submit_fn(demo)
+    assert len(block_fn.outputs) == 6
+    for query in ("", "   ", "zzz-不存在"):
+        values = block_fn.fn(query)
+        assert len(values) == 6, f"{query!r} 返回 {len(values)} 项"
+        assert isinstance(values[-1], str) and "ad-command-result" in values[-1]
+
+    hit = block_fn.fn("决策")
+    assert len(hit) == 6
+    assert hit[-1].find("决策") >= 0
+    assert shell.workspace_switch.value == "today"  # 纯回调调用不改组件默认值
+
+
+def test_open_command_object_prefills_target_and_runs_lookup(monkeypatch):
+    """app.py 的第二个 submit 回调：对象命令必须把代码填进单股输入框并触发体检。"""
+    import types
+
+    pytest.importorskip("gradio")
+    import app as app_module
+
+    calls: list[tuple[str, str]] = []
+
+    def fake_single(code, view_mode="basic"):
+        calls.append((code, view_mode))
+        return "md", "plot", "pattern"
+
+    monkeypatch.setattr(app_module, "single", fake_single)
+    monkeypatch.setattr(app_module, "_RESEARCH_SINGLE", {"code": object(), "md": object(), "plot": object(), "pattern": object()})
+    monkeypatch.setattr(
+        app_module,
+        "_SHELL",
+        {"shell": types.SimpleNamespace(catalog=build_command_catalog(objects=[("600519.SH", "贵州茅台")]))},
+    )
+
+    result = app_module._open_command_object("600519.SH")
+    assert len(result) == 4
+    assert result[0]["value"] == "600519.SH"
+    assert tuple(result[1:]) == ("md", "plot", "pattern")
+    assert calls == [("600519.SH", "basic")]
+
+    noop = app_module._open_command_object("决策")
+    assert len(noop) == 4
+    assert all(item.get("__type__") == "update" for item in noop)
+    assert len(calls) == 1
+
+
+def test_data_as_of_label_prefers_trade_date_then_falls_back_to_mtime(tmp_path, monkeypatch):
+    pd = pytest.importorskip("pandas")
+    import astock.config
+
+    cache = tmp_path / "cache"
+    daily = cache / "daily"
+    daily.mkdir(parents=True)
+    monkeypatch.setattr(astock.config, "CACHE_DIR", str(cache))
+
+    import app as app_module
+
+    assert app_module._data_as_of_label() == "—（无本地缓存）"
+
+    frame = pd.DataFrame({"trade_date": ["2026-12-03", "2026-12-05"], "close": [1.0, 2.0]})
+    frame.to_parquet(daily / "600519.SH.parquet", index=False)
+    assert "2026-12-05" in app_module._data_as_of_label()
+
+    legacy = pd.DataFrame({"close": [1.0]})
+    legacy.to_parquet(daily / "000001.SZ.parquet", index=False)
+    (daily / "000001.SZ.parquet").touch()
+    # 全部文件都没有 trade_date 列时退回写入时间
+    monkeypatch.setattr(app_module.pd, "read_parquet", lambda *a, **k: legacy)
+    assert "本地缓存写入" in app_module._data_as_of_label()
+
+
+def test_context_bar_refreshes_view_time_on_page_load(monkeypatch):
+    """常驻进程的视图时点不能停在启动时刻：load 回调每次重新渲染。"""
+    pytest.importorskip("gradio")
+    import types
+
+    import app as app_module
+
+    base = ContextState(
+        workspace="today",
+        mode="观察",
+        obj="组合",
+        obj_kind="组合",
+        window="近 20 个交易日",
+        data_as_of="—",
+        view_time="2026-12-09 03:00",
+    )
+    monkeypatch.setattr(app_module, "_SHELL", {"shell": types.SimpleNamespace(base_state=base)})
+    monkeypatch.setattr(app_module, "_data_as_of_label", lambda: "2026-12-05 · 本地缓存（交易日）")
+    html = app_module._refresh_context_bar()
+    assert "2026-12-05" in html
+    assert "2026-12-09 03:00" not in html
