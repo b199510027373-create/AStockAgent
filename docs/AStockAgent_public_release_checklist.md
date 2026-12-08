@@ -4,7 +4,7 @@
 > README/描述/截图/许可证齐全」；发布后**不再回写历史**。
 > 本文件同时是操作手册与验收记录：每条命令都可重跑。
 
-## 0. 一次性结论（2026-12-08）
+## 0. 一次性结论（2026-12-09）
 
 | 项目 | 结果 | 证据 |
 | --- | --- | --- |
@@ -14,8 +14,8 @@
 | 截图 | 24 张真实运行截图在 `deliverables/screenshots/`，README 表格逐张链接 | `git ls-files deliverables/screenshots` |
 | 工作区密钥 | 无 | `python tools/check_public_release.py` |
 | 工作区个人路径 | 已替换为 `<repo>` / `<home>` / `<private>` | `python tools/sanitize_local_paths.py --check` |
-| 历史敏感路径 | 本地 branches/tags **0 条**；GitHub 远端（heads/tags/PR refs）核对 **0 条**；本地 stash 另有 314 条 | `python tools/clean_git_history.py --verify`（stash 非空时故意退出 1） |
-| 浏览器凭据轮换 | **待 owner 执行**：stash 里有 Edge `Login Data` / `Vpn Tokens` / `EdgePushStorageWithConnectTokenAndKey/*`，重写历史不撤销已泄露的 Cookie/token | 本清单 §8 |
+| 历史敏感路径 | 本地 branches/tags **0 条**；GitHub 远端（heads/tags/PR refs）核对 **0 条**；本地 stash **0 条**（2026-12-09 `git stash drop stash@{0}`，f05a5d8） | `python tools/clean_git_history.py --verify`（三处均 0 条，退出 0） |
+| 浏览器凭据轮换 | **待 owner 执行**：stash 曾含 Edge `Login Data` / `Vpn Tokens` / `EdgePushStorageWithConnectTokenAndKey/*`（2026-12-09 已 drop，f05a5d8）；drop 只解除引用，重写历史不撤销已泄露的 Cookie/token | 本清单 §8 |
 | CI 门禁 | 每次 push / PR 跑发布扫描 + 路径脱敏检查 | `.github/workflows/ci.yml` 的 `Public release scan` 步骤 |
 
 > `--allow-stash` 的语义是「**接受保留** stash（不 drop），只要求本地 branches/tags 干净」：
@@ -34,7 +34,7 @@
 看不到全部历史）。第三条会额外 `git clone --mirror` 远端并用同一套规则复扫 heads/tags；
 PR ref 单独处理：先 `git ls-remote --refs origin 'refs/pull/*/head'` 确认服务端是否真的有 PR，
 有则显式拉进镜像（拉失败会报「PR 提交未扫描」并退 1，**不会**当成 0 条敏感），没有才跳过。
-**远端任一分支/PR 仍敏感、或本机 stash 仍有 314 条凭据时都会退出 1**——这是刻意的阻断，
+**远端任一分支/PR 仍敏感、或本机 stash 仍含凭据时都会退出 1**——这是刻意的阻断，
 不是脚本坏了；stash 的去留只能由 owner 决定（见 §8）。只想看本地分支可加 `--skip-remote`。
 
 ## 2. 路径脱敏（可复现）
@@ -68,7 +68,7 @@ PR ref 单独处理：先 `git ls-remote --refs origin 'refs/pull/*/head'` 确�
   `.thesis_compose_out*`（排版中间产物）；
 - 文件名：`*.log`、`*.tmp`、`*.parquet`、`*.db-journal`、`.tmp_*`、`.env`、`env.env`。
 
-2026-12-08 实测：
+2026-12-09 实测：
 
 - 本地 branches/tags：2077 个路径、**0 条敏感**（任何分支/标签都没有 `.screenshot-profile*`）；
 - 远端 origin（`--mirror` 拉取 heads/tags，另按需显式拉取并核对 `refs/pull/*/head`）：
@@ -78,10 +78,6 @@ PR ref 单独处理：先 `git ls-remote --refs origin 'refs/pull/*/head'` 确�
   2026-12-09 按 owner 指示 `git stash drop stash@{0}`（wip-devloop-main，f05a5d8）后，
   `--verify` 输出本地/远端/stash 均 0 条敏感并**退出 0**。脚本仍**不擅自 drop** 任何 stash：
   只要发现 stash 含敏感路径，`--verify` 与未加 `--allow-stash` 的 `--apply` 都会退出 1。
-
-> 历史结论修正：此前用 `git log --all`（会把 `refs/stash` 算进去）得到「314 条需重写」，
-> 误把本地 stash 当成了公开历史。按 `--branches --tags HEAD` 与远端镜像复验，GitHub 上
-> 已推送的历史是干净的，**不需要**对公开仓库执行 filter-branch / force-push。
 
 > 历史结论修正：此前用 `git log --all`（会把 `refs/stash` 算进去）得到「314 条需重写」，
 > 误把本地 stash 当成了公开历史。按 `--branches --tags HEAD` 与远端镜像复验，GitHub 上
