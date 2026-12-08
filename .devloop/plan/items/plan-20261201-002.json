@@ -1,0 +1,31 @@
+{
+  "id": "plan-20261201-002",
+  "title": "GitHub 公开发布收尾：移除 key/API、历史清理、描述与上传",
+  "description": "公开发布前收尾：移除 key/API/个人路径、清理历史敏感信息、补 README/描述/截图/许可证与上传；发布后不再回写历史。",
+  "status": "todo",
+  "priority": "P0",
+  "milestone": "ms-product",
+  "owner": "human",
+  "start": "2026-12-09",
+  "due": "2026-12-10",
+  "estimateH": 8,
+  "progress": 0,
+  "acceptance": [
+    "仓库无 key/API/token/个人绝对路径",
+    "README/描述/截图/许可证齐全",
+    "历史清理脚本可复现，发布后不回写"
+  ],
+  "tags": [
+    "release",
+    "security",
+    "github"
+  ],
+  "deps": [
+    "plan-20261201-001"
+  ],
+  "links": {
+    "related": "plan-20261207-001"
+  },
+  "createdAt": "2026-12-07T17:04:24.000Z",
+  "updatedAt": "2026-12-07T17:04:24.000Z"
+}

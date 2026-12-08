@@ -18,7 +18,7 @@
   "panel": {
     "id": "panel_monthly_v2",
     "contract": "v2",
-    "root": "D:\\毕业论文\\论文需要\\data",
+    "root": "<private>\\论文需要\\data",
     "file": "panel_monthly_v2.parquet",
     "sha256": "28d06335aed752842f2014d15a84940d8e7507d893fa50e22f1aa7cbe07108c8",
     "rows": 671631,
@@ -28,8 +28,8 @@
     "start": "2010-01-29",
     "end": "2025-12-31",
     "gate": "passed",
-    "gate_evidence": "D:\\毕业论文\\论文需要\\数据契约v2_第4轮修复证据_v1.md §7.2（build 22:13，panel 671,631 行 / 5,431 只 / 192 月；survival PASS(136/112/2/0)；pit max_diff 0）",
-    "caliber_doc": "D:\\毕业论文\\论文需要\\README_v2.md",
+    "gate_evidence": "<private>\\论文需要\\数据契约v2_第4轮修复证据_v1.md §7.2（build 22:13，panel 671,631 行 / 5,431 只 / 192 月；survival PASS(136/112/2/0)；pit max_diff 0）",
+    "caliber_doc": "<private>\\论文需要\\README_v2.md",
     "superseded": [
       {
         "id": "panel_monthly",
@@ -81,13 +81,13 @@
     "id": "factor_directions",
     "version": "b40-v1",
     "rows": 40,
-    "source_of_truth": "D:\\毕业论文\\M1_合成诊断代码\\compose\\types.py::DIRECTIONS",
-    "exported_by": "D:\\毕业论文\\M1_合成诊断代码\\compose\\backtest.py:511（_factor_table().to_csv(out_dir/\"factor_directions.csv\")）",
-    "base12_source": "D:\\毕业论文\\论文需要\\data\\factor_def_v2.csv（列 factor, direction）",
+    "source_of_truth": "<private>\\M1_合成诊断代码\\compose\\types.py::DIRECTIONS",
+    "exported_by": "<private>\\M1_合成诊断代码\\compose\\backtest.py:511（_factor_table().to_csv(out_dir/\"factor_directions.csv\")）",
+    "base12_source": "<private>\\论文需要\\data\\factor_def_v2.csv（列 factor, direction）",
     "export_paths": [
-      "D:\\毕业论文\\论文需要\\M1_合成诊断缩小版_v3_rerun_20261125\\factor_directions.csv",
-      "D:\\毕业论文\\论文需要\\M1_合成诊断缩小版_v3\\factor_directions.csv",
-      "D:\\毕业论文\\论文需要\\M1_合成诊断缩小版_v2\\factor_directions.csv"
+      "<private>\\论文需要\\M1_合成诊断缩小版_v3_rerun_20261125\\factor_directions.csv",
+      "<private>\\论文需要\\M1_合成诊断缩小版_v3\\factor_directions.csv",
+      "<private>\\论文需要\\M1_合成诊断缩小版_v2\\factor_directions.csv"
     ],
     "export_note": "2026-11-28 核对：上述 3 份副本与 .tmp 下 2 份历史副本 sha256 前 12 位均为 FEB0C332681C（688 字节，40 行）；校验器对每个存在的副本逐一比对，任一不一致即 invalid。",
     "semantics": "direction 是事前经济方向：乘到原始特征后再做截面标准化，使“越大越预期高超额”。-1 表示反向使用，不是“因子无效”。",
@@ -170,7 +170,7 @@
       "plan_status": "archived",
       "owner": "thesis",
       "title": "论文交付：方法、结果与限制（v5 口径）",
-      "archive_path": "D:\\毕业论文\\.devloop\\plan\\archive\\text-tasks-20261129\\plan-20261123-006.json",
+      "archive_path": "<private>\\.devloop\\plan\\archive\\text-tasks-20261129\\plan-20261123-006.json",
       "archive_note": "论文侧 2026-11-29 把文本交付类任务整体归档（同批含 20261125-001 与 20261127-001/002/004），改为 ms-frame 下 plan-20261129-001 数据附件 + 论文工作台 M2-1..M2-5 正文；006 已不在 .devloop/plan/items，故 thesis_link_patch 不再写它。若论文侧恢复 live 006，把 id 加回 patch 并复跑 apply 即可。",
       "inputs": [
         "thesis-005 正式版产物",
@@ -276,17 +276,17 @@
       "id": "gate-thesis-plan-links",
       "status": "closed",
       "blocks": "论文侧计划项仍不带事实源 links 时的“两边同源”声明",
-      "until": "论文会话执行 tools/apply_thesis_plan_links.py --root D:\\毕业论文 并复跑 tools/check_thesis_sync.py",
+      "until": "论文会话执行 tools/apply_thesis_plan_links.py --root <private> 并复跑 tools/check_thesis_sync.py",
       "fallback": "只声明产品侧已挂 links；论文侧以本文件 thesis_link_patch 为准",
       "closed_at": "2026-11-30",
-      "evidence": "论文侧 live 计划只剩 plan-20261123-005：其 links 已含 fact_source/handoff/sync_check/data/counterpart_plan 五键（备份 plan-20261123-005.json.bak）；plan-20261123-006 于 2026-11-29 被论文侧归档到 .devloop/plan/archive/text-tasks-20261129/，已从 thesis_link_patch 移除，不再写 live 006；复跑 apply_thesis_plan_links.py --dry-run 返回 SKIP、check_thesis_sync.py --thesis-root D:\\毕业论文 返回 0"
+      "evidence": "论文侧 live 计划只剩 plan-20261123-005：其 links 已含 fact_source/handoff/sync_check/data/counterpart_plan 五键（备份 plan-20261123-005.json.bak）；plan-20261123-006 于 2026-11-29 被论文侧归档到 .devloop/plan/archive/text-tasks-20261129/，已从 thesis_link_patch 移除，不再写 live 006；复跑 apply_thesis_plan_links.py --dry-run 返回 SKIP、check_thesis_sync.py --thesis-root <private> 返回 0"
     }
   ],
   "citable": [
     {
       "id": "panel-v2-caliber",
       "statement": "面板 v2：671,631 行 × 40 列、5,431 只、192 个月（2010-01-29..2025-12-31），contract v2、gate=passed、sha256 28d06335…",
-      "evidence": "D:\\毕业论文\\论文需要\\数据契约v2_第4轮修复证据_v1.md §7.2；README_v2.md",
+      "evidence": "<private>\\论文需要\\数据契约v2_第4轮修复证据_v1.md §7.2；README_v2.md",
       "owner": "thesis-005",
       "label": "数据口径"
     },
@@ -400,13 +400,13 @@
     }
   ],
   "thesis_link_patch": {
-    "note": "论文侧 .devloop 在 D:\\毕业论文，不在本仓库；由论文会话（或 PowerShell/Anaconda python，本仓库 .venv 对该目录 PermissionError）执行 `python tools/apply_thesis_plan_links.py --root D:\\毕业论文` 合并（只增不改，自动备份）。本文件只收录论文侧 .devloop/plan/items 下**仍然存在**的计划项：plan-20261123-006 已于 2026-11-29 被论文侧归档（.devloop/plan/archive/text-tasks-20261129/），因此不在本段；其边界仍记录在 roles.thesis-006 与交接说明 §2。",
+    "note": "论文侧 .devloop 在 <private>，不在本仓库；由论文会话（或 PowerShell/Anaconda python，本仓库 .venv 对该目录 PermissionError）执行 `python tools/apply_thesis_plan_links.py --root <private>` 合并（只增不改，自动备份）。本文件只收录论文侧 .devloop/plan/items 下**仍然存在**的计划项：plan-20261123-006 已于 2026-11-29 被论文侧归档（.devloop/plan/archive/text-tasks-20261129/），因此不在本段；其边界仍记录在 roles.thesis-006 与交接说明 §2。",
     "plan-20261123-005": {
       "links": {
-        "fact_source": "C:\\Users\\b1995\\Documents\\AStockAgent\\docs\\thesis_product_fact_source_v1.json",
-        "handoff": "C:\\Users\\b1995\\Documents\\AStockAgent\\docs\\AStockAgent_thesis_product_handoff_v1.md",
-        "sync_check": "C:\\Users\\b1995\\Documents\\AStockAgent\\tools\\check_thesis_sync.py",
-        "data": "D:\\毕业论文\\论文需要\\data\\panel_monthly_v2.parquet",
+        "fact_source": "<repo>\\docs\\thesis_product_fact_source_v1.json",
+        "handoff": "<repo>\\docs\\AStockAgent_thesis_product_handoff_v1.md",
+        "sync_check": "<repo>\\tools\\check_thesis_sync.py",
+        "data": "<private>\\论文需要\\data\\panel_monthly_v2.parquet",
         "counterpart_plan": "plan-20261128-006"
       }
     }

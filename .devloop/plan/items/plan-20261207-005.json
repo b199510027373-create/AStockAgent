@@ -1,0 +1,47 @@
+{
+  "status": "todo",
+  "priority": "P1",
+  "milestone": "ms-advisor",
+  "owner": "human",
+  "progress": 0,
+  "id": "plan-20261207-005",
+  "title": "Decision Room 与决策记忆",
+  "description": "实现 Decision Room 与 Memory：3–5 个方案（含什么都不做）、证据/情景概率/IPS 与成本适配/Red Team/建议与认错条件；用户确认后写 ledger 与记忆，形成决策日志、结果复盘、预测台账。禁止自动下单，决策权归用户。",
+  "start": "2026-12-28",
+  "due": "2027-01-08",
+  "estimateH": 40,
+  "acceptance": [
+    "Decision Brief 固定结构完整（含 do nothing 与认错条件）",
+    "每个方案带证据/概率/IPS 适配/成本",
+    "确认后写 ledger 与 Memory，不自动下单",
+    "Memory 可看决策日志/结果/预测台账"
+  ],
+  "tags": [
+    "advisor",
+    "decision",
+    "memory",
+    "ledger",
+    "serial-w3"
+  ],
+  "deps": [
+    "plan-20261207-003",
+    "plan-20261207-004"
+  ],
+  "links": {
+    "adr": [
+      "ADR-019"
+    ],
+    "module": [
+      "advisor_decision",
+      "advisor_memory"
+    ],
+    "files": [
+      "astock/advisor/decision.py",
+      "astock/advisor/memory.py",
+      "astock/ledger.py",
+      "tests/test_advisor_decision.py"
+    ]
+  },
+  "createdAt": "2026-12-07T17:02:23.000Z",
+  "updatedAt": "2026-12-07T17:02:23.000Z"
+}

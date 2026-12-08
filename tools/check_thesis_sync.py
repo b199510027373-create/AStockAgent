@@ -4,8 +4,8 @@
 
     python tools/check_thesis_sync.py --check
     python tools/check_thesis_sync.py --check --json
-    python tools/check_thesis_sync.py --data-root "D:\\毕业论文\\论文需要\\data"
-    python tools/check_thesis_sync.py --data-root "D:\\毕业论文\\论文需要\\data" --thesis-root "D:\\毕业论文"
+    python tools/check_thesis_sync.py --data-root "<private>\\论文需要\\data"
+    python tools/check_thesis_sync.py --data-root "<private>\\论文需要\\data" --thesis-root "<private>"
 
 ``--thesis-root`` 是**校验**而不是预演：计划项缺失、links 冲突、或 links 尚未写全都返回 1。
 

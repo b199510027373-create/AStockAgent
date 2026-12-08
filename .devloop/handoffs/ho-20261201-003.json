@@ -82,7 +82,7 @@
       "evidence": "Success: no issues found in 3 source files"
     },
     {
-      "command": "python tools/check_thesis_sync.py --check --data-root \"D:\\毕业论文\\论文需要\\data\" --thesis-root D:\\毕业论文 --json",
+      "command": "python tools/check_thesis_sync.py --check --data-root \"<private>\\论文需要\\data\" --thesis-root <private> --json",
       "result": "ok / exit 0",
       "passed": true,
       "evidence": "EXIT=0；输出单一 JSON：status=ok、mode=full、rows 671631、sha256 28d06335…08c8、plan_links.patches=[{plan_id: plan-20261123-005, changed: false}]，可被 json.loads 解析（A+B live 证据）"
@@ -94,7 +94,7 @@
       "evidence": "EXIT=1；输出“状态: ok / 计划项: plan-20261123-005 / 待写入 plan-20261123-005: counterpart_plan, data, fact_source, handoff, sync_check”，stderr “ERROR: 论文侧计划项尚未写入全部事实源 links（--thesis-root 是校验，不是预演）”（A live 证据）"
     },
     {
-      "command": "python tools/check_thesis_sync.py --check --manifest .tmp-live-check/manifest-no-patch.json --thesis-root D:\\毕业论文 [--json]",
+      "command": "python tools/check_thesis_sync.py --check --manifest .tmp-live-check/manifest-no-patch.json --thesis-root <private> [--json]",
       "result": "exit 1, no traceback",
       "passed": true,
       "evidence": "文本模式 EXIT=1，stderr 单行 “ERROR: manifest 缺少 thesis_link_patch 段落”，无 Traceback；--json 模式 rc=1，stdout 为合法 JSON 且 plan_links.error 含 thesis_link_patch，stderr 无 Traceback（C live 证据）"
@@ -108,7 +108,7 @@
   ],
   "permissions": [
     {
-      "name": "写入 D:\\毕业论文\\.devloop",
+      "name": "写入 <private>\\.devloop",
       "reason": "本轮只读（--thesis-root 校验与 --dry-run），未实际写入论文侧任何文件",
       "status": "granted"
     },

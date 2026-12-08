@@ -2,7 +2,7 @@
 
 背景（plan-20261103-013）
 ------------------------
-2026-11-17 起仓库根 ``C:\\Users\\b1995\\Documents\\AStockAgent`` 自带 ``.git``，
+2026-11-17 起仓库根 ``<repo>`` 自带 ``.git``，
 ``release/AStockAgent`` 只是旧的独立克隆，保留作历史参考。发布、提交、推送都必须
 在仓库根完成。本脚本把这条约定变成可执行检查：
 
@@ -147,7 +147,7 @@ def check_repo(
     ):
         problems.append(
             "检查目录是历史旧仓库 release/AStockAgent；它不是发布源，"
-            "请在仓库根 C:\\Users\\b1995\\Documents\\AStockAgent 执行"
+            "请在仓库根（自带 .git 的目录）执行"
         )
 
     if shutil.which("git") is None:

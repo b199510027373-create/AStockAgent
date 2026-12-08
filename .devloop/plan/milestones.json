@@ -1,5 +1,12 @@
 [
   {
+    "id": "ms-advisor",
+    "title": "高净值投顾工作台：家族办公室 OS 与专业视觉",
+    "status": "doing",
+    "due": "2027-01-22",
+    "progress": 0
+  },
+  {
     "id": "ms-agent",
     "title": "自研 Agent：文件、图表与实时行情",
     "status": "doing",

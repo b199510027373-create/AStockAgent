@@ -73,19 +73,19 @@
   ],
   "tests": [
     {
-      "command": "cd C:\\Users\\b1995\\Documents\\AStockAgent && .venv\\Scripts\\python.exe -m pytest tests/test_board_rules.py -q -p no:cacheprovider",
+      "command": "cd <repo> && .venv\\Scripts\\python.exe -m pytest tests/test_board_rules.py -q -p no:cacheprovider",
       "result": "47 passed, 26 subtests passed",
       "passed": true,
       "evidence": "输出尾行：47 passed, 1 warning, 26 subtests passed in 0.39s"
     },
     {
-      "command": "cd C:\\Users\\b1995\\Documents\\AStockAgent && .venv\\Scripts\\python.exe -m pytest tests/test_board_rules.py tests/test_optimize.py tests/test_data_pit_events.py tests/test_contracts.py tests/test_core_paths.py -q -p no:cacheprovider",
+      "command": "cd <repo> && .venv\\Scripts\\python.exe -m pytest tests/test_board_rules.py tests/test_optimize.py tests/test_data_pit_events.py tests/test_contracts.py tests/test_core_paths.py -q -p no:cacheprovider",
       "result": "131 passed, 26 subtests passed",
       "passed": true,
       "evidence": "输出尾行：131 passed, 1 warning, 26 subtests passed in 15.60s"
     },
     {
-      "command": "cd C:\\Users\\b1995\\Documents\\AStockAgent && .venv\\Scripts\\python.exe -m pytest tests -q -p no:cacheprovider",
+      "command": "cd <repo> && .venv\\Scripts\\python.exe -m pytest tests -q -p no:cacheprovider",
       "result": "923 passed, 3 skipped",
       "passed": true,
       "evidence": "输出尾行：923 passed, 3 skipped, 1 warning, 46 subtests passed in 91.82s"
@@ -103,7 +103,7 @@
       "evidence": "输出：Success: no issues found in 44 source files"
     },
     {
-      "command": "cd C:\\Users\\b1995\\Documents\\AStockAgent && .venv\\Scripts\\python.exe -m coverage run -m pytest tests -q -m \"not png\" && .venv\\Scripts\\coverage.exe report",
+      "command": "cd <repo> && .venv\\Scripts\\python.exe -m coverage run -m pytest tests -q -m \"not png\" && .venv\\Scripts\\coverage.exe report",
       "result": "coverage 80.45% (fail_under 76.45)",
       "passed": true,
       "evidence": "918 passed, 3 skipped, 5 deselected, 46 subtests passed in 108.37s；coverage report TOTAL 12008 2348 80.45%；exit=0"

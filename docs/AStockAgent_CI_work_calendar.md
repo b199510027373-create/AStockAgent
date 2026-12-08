@@ -17,7 +17,7 @@
 **唯一 Git 仓库与发布源**（2026-11-17 起 `.git` 已在本目录，2026-11-21 明确为单一真源）：
 
 ```text
-C:\Users\b1995\Documents\AStockAgent
+<repo>
 ```
 
 远程仓库：
@@ -35,7 +35,7 @@ main
 历史副本（仅保留查阅旧提交，**不再同步、不作为发布源**）：
 
 ```text
-C:\Users\b1995\Documents\AStockAgent\release\AStockAgent
+<repo>\release\AStockAgent
 ```
 
 根目录的 `release/` 已在 `.gitignore` 中排除。提交、推送、发布和 CI 都只在仓库根执行；
@@ -127,7 +127,7 @@ __pycache__/
 执行目录（仓库根，不再进 `release/AStockAgent`）：
 
 ```text
-C:\Users\b1995\Documents\AStockAgent
+<repo>
 ```
 
 执行命令：
@@ -205,7 +205,7 @@ https://github.com/b199510027373-create/AStockAgent/actions/runs/41402554097
 所有操作都在仓库根执行，不再进入 `release/AStockAgent`：
 
 ```powershell
-Set-Location 'C:\Users\b1995\Documents\AStockAgent'
+Set-Location '<repo>'
 
 python tools\check_repo_source.py
 git status --short
@@ -278,7 +278,7 @@ git push origin main
 ```
 
 ```powershell
-schtasks /Create /SC DAILY /ST 20:00 /TN "AStockAgentDataHealth" /TR "cmd /c cd /d C:\Users\b1995\Documents\AStockAgent && .venv\Scripts\python.exe -m tools.data_health check --probe --backup --keep 3 >> cache\data_health.log 2>&1" /F
+schtasks /Create /SC DAILY /ST 20:00 /TN "AStockAgentDataHealth" /TR "cmd /c cd /d <repo> && .venv\Scripts\python.exe -m tools.data_health check --probe --backup --keep 3 >> cache\data_health.log 2>&1" /F
 ```
 
 - 面板：`python -m tools.data_health panel`（只读本地状态，不联网）。
@@ -292,7 +292,7 @@ schtasks /Create /SC DAILY /ST 20:00 /TN "AStockAgentDataHealth" /TR "cmd /c cd 
 
 ```text
 请继续维护 AStockAgent。
-仓库根（唯一真源）：C:\Users\b1995\Documents\AStockAgent
+仓库根（唯一真源）：<repo>
 GitHub：https://github.com/b199510027373-create/AStockAgent.git
 分支：main
 已有 CI：.github/workflows/ci.yml

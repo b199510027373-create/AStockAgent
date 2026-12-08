@@ -235,6 +235,60 @@
       "title": "agent/chart_service.py",
       "description": "图表唯一审计入口：render_chart 写 artifact/version/link，ArtifactReader 只读回放，load_chart_artifact 分离 as_recorded/recomputed",
       "layer": 4
+    },
+    {
+      "id": "advisor_shell",
+      "title": "advisor/shell.py",
+      "layer": 0,
+      "description": "Advisor Shell：Context Bar/Tree/Evidence Rail/Artifact Tray"
+    },
+    {
+      "id": "advisor_design",
+      "title": "advisor/design.py",
+      "layer": 0,
+      "description": "专业私密视觉 token、字体、组件基线"
+    },
+    {
+      "id": "advisor_model",
+      "title": "advisor/model.py",
+      "layer": 1,
+      "description": "证券资产账户/持仓/现金流/目标/IPS 模型"
+    },
+    {
+      "id": "advisor_today",
+      "title": "advisor/today.py",
+      "layer": 0,
+      "description": "Today 观察驾驶舱"
+    },
+    {
+      "id": "advisor_portfolio",
+      "title": "advisor/portfolio.py",
+      "layer": 0,
+      "description": "Portfolio 配置/风险 X 光/归因/再平衡"
+    },
+    {
+      "id": "advisor_research",
+      "title": "advisor/research.py",
+      "layer": 0,
+      "description": "Research 工作区：旧 13 Tab 收拢"
+    },
+    {
+      "id": "advisor_decision",
+      "title": "advisor/decision.py",
+      "layer": 1,
+      "description": "Decision Room：方案/证据/Red Team/确认"
+    },
+    {
+      "id": "advisor_memory",
+      "title": "advisor/memory.py",
+      "layer": 5,
+      "description": "决策日志/结果复盘/预测台账"
+    },
+    {
+      "id": "advisor_reports",
+      "title": "advisor/reports.py",
+      "layer": 1,
+      "description": "季报/月报/预测台账导出"
     }
   ],
   "edges": [
@@ -564,6 +618,151 @@
       "from": "chart_render",
       "to": "agent_store",
       "label": "pure-helpers"
+    },
+    {
+      "from": "advisor_shell",
+      "to": "advisor_design",
+      "label": "tokens"
+    },
+    {
+      "from": "advisor_shell",
+      "to": "advisor_today",
+      "label": "workspace"
+    },
+    {
+      "from": "advisor_shell",
+      "to": "advisor_portfolio",
+      "label": "workspace"
+    },
+    {
+      "from": "advisor_shell",
+      "to": "advisor_research",
+      "label": "workspace"
+    },
+    {
+      "from": "advisor_shell",
+      "to": "advisor_decision",
+      "label": "workspace"
+    },
+    {
+      "from": "advisor_shell",
+      "to": "advisor_reports",
+      "label": "workspace"
+    },
+    {
+      "from": "advisor_today",
+      "to": "advisor_model",
+      "label": "read"
+    },
+    {
+      "from": "advisor_today",
+      "to": "advisor_portfolio",
+      "label": "summary"
+    },
+    {
+      "from": "advisor_portfolio",
+      "to": "advisor_model",
+      "label": "read"
+    },
+    {
+      "from": "advisor_portfolio",
+      "to": "data",
+      "label": "market-read"
+    },
+    {
+      "from": "advisor_portfolio",
+      "to": "factors",
+      "label": "factor-read"
+    },
+    {
+      "from": "advisor_portfolio",
+      "to": "stats",
+      "label": "risk-metrics"
+    },
+    {
+      "from": "advisor_research",
+      "to": "factors",
+      "label": "research"
+    },
+    {
+      "from": "advisor_research",
+      "to": "backtest",
+      "label": "backtest"
+    },
+    {
+      "from": "advisor_research",
+      "to": "chart_service",
+      "label": "chart"
+    },
+    {
+      "from": "advisor_research",
+      "to": "data",
+      "label": "market-read"
+    },
+    {
+      "from": "advisor_decision",
+      "to": "advisor_model",
+      "label": "ips"
+    },
+    {
+      "from": "advisor_decision",
+      "to": "advisor_research",
+      "label": "evidence"
+    },
+    {
+      "from": "advisor_decision",
+      "to": "advisor_memory",
+      "label": "write"
+    },
+    {
+      "from": "advisor_decision",
+      "to": "ledger",
+      "label": "decision-log"
+    },
+    {
+      "from": "advisor_memory",
+      "to": "ledger",
+      "label": "read"
+    },
+    {
+      "from": "advisor_memory",
+      "to": "agent_store",
+      "label": "artifact"
+    },
+    {
+      "from": "advisor_reports",
+      "to": "advisor_model",
+      "label": "read"
+    },
+    {
+      "from": "advisor_reports",
+      "to": "advisor_decision",
+      "label": "read"
+    },
+    {
+      "from": "advisor_reports",
+      "to": "chart_service",
+      "label": "chart"
+    },
+    {
+      "from": "advisor_reports",
+      "to": "ledger",
+      "label": "read"
+    },
+    {
+      "from": "app",
+      "to": "advisor_shell",
+      "label": "shell"
+    },
+    {
+      "from": "ui",
+      "to": "advisor_shell",
+      "label": "shell"
+    },
+    {
+      "from": "contracts",
+      "to": "advisor_model",
+      "label": "schema"
     }
   ]
 }

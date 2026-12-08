@@ -121,13 +121,13 @@
       "evidence": "All checks passed!（.venv python）"
     },
     {
-      "command": "python tools/check_thesis_sync.py --check --data-root \"D:\\毕业论文\\论文需要\\data\" --thesis-root D:\\毕业论文",
+      "command": "python tools/check_thesis_sync.py --check --data-root \"<private>\\论文需要\\data\" --thesis-root <private>",
       "result": "ok, exit 0",
       "passed": true,
       "evidence": "状态: ok；mode: full；rows 671631 / columns 40 / codes 5431 / months 192 / start 2010-01-29 / end 2025-12-31；sha256 28d06335aed752842f2014d15a84940d8e7507d893fa50e22f1aa7cbe07108c8；3 份导出方向表副本一致；计划项: plan-20261123-005 / SKIP；EXIT=0"
     },
     {
-      "command": "python tools/apply_thesis_plan_links.py --root D:\\毕业论文 --dry-run",
+      "command": "python tools/apply_thesis_plan_links.py --root <private> --dry-run",
       "result": "SKIP, exit 0",
       "passed": true,
       "evidence": "计划项: plan-20261123-005；SKIP plan-20261123-005: 已包含全部事实源 links；EXIT=0"
@@ -147,7 +147,7 @@
   ],
   "permissions": [
     {
-      "name": "写入 D:\\毕业论文\\.devloop",
+      "name": "写入 <private>\\.devloop",
       "reason": "验证论文侧计划 links 是否已写入；本轮只读（--dry-run / --check），未实际写入",
       "status": "granted"
     },

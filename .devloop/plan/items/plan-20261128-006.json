@@ -27,9 +27,9 @@
     "checker": "tools/check_thesis_sync.py",
     "commit": "e682e0d（第 3 轮 P2 收口）；merge commit c385d081b68dec7bb41c7c641c4c4c68b17ebde2 已入 main",
     "docs": [
-      "D:\\毕业论文\\论文需要\\M1_论文总体框架_交接文档_给框架会话_v1.0.md",
-      "D:\\毕业论文\\论文需要\\M1_合成诊断缩小版交付说明_v3.md",
-      "D:\\毕业论文\\论文需要\\M1_研究局限与边际性分析_v1.0.md",
+      "<private>\\论文需要\\M1_论文总体框架_交接文档_给框架会话_v1.0.md",
+      "<private>\\论文需要\\M1_合成诊断缩小版交付说明_v3.md",
+      "<private>\\论文需要\\M1_研究局限与边际性分析_v1.0.md",
       "docs/AStockAgent_thesis_product_handoff_v1.md"
     ],
     "fact_source": "docs/thesis_product_fact_source_v1.json",
@@ -41,11 +41,11 @@
     "test": "pytest tests/test_thesis_sync.py tests/test_ci_quality_gates.py -q => 69 passed; 相关子集（thesis_sync + ci_quality_gates + architecture_gate + repo_source_check + requirements_pins）=> 166 passed; ruff 5 files => All checks passed; mypy 3 files => no issues; live: --json 无 --thesis-root => 0 且顶层仅 status/ok/errors/warnings/facts；--json --thesis-root => 0 且附加 plan_links（005 changed=false）；分支 CI run 46462163371 success；main CI run 46463184162 success",
     "tests": "tests/test_thesis_sync.py",
     "thesis_archived": [
-      "D:\\毕业论文\\.devloop\\plan\\archive\\text-tasks-20261129\\plan-20261123-006.json"
+      "<private>\\.devloop\\plan\\archive\\text-tasks-20261129\\plan-20261123-006.json"
     ],
     "thesis_links": "论文侧 live 计划只剩 plan-20261123-005，五键已在位；--thesis-root 为校验语义（links 未写全也返回 1）；2026-12-01 实测 005 SKIP/0、changed=false，006 已归档不再写 links",
     "thesis_plans": [
-      "D:\\毕业论文\\.devloop\\plan\\items\\plan-20261123-005.json"
+      "<private>\\.devloop\\plan\\items\\plan-20261123-005.json"
     ]
   },
   "createdAt": "2026-11-27T20:47:34.909Z",

@@ -1,0 +1,46 @@
+{
+  "status": "todo",
+  "priority": "P1",
+  "milestone": "ms-advisor",
+  "owner": "human",
+  "progress": 0,
+  "id": "plan-20261207-003",
+  "title": "Today 与 Portfolio 驾驶舱",
+  "description": "实现 Today 与 Portfolio 两个观察工作区：Today 一屏回答“我的证券资产怎么样、目标差多少、风险在哪、今天要决策什么”；Portfolio 做配置/因子/行业/市值/beta/集中度/压力测试/归因/再平衡。复用现有组合与行情能力，数据只来自 Tushare；每个数字带 data_as_of 与来源。",
+  "start": "2026-12-18",
+  "due": "2026-12-27",
+  "estimateH": 32,
+  "acceptance": [
+    "Today 显示净资产/目标完成度/风险/今日 3 件事",
+    "Portfolio 显示配置、风险 X 光、再平衡、绩效",
+    "所有数字带数据时点/来源，可下钻到证据",
+    "不出现旧 13 Tab 平铺入口"
+  ],
+  "tags": [
+    "advisor",
+    "today",
+    "portfolio",
+    "parallel-w2"
+  ],
+  "deps": [
+    "plan-20261207-001",
+    "plan-20261207-002"
+  ],
+  "links": {
+    "adr": [
+      "ADR-019",
+      "ADR-020"
+    ],
+    "module": [
+      "advisor_today",
+      "advisor_portfolio"
+    ],
+    "files": [
+      "astock/advisor/today.py",
+      "astock/advisor/portfolio.py",
+      "tests/test_advisor_today.py"
+    ]
+  },
+  "createdAt": "2026-12-07T17:02:23.000Z",
+  "updatedAt": "2026-12-07T17:02:23.000Z"
+}

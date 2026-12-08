@@ -9,7 +9,7 @@
 AStockAgent 的**唯一 Git 仓库和发布源**是工作区根目录：
 
 ```text
-C:\Users\b1995\Documents\AStockAgent
+<repo>
 ```
 
 - `git rev-parse --show-toplevel` 必须指向该目录。
@@ -32,7 +32,7 @@ C:\Users\b1995\Documents\AStockAgent
 .\.venv\Scripts\python.exe tools\check_repo_source.py --any-branch --allow-detached
 
 # 检查另一个目录（例如确认没有误入 release 副本）
-.\.venv\Scripts\python.exe tools\check_repo_source.py --root C:\Users\b1995\Documents\AStockAgent\release\AStockAgent
+.\.venv\Scripts\python.exe tools\check_repo_source.py --root <repo>\release\AStockAgent
 ```
 
 检查项：

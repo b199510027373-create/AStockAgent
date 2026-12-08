@@ -10,7 +10,24 @@
   "evidence": "`_previous_weights` 的 docstring 承诺“回填的历史批次、未来时间的批次都不允许成为换手基准”（astock/recommend.py:1784-1787），实现只有两条 run_id 字符串判断：`if not candidate_id or candidate_id == run_id: continue`（L1802）、`if run_id and candidate_id >= run_id: continue`（L1804），没有 `payload[\"source\"]` 过滤也没有 `backfill_` 前缀过滤。现在“看起来”排除了回填批次，是因为 astock/backfill.py 的 payload 不含 portfolio 块（L145 `run_id=f\"backfill_{date:%Y%m%d}\"`、L150 `source=\"backfill_technical\"`，L171 写 `recommend_{date}_backfill.json`），走到 L1806-1813 时 `weights` 为空被跳过。该保证依赖“回填永不写组合块”这一外部约定：一旦回填补组合层，字典序 `\"backfill_20261101\" < \"rec_20261201T...\"` 会让它静默成为下一批基准，直接决定 `_blend_toward_previous` 的 alpha 与 `traded_notional`/`cost_pct`。同名用例也没有守住：tests/test_research_semantics.py:2040-2073 的 `test_turnover_basis_ignores_future_and_backfilled_runs` 只构造了 `rec_20261201T010000_aaaa`/`..._bbbb`/`..._cccc`，没有任何 `backfill_*` run_id，用例名与覆盖不符。",
   "suggestion": "二选一但必须让代码、docstring、用例三者一致：①代码侧显式过滤——L1804 之后加 `if payload.get(\"source\") == \"backfill_technical\" or candidate_id.startswith(\"backfill_\"): continue`，并把跳过原因记进 turnover 诊断；②若确定由“无 portfolio 块”承担该职责，就把 docstring 改成“只接受带 portfolio.weights 的批次；回填批次因不含组合块被跳过”。无论哪条，都把 tests/test_research_semantics.py:2040-2073 补成一个真正含 `run_id=\"backfill_20261101\"` 且带完整 `portfolio.weights` 的 JSON，断言它不被选为基准（`turnover.basis == \"cash\"` 或退回更早的 `rec_` 批次），保留现有“忽略 mtime”的断言。",
   "confidence": 0.7,
-  "status": "open",
-  "feedback": null,
-  "createdAt": "2026-11-30T17:05:34.131Z"
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-12-07T16:59:08.176Z"
+  },
+  "createdAt": "2026-11-30T17:05:34.131Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-12-07T16:59:08.176Z"
+    }
+  ]
 }

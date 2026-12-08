@@ -123,7 +123,7 @@
       "status": "granted"
     },
     {
-      "name": "D:\\毕业论文\\论文需要\\data（panel_monthly_v2.parquet）",
+      "name": "<private>\\论文需要\\data（panel_monthly_v2.parquet）",
       "reason": "tools/check_thesis_sync.py --check 需要读取事实源面板做一致性校验",
       "status": "granted"
     }

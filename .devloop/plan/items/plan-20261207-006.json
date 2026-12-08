@@ -1,0 +1,43 @@
+{
+  "status": "todo",
+  "priority": "P2",
+  "milestone": "ms-advisor",
+  "owner": "human",
+  "progress": 0,
+  "id": "plan-20261207-006",
+  "title": "Reports 与预测台账",
+  "description": "实现 Reports 与预测台账：季度报告、事实清单、归因、决策记录、风险与目标进度；把预测变成可评分台账（预测/置信度/结果/误差）。报告复用 ledger 与 chart_service，导出 PDF/HTML/PNG，事实与推断分离。",
+  "start": "2027-01-09",
+  "due": "2027-01-14",
+  "estimateH": 20,
+  "acceptance": [
+    "季报含净值/归因/决策/风险/目标",
+    "预测台账可评分、可复盘",
+    "报告可导出 PDF/HTML/PNG 且带数据时点",
+    "报告不夸大收益，alpha 未证明必须出现"
+  ],
+  "tags": [
+    "advisor",
+    "reports",
+    "forecast",
+    "ledger",
+    "serial-w4"
+  ],
+  "deps": [
+    "plan-20261207-005"
+  ],
+  "links": {
+    "adr": [
+      "ADR-019"
+    ],
+    "module": [
+      "advisor_reports"
+    ],
+    "files": [
+      "astock/advisor/reports.py",
+      "tests/test_advisor_reports.py"
+    ]
+  },
+  "createdAt": "2026-12-07T17:02:23.000Z",
+  "updatedAt": "2026-12-07T17:02:23.000Z"
+}

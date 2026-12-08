@@ -1,0 +1,28 @@
+{
+  "id": "plan-20261129-002",
+  "title": "数据缓存与因子 IC 性能 profile：短历史/新鲜度/中性化基线",
+  "description": "为跨日缓存新鲜度、short_history 与 compute_ic 性能优化提供 profile 基线：记录盘前/盘后缓存复用、逐股补抓、短历史静默、中性化/分位耗时，作为 20261130-001..003 的父项。",
+  "status": "done",
+  "priority": "P2",
+  "milestone": "ms-quality",
+  "owner": "human",
+  "start": "2026-11-29",
+  "due": "2026-11-29",
+  "estimateH": 4,
+  "progress": 100,
+  "acceptance": [
+    "有可复现的 profile 记录与热点",
+    "问题拆到 20261130-001/002/003"
+  ],
+  "tags": [
+    "profile",
+    "data",
+    "compute-ic"
+  ],
+  "deps": [],
+  "links": {
+    "related": "plan-20261130-001"
+  },
+  "createdAt": "2026-12-07T17:04:24.000Z",
+  "updatedAt": "2026-12-07T17:04:24.000Z"
+}

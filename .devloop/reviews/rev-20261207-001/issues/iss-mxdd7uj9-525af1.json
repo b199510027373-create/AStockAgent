@@ -10,7 +10,24 @@
   "evidence": "The change adds the `实盘交易日 {live_days}/{gate}` prefix to the significant branch at astock/use_cases.py:1005, but tests/test_research_semantics.py:2562-2577 (`test_significant_result_must_discuss_independence`) only asserts “多重检验与样本独立性”, “显著 horizon：T+1, T+5” and “有效独立样本”. It executes the branch but never asserts the new prefix, so deleting or corrupting that prefix would leave the test green. The no_alpha branch is covered by the 2/2 fixture and the docs sync test, but the significant branch's new text has no assertion.",
   "suggestion": "In the same test, add `self.assertIn(\"实盘交易日 30/20\", text)` (the fixture uses live_days=30, gate=20) and, if desired, `self.assertNotIn(\"复核门槛未达\", text)`. Run `pytest tests/test_research_semantics.py -q` to confirm. This closes the branch-coverage gap without changing production behavior.",
   "confidence": 0.85,
-  "status": "open",
-  "feedback": null,
-  "createdAt": "2026-12-07T14:28:08.661Z"
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-12-07T16:58:49.539Z"
+  },
+  "createdAt": "2026-12-07T14:28:08.661Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-12-07T16:58:49.539Z"
+    }
+  ]
 }

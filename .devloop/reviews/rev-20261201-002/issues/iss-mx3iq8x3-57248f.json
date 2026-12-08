@@ -10,7 +10,24 @@
   "evidence": "_previous_weights 的唯一候选来源是 REC_DIR 目录扫描：`files = sorted(REC_DIR.glob(\"recommend_*.json\"), key=lambda path: path.name)`（L1790），随后按 payload[\"run_id\"] 字典序取最大者（L1804、L1819）；全过程不查询 ledger。而 `_save` 的落盘顺序是先写 JSON、再写 ledger，且 ledger 失败被静默吞掉：`json_path = REC_DIR / f\"recommend_{stamp}_{suffix}.json\"; _atomic_write_text(json_path, text)`（L851-852）之后才 `try: from .ledger import save_run; save_run(payload, ...) except Exception: pass`（L854-859）。因此只要一次 ledger 写入失败（库锁、磁盘、schema 升级），就会出现“有 JSON、无 runs 行”的孤儿批次：它不会出现在历史列表/台账视图里，却会成为下一批的换手基准，并通过 `_blend_toward_previous` 直接改变落盘权重、`traded_notional`/`cost_pct` 与 `turnover.status`。反向也成立：归档/迁移/回滚把某个 JSON 移出 REC_DIR（docstring 自己承认“复制/恢复/备份会改 mtime”）后，基准会悄悄退化到 `basis=\"cash\"`，报告里只剩“上一批次权重：不可用”。契约 LEDGER-01 规定“运行事实以 SQLite ledger 为准，JSON 仅作交换与归档”，评审落点 RC-04 正是检查是否出现“只以 JSON 判定运行事实”的新路径；ledger 的 runs 表已存 `json_path`（astock/ledger.py:23-39），实现不需要新表。",
   "suggestion": "把“上一批”的判定搬到 ledger：用 runs 表按 run_id 倒序取 `run_id < 当前 run_id 且 json_path 非空` 的最近若干行（`SELECT run_id, data_as_of, json_path FROM runs WHERE run_id < ? AND json_path IS NOT NULL ORDER BY run_id DESC`），逐个读 json_path 的 JSON，跳过没有 `portfolio.weights` 的批次，取第一个有组合块的作为基准；目录里未被 ledger 记录的 JSON 一律不参与。同时在 turnover 里补一个 `basis_source`（如 \"ledger\" / \"cash\"）并把实际读取的 json_path 写进 diagnostics，供审计。测试补充：写一个只有 JSON、无 ledger 行的 `recommend_*.json`（例如 `_save` 之后 `DELETE FROM runs WHERE run_id=?`），断言 `_previous_weights` 不选它、`turnover.basis` 为 \"cash\" 或退回到更早的 ledger 批次。改完后 `_previous_weights` 的返回签名与现有 3 个测试（tests/test_research_semantics.py:1881、1925、2040）应保持不变，只新增来源约束。",
   "confidence": 0.7,
-  "status": "open",
-  "feedback": null,
-  "createdAt": "2026-11-30T17:04:43.431Z"
+  "status": "fixed",
+  "feedback": {
+    "verdict": "good",
+    "option": "fixed",
+    "comment": "",
+    "rating": null,
+    "effective": true,
+    "at": "2026-12-07T16:58:58.507Z"
+  },
+  "createdAt": "2026-11-30T17:04:43.431Z",
+  "feedbackHistory": [
+    {
+      "verdict": "good",
+      "option": "fixed",
+      "comment": "",
+      "rating": null,
+      "effective": true,
+      "at": "2026-12-07T16:58:58.507Z"
+    }
+  ]
 }
