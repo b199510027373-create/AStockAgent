@@ -71,6 +71,7 @@ jobs(job_key PK, trade_date, slot, status, attempts, started_at,
      finished_at, error, late_by_min, run_id)
 tracking(run_id, code, horizon, entry_date, exit_date, ret, excess,
          computed_at, PK(run_id, code, horizon))
+run_tombstones(run_id PK, reason, created_at)
 ```
 
 规则：
@@ -79,6 +80,8 @@ tracking(run_id, code, horizon, entry_date, exit_date, ret, excess,
 - 证据 `pub_time <= generated_at`。
 - 推荐 JSON 必须 `allow_nan=False`。
 - 跟踪 entry bar 缺失返回空，不后移。
+- `run_tombstones` 只记录已从 `runs` 删除的孤儿/回滚批次；`sync_json_dir` 跳过墓碑 run，不会因历史 JSON 回灌重建。
+- `audit` 使用 `mode=ro` + `query_only` 只读连接，不建表、不迁移，可直接检查备份库。
 
 ## 5. 调度与运行
 

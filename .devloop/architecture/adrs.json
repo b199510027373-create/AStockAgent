@@ -29,7 +29,7 @@
     "title": "SQLite ledger 作为运行台账",
     "status": "accepted",
     "date": "2026-11-03",
-    "summary": "runs/items/evidence/jobs/tracking 五表；推荐 JSON + SQLite 双写，跟踪优先读库，运行数据不入库。",
+    "summary": "runs/items/evidence/jobs/tracking/run_tombstones 六表（含回滚墓碑）；推荐 JSON + SQLite 双写，跟踪优先读库，运行数据不入库。",
     "tags": [
       "台账",
       "SQLite",

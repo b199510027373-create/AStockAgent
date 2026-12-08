@@ -37,6 +37,99 @@ class DispatchTraceabilityAuditTests(unittest.TestCase):
             run_id="rec_ok",
         )
 
+    def _failed_job(self, *, attempts: int = 1) -> None:
+        ledger.save_job(
+            "2026-12-07:close",
+            trade_date="2026-12-07",
+            slot="close",
+            status="failed",
+            attempts=attempts,
+            error="interrupted",
+        )
+
+    def test_dangling_start_marker_is_flagged(self):
+        """进程在写 attempt 行前被杀：只有「调度尝试开始」也必须报缺口。"""
+        log = self._write_log(
+            "[2026-12-07 16:45:00] 调度尝试开始（force=False，slot=auto，pid=111）\n"
+        )
+
+        report = trace.audit(log_path=log)
+
+        self.assertFalse(report["ok"])
+        self.assertEqual(
+            report["dangling_attempts"],
+            [{"ts": "2026-12-07 16:45:00", "pid": "111", "reason": "no_attempt_line"}],
+        )
+        self.assertTrue(any("未闭合" in issue for issue in report["issues"]))
+
+    def test_failed_job_without_failure_line_is_flagged(self):
+        """running 被恢复为 failed 但日志没有失败行/traceback，也要报缺口。"""
+        self._failed_job(attempts=1)
+        log = self._write_log(
+            "[2026-12-07 16:45:00] 调度尝试开始（force=False，slot=auto，pid=111）\n"
+            "[2026-12-07 16:45:01] 开始自动生成每日推荐（2026-12-07:close，late_by=5m，attempt=1）\n"
+        )
+
+        report = trace.audit(log_path=log)
+
+        self.assertFalse(report["ok"])
+        self.assertEqual(
+            report["failed_without_failure"],
+            [
+                {
+                    "job_key": "2026-12-07:close",
+                    "attempts": 1,
+                    "reason": "failed_without_failure_line",
+                }
+            ],
+        )
+        self.assertTrue(
+            any("没有「失败（attempt=1）」" in issue for issue in report["issues"])
+        )
+
+    def test_recovery_line_closes_interrupted_attempt(self):
+        """recover_interrupted_jobs 的「恢复中断任务」是合法终止，不报缺失失败行。"""
+        self._failed_job(attempts=1)
+        log = self._write_log(
+            "[2026-12-07 16:45:00] 调度尝试开始（force=False，slot=auto，pid=111）\n"
+            "[2026-12-07 16:45:01] 开始自动生成每日推荐（2026-12-07:close，late_by=5m，attempt=1）\n"
+            "[2026-12-07 18:00:00] 调度尝试开始（force=False，slot=auto，pid=222）\n"
+            "[2026-12-07 18:00:01] 恢复中断任务：2026-12-07:close -> failed (interrupted)\n"
+            "[2026-12-07 18:00:02] 无法确定最近交易日，跳过\n"
+        )
+
+        report = trace.audit(log_path=log)
+
+        self.assertEqual(report["failed_without_failure"], [])
+        self.assertEqual(report["dangling_attempts"], [])
+        self.assertTrue(report["ok"], report["issues"])
+
+    def test_missing_first_attempt_is_flagged_even_if_later_attempt_logged(self):
+        """attempt=1 行丢失但 attempt=2 在：按尝试集合校验，不能只看最大 attempt。"""
+        self._job(attempts=2)
+        log = self._write_log(
+            "[2026-12-07 16:45:00] 调度尝试开始（force=False，slot=auto，pid=111）\n"
+            "[2026-12-07 16:50:01] 开始自动生成每日推荐（2026-12-07:close，late_by=5m，attempt=2）\n"
+            "[2026-12-07 16:50:02] 完成：success\n"
+        )
+
+        report = trace.audit(log_path=log)
+
+        self.assertFalse(report["ok"])
+        self.assertEqual(
+            report["missing_attempt_logs"],
+            [
+                {
+                    "job_key": "2026-12-07:close",
+                    "attempts": 2,
+                    "logged": 2,
+                    "missing": [1],
+                    "reason": "attempt_gap",
+                }
+            ],
+        )
+        self.assertTrue(any("缺 attempt=1" in issue for issue in report["issues"]))
+
     def test_attempt_markers_and_traceback_pass(self):
         self._job(attempts=2)
         log = self._write_log(

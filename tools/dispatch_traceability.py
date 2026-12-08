@@ -33,6 +33,8 @@ _START_RE = re.compile(
     r"开始自动生成每日推荐（(?P<key>[^，]+)，late_by=(?P<late>-?\d+)m，attempt=(?P<attempt>\d+)）"
 )
 _FAIL_RE = re.compile(r"失败（attempt=(?P<attempt>\d+)）：")
+_PID_RE = re.compile(r"pid=(?P<pid>\d+)")
+_RECOVERY_RE = re.compile(r"恢复中断任务：(?P<key>\S+) -> failed")
 _ERROR_RE = re.compile(r"\b\w+(?:Error|Exception):")
 
 
@@ -90,6 +92,104 @@ def _default_until() -> str:
     return day.isoformat()
 
 
+def _open_session(
+    sessions: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """返回仍处于打开状态的最后一次尝试（未终止且未判定悬挂）。"""
+    for session in reversed(sessions):
+        if session["terminal"] is None and not session["dangling"]:
+            return session
+    return None
+
+
+def _new_session(
+    marker_ts: str | None,
+    pid: str | None,
+    key: str | None = None,
+    attempt: int | None = None,
+    ts: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "marker_ts": marker_ts,
+        "pid": pid,
+        "key": key,
+        "attempt": attempt,
+        "attempt_ts": ts,
+        "terminal": None,
+        "terminal_ts": None,
+        "dangling": False,
+        "dangling_reason": None,
+    }
+
+
+def _close_as_dangling(session: dict[str, Any], reason: str) -> None:
+    if session["marker_ts"] is None:
+        # 旧日志没有「调度尝试开始」，无法证明进程被杀，不做悬挂判定。
+        return
+    session["dangling"] = True
+    session["dangling_reason"] = reason
+
+
+def _attach_terminal(
+    sessions: list[dict[str, Any]], kind: str, attempt: int | None, ts: str
+) -> None:
+    """把终止行挂到当前尝试；失败行按 attempt 精确匹配。"""
+    current = _open_session(sessions)
+    if current is not None and (attempt is None or current["attempt"] in (None, attempt)):
+        current["terminal"] = kind
+        current["terminal_ts"] = ts
+        current["dangling"] = False
+        current["dangling_reason"] = None
+        return
+    if attempt is None:
+        return
+    for session in reversed(sessions):
+        if session["attempt"] == attempt and (
+            session["terminal"] is None or session["dangling"]
+        ):
+            session["terminal"] = kind
+            session["terminal_ts"] = ts
+            session["dangling"] = False
+            session["dangling_reason"] = None
+            return
+
+
+def _attach_recovery(sessions: list[dict[str, Any]], key: str, ts: str) -> None:
+    """恢复中断任务的日志是该 job 上一次尝试的终止记录。"""
+    for session in reversed(sessions):
+        if session["key"] == key and (
+            session["terminal"] is None or session["dangling"]
+        ):
+            session["terminal"] = "recovery"
+            session["terminal_ts"] = ts
+            session["dangling"] = False
+            session["dangling_reason"] = None
+            return
+
+
+def _terminal_kind(message: str) -> str | None:
+    """run_once 生命周期内的终止行；成功/失败/跳过/恢复都必须能闭合一次尝试。"""
+    if _FAIL_RE.search(message):
+        return "failure"
+    if message.startswith("完成："):
+        return "success"
+    if "任务已完成（" in message:
+        return "skip_completed"
+    if "数据未更新" in message:
+        return "stale"
+    if "台账预检失败" in message:
+        return "skip_ledger_precheck"
+    if "读取任务状态失败" in message:
+        return "skip_read_job"
+    if "写入 running 状态失败" in message:
+        return "skip_save_running"
+    if "无法确定最近交易日" in message:
+        return "skip_no_trade_date"
+    if message.startswith("恢复中断任务："):
+        return "recovery"
+    return None
+
+
 def audit(
     *,
     log_path: Path | str | None = None,
@@ -100,22 +200,64 @@ def audit(
     starts: list[dict[str, Any]] = []
     failures: list[dict[str, Any]] = []
     attempt_markers = 0
+    sessions: list[dict[str, Any]] = []
+    recovery_keys: set[str] = set()
     for entry in read_entries(path):
         if since and entry["ts"][:10] < since:
             continue
         message = entry["message"]
         if "调度尝试开始" in message:
             attempt_markers += 1
+            previous = _open_session(sessions)
+            if previous is not None:
+                _close_as_dangling(
+                    previous,
+                    "no_attempt_line" if previous["attempt"] is None else "no_terminal",
+                )
+            pid_match = _PID_RE.search(message)
+            sessions.append(
+                _new_session(
+                    marker_ts=entry["ts"],
+                    pid=pid_match.group("pid") if pid_match else None,
+                )
+            )
+            continue
         start = _START_RE.search(message)
         if start:
-            starts.append(
-                {
-                    "ts": entry["ts"],
-                    "key": start.group("key"),
-                    "late_by": int(start.group("late")),
-                    "attempt": int(start.group("attempt")),
-                }
-            )
+            data = {
+                "ts": entry["ts"],
+                "key": start.group("key"),
+                "late_by": int(start.group("late")),
+                "attempt": int(start.group("attempt")),
+            }
+            starts.append(data)
+            current = _open_session(sessions)
+            if current is None:
+                sessions.append(
+                    _new_session(
+                        marker_ts=None,
+                        pid=None,
+                        key=data["key"],
+                        attempt=data["attempt"],
+                        ts=entry["ts"],
+                    )
+                )
+            elif current["attempt"] is None:
+                current["key"] = data["key"]
+                current["attempt"] = data["attempt"]
+                current["attempt_ts"] = entry["ts"]
+            else:
+                _close_as_dangling(current, "no_terminal_before_next_attempt")
+                sessions.append(
+                    _new_session(
+                        marker_ts=None,
+                        pid=None,
+                        key=data["key"],
+                        attempt=data["attempt"],
+                        ts=entry["ts"],
+                    )
+                )
+            continue
         failed = _FAIL_RE.search(message)
         if failed:
             block = "\n".join([message, *entry["lines"]])
@@ -135,6 +277,22 @@ def audit(
                     "error": error,
                 }
             )
+            _attach_terminal(sessions, "failure", int(failed.group("attempt")), entry["ts"])
+            continue
+        kind = _terminal_kind(message)
+        if kind == "recovery":
+            recovery = _RECOVERY_RE.search(message)
+            if recovery:
+                recovery_keys.add(recovery.group("key"))
+                _attach_recovery(sessions, recovery.group("key"), entry["ts"])
+        elif kind is not None:
+            _attach_terminal(sessions, kind, None, entry["ts"])
+    for session in sessions:
+        if session["terminal"] is None and not session["dangling"]:
+            _close_as_dangling(
+                session,
+                "no_attempt_line" if session["attempt"] is None else "no_terminal",
+            )
 
     ledger_error = ""
     try:
@@ -146,58 +304,94 @@ def audit(
         ledger_error = str(exc)
     if since:
         jobs = [job for job in jobs if str(job.get("trade_date") or "") >= since]
-    max_logged: dict[str, int] = {}
+    seen_attempts: dict[str, set[int]] = {}
     for item in starts:
-        max_logged[item["key"]] = max(max_logged.get(item["key"], 0), item["attempt"])
+        seen_attempts.setdefault(item["key"], set()).add(item["attempt"])
     missing_attempt_logs: list[dict[str, Any]] = []
     for job in jobs:
         key = str(job["job_key"])
-        logged = max_logged.get(key)
         attempts = int(job.get("attempts") or 0)
-        if attempts > 0 and logged is None:
-            # attempts 已增加但日志没有 attempt 行（截断/轮转/写失败）同样是缺口，
-            # 否则「首败无痕」会被 audit 判成无问题（reviewer rev-20261208-001 P1#1）。
-            missing_attempt_logs.append(
-                {
-                    "job_key": key,
-                    "attempts": attempts,
-                    "logged": 0,
-                    "missing": list(range(1, attempts + 1)),
-                    "reason": "no_attempt_line",
-                }
-            )
-        elif logged is not None and attempts > logged:
-            missing_attempt_logs.append(
-                {
-                    "job_key": key,
-                    "attempts": attempts,
-                    "logged": logged,
-                    "missing": list(range(logged + 1, attempts + 1)),
-                    "reason": "attempt_gap",
-                }
-            )
+        if attempts <= 0:
+            continue
+        seen = seen_attempts.get(key, set())
+        missing_attempts = [
+            attempt for attempt in range(1, attempts + 1) if attempt not in seen
+        ]
+        if not missing_attempts:
+            continue
+        missing_attempt_logs.append(
+            {
+                "job_key": key,
+                "attempts": attempts,
+                "logged": max(seen) if seen else 0,
+                "missing": missing_attempts,
+                "reason": "no_attempt_line" if not seen else "attempt_gap",
+            }
+        )
+    failure_attempts = {
+        (session["key"], session["attempt"])
+        for session in sessions
+        if session["terminal"] == "failure"
+    }
+    failed_without_failure: list[dict[str, Any]] = []
+    for job in jobs:
+        key = str(job["job_key"])
+        attempts = int(job.get("attempts") or 0)
+        if job.get("status") != "failed" or attempts <= 0 or key not in seen_attempts:
+            continue
+        if (key, attempts) in failure_attempts or key in recovery_keys:
+            continue
+        failed_without_failure.append(
+            {
+                "job_key": key,
+                "attempts": attempts,
+                "reason": "failed_without_failure_line",
+            }
+        )
+
+    dangling_attempts = [
+        {
+            "ts": session["marker_ts"],
+            "pid": session["pid"],
+            "reason": session["dangling_reason"],
+        }
+        for session in sessions
+        if session["dangling"]
+    ]
 
     issues: list[str] = []
     if ledger_error:
         issues.append(f"ledger 不可读：{ledger_error}")
     if not path.exists():
         issues.append(f"scheduler.log 不存在：{path}")
+    for dangling in dangling_attempts:
+        phase = "attempt 行" if dangling["reason"] == "no_attempt_line" else "终止结果"
+        issues.append(
+            f"调度尝试 {dangling['ts']}（pid={dangling['pid'] or '-'}）未闭合，"
+            f"缺{phase}，无法排除进程被杀"
+        )
     for failure in failures:
         if not failure["has_traceback"]:
             issues.append(
                 f"失败 attempt={failure['attempt']} @ {failure['ts']} 缺 traceback"
             )
-    for missing in missing_attempt_logs:
-        absent = ",".join(str(attempt) for attempt in missing["missing"])
-        if missing["reason"] == "no_attempt_line":
+    for item in failed_without_failure:
+        issues.append(
+            f"{item['job_key']} 状态 failed（attempts={item['attempts']}）"
+            f"但日志没有「失败（attempt={item['attempts']}）」traceback，"
+            "也没有「恢复中断任务」记录"
+        )
+    for gap in missing_attempt_logs:
+        absent = ",".join(str(attempt) for attempt in gap["missing"])
+        if gap["reason"] == "no_attempt_line":
             issues.append(
-                f"{missing['job_key']} attempts={missing['attempts']} "
+                f"{gap['job_key']} attempts={gap['attempts']} "
                 f"但调度日志没有任何 attempt 记录（缺 attempt={absent}）"
             )
         else:
             issues.append(
-                f"{missing['job_key']} attempts={missing['attempts']} "
-                f"但调度日志只到 attempt={missing['logged']}（缺 attempt={absent}）"
+                f"{gap['job_key']} attempts={gap['attempts']} "
+                f"但调度日志缺 attempt={absent}（已记录={gap['logged']}）"
             )
     for orphan in orphans:
         issues.append(
@@ -240,6 +434,8 @@ def audit(
         "failures": failures,
         "close_jobs": close_jobs,
         "coverage": coverage,
+        "dangling_attempts": dangling_attempts,
+        "failed_without_failure": failed_without_failure,
         "missing_attempt_logs": missing_attempt_logs,
         "orphans": orphans,
         "issues": issues,
@@ -273,7 +469,9 @@ def _print_audit(report: dict[str, Any], *, as_json: bool) -> None:
     print(
         f"日志={report['log_path']} since={report['since'] or '-'} "
         f"调度尝试开始={report['attempt_markers']} 启动={len(report['starts'])} "
-        f"失败={len(report['failures'])} 孤儿={len(report['orphans'])}"
+        f"失败={len(report['failures'])} 悬挂={len(report['dangling_attempts'])} "
+        f"failed无失败行={len(report['failed_without_failure'])} "
+        f"孤儿={len(report['orphans'])}"
     )
     for job in report["close_jobs"]:
         print(

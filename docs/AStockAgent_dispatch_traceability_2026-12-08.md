@@ -87,6 +87,16 @@
 | P2#7 audit 声称只读却建表/迁移 | `ledger._connect_readonly()`（`mode=ro` + `query_only`）供 audit 的 `list_jobs`/`find_orphans` 使用，不建表不迁移 |
 | P2#8 ADR 仍写五表 | ADR-003 更新为六表，补 tombstone 语义与只读审计约束 |
 
+#### 4.2.2 rev-20261208-001 第 2 轮修复（2026-12-08）
+
+第 2 轮评审确认上轮 8 条 fixed，新增 1 个 P1、1 个 P2：
+
+| 问题 | 修复 |
+| --- | --- |
+| P1 启动标记悬挂 / failed 无失败行 / attempt 中间缺口仍判 ok | `audit` 改为尝试生命周期校验：每条「调度尝试开始」保持 pending，直到出现 attempt 行 + 终止行（完成/失败/数据未更新/各类跳过）才闭合；下一个 marker 前未闭合记 `dangling_attempts`。`failed` job 必须有同 attempt 的「失败（attempt=N）」traceback，或「恢复中断任务」终止记录，否则记 `failed_without_failure`。attempt 缺口按 `1..attempts` 集合逐项校验，不再只看最大 attempt |
+| P2 架构文档仍写五表 | `docs/AStockAgent_architecture_v1.3.md` §4 增加 `run_tombstones` 与墓碑/只读约束；`.devloop/architecture/adrs.json` ADR-003 summary 改为六表 |
+
+
 ### 4.3 测试
 
 | 命令 | 结果 |
@@ -118,16 +128,18 @@
 - `tests/test_dispatch_traceability.py`：attempt 标记 + traceback、缺失 traceback、
   attempt 缺口（含 attempts>0 无 attempt 行、attempts=0 不报）、孤儿行、`--since` 过滤、
   交易日覆盖缺口、只读旧 schema 不建表、prune CLI 备份/互斥/缺失源库。
+- 第 2 轮新增：仅「调度尝试开始」无 attempt 行（悬挂）、failed 无失败行、
+  「恢复中断任务」合法闭合、attempt=1 缺失但 attempt=2 在（集合缺口）。
 
 ### 4.3.1 复审记录（2026-12-08）
 
 | 命令 | 结果 |
 | --- | --- |
-| `.\.venv\Scripts\python.exe -m pytest tests/test_dispatch_traceability.py tests/test_scheduler_ledger.py tests/test_backfill_ledger_contract.py -q -p _dsh_tmpfix -p no:cacheprovider --timeout=90` | **48 passed**, 1 warning, 11.09s |
-| `.\.venv\Scripts\python.exe -u -m pytest tests -q -m "not png and not live" --timeout=90 -p _dsh_tmpfix -p no:cacheprovider --basetemp=.pytest-tmp\bt4` | **2 failed, 1300 passed**, 9 deselected, 70 subtests passed, 269.28s（2 个失败均为本机环境问题，见下） |
-| `.\.venv\Scripts\python.exe -m ruff check astock/ledger.py tools/dispatch_traceability.py tests/test_scheduler_ledger.py tests/test_backfill_ledger_contract.py tests/test_dispatch_traceability.py` | All checks passed |
+| `.\.venv\Scripts\python.exe -m pytest tests/test_dispatch_traceability.py tests/test_scheduler_ledger.py tests/test_backfill_ledger_contract.py -q -p no:cacheprovider --timeout=90` | **52 passed**, 1 warning, 15.47s |
+| `.\.venv\Scripts\python.exe -m ruff check tools/dispatch_traceability.py tests/test_dispatch_traceability.py astock/ledger.py` | All checks passed |
 | `.\.venv\Scripts\python.exe -m mypy astock tools/dispatch_traceability.py` | Success: no issues found in 47 source files |
-| `.\.venv\Scripts\python.exe -m tools.dispatch_traceability audit --since 2026-12-04 --until 2026-12-07 --json` | `ok=true`；starts 3、failures 0、close_jobs 2、coverage missing 0、orphans 0、issues 0 |
+| `.\.venv\Scripts\python.exe -m tools.dispatch_traceability audit --since 2026-12-04 --until 2026-12-08 --json` | `ok=true`；attempt_markers 8、starts 4、failures 0、dangling 0、failed_without_failure 0、close_jobs 3、coverage missing 0、orphans 0 |
+
 
 全量 2 个失败均已在 clean HEAD（`761d9cc`，worktree `.pytest-tmp/head-check`）复现：
 
@@ -159,13 +171,12 @@
 
 | 验收标准 | 状态 | 说明 |
 | --- | --- | --- |
-| 12-04 起所有调度失败 attempt 均能在 `scheduler.log` 找到 `attempt=N` + traceback，无需 Task Scheduler 历史 | **机制已具备，观察中** | 12-04 至今无失败 attempt；`4586ea2` 已写尝试开始 + 失败 traceback，`audit` 可校验；生产首次覆盖 2026-12-08 16:40 批次 |
+| 12-04 起所有调度失败 attempt 均能在 `scheduler.log` 找到 `attempt=N` + traceback，无需 Task Scheduler 历史 | **机制已具备，观察中** | 12-04 至今无失败 attempt；`4586ea2` 已写尝试开始 + 失败 traceback；第 2 轮 `audit` 增加悬挂/失败行/attempt 集合校验。12-08 16:45 生产批次 attempt=1 成功，audit 无悬挂 |
 | 查清 12-05 force 重跑为何未落 runs 行，并给出结论 | **已完成** | 已落库后被 12-05 20:26 人工回滚删除；孤儿行为回滚遗漏，已清理并 tombstone |
-| 连续 10 个交易日 close job 复核无同类不可追溯事件 | **未完成（观察期）** | 交易日窗口 2026-12-08 ～ 2026-12-19（10 个交易日）；每日收盘后执行 `python -m tools.dispatch_traceability audit --since 2026-12-08`，记录结果 |
+| 连续 10 个交易日 close job 复核无同类不可追溯事件 | **观察中（1/10）** | 窗口 2026-12-08 ～ 2026-12-19；12-08 已记录：close success、attempt=1、audit ok=true |
 
-> **排期冲突**：本计划项 due=2026-12-14，但 10 个交易日观察最早 2026-12-19 结束。
-> 2026-12-14 只能完成前 5 个交易日复核；建议到期时按「机制已交付、观察期顺延」复评，
-> 或以独立跟进项承载剩余观察。
+> **排期调整**：计划项 due 已从 2026-12-14 调整到 2026-12-22，覆盖 10 个交易日观察
+> （2026-12-08 ～ 2026-12-19）及最后一日复核记录；不做「机制已交付」提前关闭。
 
 ## 7. 日常巡检
 
@@ -181,8 +192,12 @@ python -m tools.dispatch_traceability prune --yes `
 ```
 
 `audit` 判定规则：
+- 每条「调度尝试开始」必须有后续 attempt 行与终止行（完成/失败/数据未更新/各类跳过）；
+  下一个 marker 或文件结束前未闭合 → `dangling_attempts`；
+- `jobs.status=failed` 必须有同 attempt 的 `失败（attempt=N）` + traceback，或有
+  「恢复中断任务」记录，否则 `failed_without_failure`；
+- `jobs.attempts` 的 `1..N` 必须逐项在日志中出现，缺任一项即缺口（不再只看最大值）；
 - `失败（attempt=N）` 后续块必须含 `Traceback (most recent call last)`；
-- `jobs.attempts` 大于同 key 日志最大 attempt → 缺口；
 - `items`/`evidence`/`tracking` 中存在 `run_id` 不在 `runs` 的行 → 孤儿。
 
 ## 8. 证据路径
@@ -190,5 +205,5 @@ python -m tools.dispatch_traceability prune --yes `
 - 日志：`data/recommendations/scheduler.log`
 - 12-05 JSON：`data/recommendations/recommend_20261205_202422_3ce2c8cb.json`
 - 回滚记录：`.devloop/handoffs/ho-20261205-001.md`、`.devloop/worklog/2026-12.jsonl`
-- 备份：`data/astock.db.bak-orphans-20261208`
+- 备份：`%TEMP%\AStockAgent-backups\astock.db.bak-orphans-20261208`（已移出仓库）
 - 巡检工具：`tools/dispatch_traceability.py`
