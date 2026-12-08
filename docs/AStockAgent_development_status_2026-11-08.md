@@ -140,7 +140,7 @@ CI 内容（2026-11-17 按 plan-20261103-012 更新到当前形态）：
 
 ```text
 pytest tests -m "not png": 1048 passed, 3 skipped, 6 deselected
-mypy astock app.py: Success, no issues found in 47 source files
+mypy astock app.py: Success, no issues found in 50 source files
 ruff check astock tests: All checks passed!
 coverage: 13773 statements / 2489 miss = 81.93%（13773/2489 = 81.93%；CI Linux 13773/2493 = 81.90%，1047 passed；门禁 80.56%；astock/scoring.py 98.01%）
 ```

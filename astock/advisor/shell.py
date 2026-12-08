@@ -1,0 +1,862 @@
+"""ADR-019 Advisor Shell：6 个工作区 + Context Bar / Tree / Evidence Rail / Tray / 命令面板。
+
+本模块只做「装配与导航」：工作区内容、证据与命令都是纯函数产出的 HTML 或
+Gradio 组件，不计算指标、不读行情、不写台账（ARCH-01）。
+
+旧 13 Tab 路由全部保留：标签仍挂在「研究」工作区，``LEGACY_TABS`` /
+``resolve_legacy_tab`` 提供兼容查询；未知路由回落到「今日」，不会 404/白屏。
+"""
+
+from __future__ import annotations
+
+import html
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, replace
+from typing import Any
+
+# ---------------------------------------------------------------------------
+# 工作区与模式（ADR-019 §2.2）
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Workspace:
+    id: str
+    title: str
+    subtitle: str
+    mode: str
+    mark: str
+
+
+WORKSPACES: tuple[Workspace, ...] = (
+    Workspace("today", "今日", "组合状态、目标差与今日待办", "观察", "今"),
+    Workspace("portfolio", "组合", "配置、风险 X 光、归因与再平衡", "分析", "组"),
+    Workspace("research", "研究", "旧 13 Tab 全部研究能力", "分析", "研"),
+    Workspace("decision", "决策", "方案、反证、成本与确认", "决策", "决"),
+    Workspace("memory", "记忆", "决策日志、结果复盘与经验", "复盘", "忆"),
+    Workspace("reports", "报告", "季报/月报、事实清单与导出", "复盘", "报"),
+)
+
+WORKSPACE_IDS: tuple[str, ...] = tuple(ws.id for ws in WORKSPACES)
+WORKSPACE_BY_ID: dict[str, Workspace] = {ws.id: ws for ws in WORKSPACES}
+
+MODES: tuple[str, ...] = ("观察", "分析", "决策", "复盘")
+MODE_HINTS: dict[str, str] = {
+    "观察": "只看状态与变化，不急着下结论",
+    "分析": "拆假设、找证据与反证",
+    "决策": "3–5 个方案 + 什么都不做，等用户确认",
+    "复盘": "结果对预测，更新经验与权重",
+}
+
+DEFAULT_WORKSPACE = "today"
+DEFAULT_OBJECT = "我的证券组合"
+
+#: 旧 13 Tab：标签保持原样（含 emoji），只改变承载位置。
+LEGACY_TABS: tuple[tuple[str, str], ...] = (
+    ("🔍 单股", "single"),
+    ("📊 组合", "portfolio"),
+    ("📰 简报", "brief"),
+    ("🎯 选股", "screener"),
+    ("📋 自选", "watchlist"),
+    ("💬 AI对话", "agent_chat"),
+    ("📈 多周期", "multiperiod"),
+    ("📰 每日推荐", "recommend"),
+    ("📈 推荐跟踪", "track"),
+    ("🧪 回测", "backtest"),
+    ("🧪 参数优化", "optimize"),
+    ("📊 因子 IC", "factor_ic"),
+    ("🧪 策略实验室", "strategy_lab"),
+)
+LEGACY_TAB_LABELS: tuple[str, ...] = tuple(label for label, _ in LEGACY_TABS)
+LEGACY_TOOL_BY_LABEL: dict[str, str] = dict(LEGACY_TABS)
+LEGACY_TOOL_BY_KEY: dict[str, str] = {key: label for label, key in LEGACY_TABS}
+#: 旧路由别名（英文 key / 无 emoji 标签）都指向研究区。
+LEGACY_ROUTES: dict[str, str] = {
+    **dict.fromkeys(LEGACY_TAB_LABELS, "research"),
+    **{label.replace("🔍 ", "").replace("📊 ", "").replace("📰 ", "").replace("🎯 ", "").replace("📋 ", "").replace("💬 ", "").replace("📈 ", "").replace("🧪 ", ""): "research" for label in LEGACY_TAB_LABELS},
+    **{key: "research" for _, key in LEGACY_TABS},
+    "旧版": "research",
+    "legacy": "research",
+}
+
+
+def get_workspace(workspace_id: str) -> Workspace:
+    """按 id 取工作区；未知 id 回落到「今日」。"""
+    return WORKSPACE_BY_ID.get(workspace_id, WORKSPACE_BY_ID[DEFAULT_WORKSPACE])
+
+
+def normalize_workspace(value: str | None) -> str:
+    """把 id / 中文名 / 旧 Tab 标签统一成工作区 id。"""
+    if not value:
+        return DEFAULT_WORKSPACE
+    text = value.strip()
+    for ws in WORKSPACES:
+        if text == ws.id or text == ws.title:
+            return ws.id
+    if text in LEGACY_ROUTES:
+        return LEGACY_ROUTES[text]
+    return DEFAULT_WORKSPACE
+
+
+def resolve_legacy_tab(value: str) -> tuple[str, str] | None:
+    """旧 Tab 标签/英文 key → （标签, 工具 key）；未知返回 None。"""
+    text = value.strip()
+    if text in LEGACY_TOOL_BY_LABEL:
+        return text, LEGACY_TOOL_BY_LABEL[text]
+    if text in LEGACY_TOOL_BY_KEY:
+        return LEGACY_TOOL_BY_KEY[text], text
+    return None
+
+
+def workspace_visibility(active: str) -> dict[str, bool]:
+    """同一时刻只有一个工作区可见；返回 6 个工作区的 visible 映射。"""
+    active_id = normalize_workspace(active)
+    return {ws.id: ws.id == active_id for ws in WORKSPACES}
+
+
+# ---------------------------------------------------------------------------
+# 上下文状态
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ContextState:
+    """顶栏 Context Bar 的状态：对象、时间窗、数据时点、模式。"""
+
+    workspace: str = DEFAULT_WORKSPACE
+    mode: str = "观察"
+    obj: str = DEFAULT_OBJECT
+    obj_kind: str = "组合"
+    window: str = "近 20 个交易日"
+    data_as_of: str = "—"
+    view_time: str = "—"
+
+    @property
+    def title(self) -> str:
+        return get_workspace(self.workspace).title
+
+
+def state_for_workspace(
+    value: str | None,
+    *,
+    obj: str = DEFAULT_OBJECT,
+    obj_kind: str = "组合",
+    window: str = "近 20 个交易日",
+    data_as_of: str = "—",
+    view_time: str = "—",
+) -> ContextState:
+    """切换工作区时生成新状态；模式跟随工作区默认值。"""
+    ws = get_workspace(normalize_workspace(value))
+    return ContextState(
+        workspace=ws.id,
+        mode=ws.mode,
+        obj=obj,
+        obj_kind=obj_kind,
+        window=window,
+        data_as_of=data_as_of,
+        view_time=view_time,
+    )
+
+
+def context_bar_fields(state: ContextState) -> list[tuple[str, str, bool]]:
+    """（标签, 值, 是否等宽）——测试与 HTML 共用，避免两处漂移。"""
+    return [
+        ("对象", f"{state.obj_kind} · {state.obj}", False),
+        ("时间窗", state.window, False),
+        ("数据时点", state.data_as_of, True),
+        ("视图时点", state.view_time, True),
+        ("模式", state.mode, False),
+    ]
+
+
+def _e(value: object) -> str:
+    return html.escape(str(value), quote=True)
+
+
+def render_context_bar_html(state: ContextState) -> str:
+    """Context Bar 的元信息（品牌区之外的动态字段）。"""
+    fields = "".join(
+        f'<div class="ad-bar-field"><span class="ad-kicker">{_e(label)}</span>'
+        f'<span class="ad-bar-value{" ad-mono" if mono else ""}">{_e(value)}</span></div>'
+        for label, value, mono in context_bar_fields(state)
+    )
+    return f'<div class="ad-bar-meta" data-workspace="{_e(state.workspace)}">{fields}</div>'
+
+
+def render_brand_html() -> str:
+    return (
+        '<div class="ad-brand">'
+        '<span class="ad-brand-mark">A</span>'
+        '<span><span class="ad-brand-name">AStockAgent</span>'
+        '<span class="ad-brand-sub">私人证券研究台 · 决策权归你</span></span>'
+        "</div>"
+    )
+
+
+# ---------------------------------------------------------------------------
+# 工作区画布（静态骨架；数据接入由后续计划项填充）
+# ---------------------------------------------------------------------------
+
+
+def _metric(label: str, caption: str) -> str:
+    return (
+        '<div class="ad-card ad-metric">'
+        f'<div class="ad-metric-label">{_e(label)}</div>'
+        '<div class="ad-metric-value">—</div>'
+        f'<div class="ad-metric-caption">{_e(caption)}</div>'
+        "</div>"
+    )
+
+
+def _card(title: str, body: str) -> str:
+    return (
+        '<div class="ad-card">'
+        f'<div class="ad-card-title">{_e(title)}</div>'
+        f"{body}</div>"
+    )
+
+
+def _empty(text: str) -> str:
+    return f'<div class="ad-empty">{_e(text)}</div>'
+
+
+def _page_head(title: str, subtitle: str, tag: str) -> str:
+    return (
+        '<div class="ad-page-head"><div>'
+        f'<div class="ad-page-title">{_e(title)}</div>'
+        f'<div class="ad-page-sub">{_e(subtitle)}</div>'
+        f'</div><span class="ad-tag ad-tag-accent">{_e(tag)}</span></div>'
+    )
+
+
+_TODAY_HTML = (
+    _page_head("今日", "今天我的证券资产怎么样、目标差多少、风险在哪、今天要决策什么。", "观察")
+    + '<div class="ad-grid-3">'
+    + _metric("组合净值", "口径：Tushare 日线 · 前复权信号")
+    + _metric("今日盈亏", "含已实现与未实现，待组合数据接入")
+    + _metric("目标缺口", "对照 IPS 目标配置，非收益承诺")
+    + "</div>"
+    + '<div class="ad-grid-2 ad-mt">'
+    + _card("今日待决策", _empty("暂无待确认决策。研究结论进入决策区后，会在这里等待你确认。"))
+    + _card(
+        "风险与诚实提示",
+        '<ul class="ad-list">'
+        "<li>alpha 尚未被证明；没有结论时，界面会直接说「无 alpha」。</li>"
+        "<li>数据只来自 Tushare，可能延迟；所有数字都带数据时点。</li>"
+        "<li>本工作台不自动下单、不托管资金。</li>"
+        "</ul>",
+    )
+    + "</div>"
+)
+
+_PORTFOLIO_HTML = (
+    _page_head("组合", "配置、风险 X 光、压力测试、归因与再平衡。", "分析")
+    + '<div class="ad-grid-3">'
+    + _metric("证券市值", "仅证券资产：A 股/ETF/指数/公募基金")
+    + _metric("最大回撤", "历史回撤，不代表未来")
+    + _metric("跟踪误差", "相对 IPS 基准")
+    + "</div>"
+    + '<div class="ad-grid-2 ad-mt">'
+    + _card(
+        "配置与偏离",
+        '<table><thead><tr><th>资产</th><th class="ad-num">当前</th><th class="ad-num">目标</th>'
+        '<th class="ad-num">偏离</th></tr></thead><tbody>'
+        '<tr><td>A 股</td><td class="ad-num">—</td><td class="ad-num">—</td><td class="ad-num">—</td></tr>'
+        '<tr><td>ETF / 指数</td><td class="ad-num">—</td><td class="ad-num">—</td><td class="ad-num">—</td></tr>'
+        '<tr><td>公募基金</td><td class="ad-num">—</td><td class="ad-num">—</td><td class="ad-num">—</td></tr>'
+        "</tbody></table>",
+    )
+    + _card(
+        "风险 X 光",
+        '<ul class="ad-list">'
+        "<li>集中度、行业暴露、风格暴露待持仓数据接入。</li>"
+        "<li>压力测试只做情景假设，不预测市场。</li>"
+        "<li>非证券资产（房产/私募/保险/信托）不在范围内。</li>"
+        "</ul>",
+    )
+    + "</div>"
+)
+
+_RESEARCH_INTRO_HTML = (
+    _page_head("研究", "旧 13 Tab 的研究能力全部保留在此；研究不直接下结论。", "分析")
+    + _card(
+        "研究收拢说明",
+        '<p class="ad-card-note">单股、组合、简报、选股、自选、AI 对话、多周期、每日推荐、推荐跟踪、回测、'
+        "参数优化、因子 IC、策略实验室——全部原样保留在下方，旧入口不会失效。研究结论需带证据、反证、"
+        "数据时点、参数与代码版本，才能加入决策候选。</p>",
+    )
+    + '<div class="ad-mt"></div>'
+)
+
+_DECISION_HTML = (
+    _page_head("决策", "3–5 个方案（含「什么都不做」）、证据/概率/成本、Red Team，最后由你确认。", "决策")
+    + _card(
+        "方案对比",
+        '<table><thead><tr><th>方案</th><th>证据</th><th class="ad-num">概率</th>'
+        '<th class="ad-num">成本</th><th>IPS 适配</th></tr></thead><tbody>'
+        '<tr><td>方案 A · 待研究结论</td><td>—</td><td class="ad-num">—</td><td class="ad-num">—</td><td>—</td></tr>'
+        '<tr><td>方案 B · 待研究结论</td><td>—</td><td class="ad-num">—</td><td class="ad-num">—</td><td>—</td></tr>'
+        '<tr><td>方案 C · 待研究结论</td><td>—</td><td class="ad-num">—</td><td class="ad-num">—</td><td>—</td></tr>'
+        '<tr><td>什么都不做</td><td>保持现状，等待更好证据</td><td class="ad-num">—</td>'
+        '<td class="ad-num">0</td><td>始终可选</td></tr>'
+        "</tbody></table>",
+    )
+    + '<div class="ad-grid-2 ad-mt">'
+    + _card("Red Team", _empty("接入研究结论后，这里列出最强反方论点与证伪条件。"))
+    + _card(
+        "确认与认错条件",
+        '<ul class="ad-list">'
+        "<li>确认前必须写清「什么证据会让我认错」。</li>"
+        "<li>确认动作只写 ledger；不自动下单、不托管资金。</li>"
+        "<li>任何组合动作都必须由你显式点击确认。</li>"
+        "</ul>",
+    )
+    + "</div>"
+)
+
+_MEMORY_HTML = (
+    _page_head("记忆", "决策日志、结果复盘、预测台账与经验教训；历史不可篡改。", "复盘")
+    + _card(
+        "决策日志",
+        '<table><thead><tr><th>日期</th><th>对象</th><th>决策</th><th>结果</th><th>复盘</th></tr></thead>'
+        f'<tbody><tr><td colspan="5">{_empty("暂无决策记录。用户在决策区确认后，记录会出现在这里。")}</td></tr>'
+        "</tbody></table>",
+    )
+    + '<div class="ad-grid-2 ad-mt">'
+    + _card("预测台账", _empty("尚未登记预测。"))
+    + _card("经验教训", _empty("复盘后沉淀的经验会累积在这里。"))
+    + "</div>"
+)
+
+_REPORTS_HTML = (
+    _page_head("报告", "季报/月报、事实清单、归因与决策记录；可导出 PDF/HTML/PNG。", "复盘")
+    + _card(
+        "报告清单",
+        '<table><thead><tr><th>报告</th><th>周期</th><th>数据时点</th><th>状态</th></tr></thead><tbody>'
+        '<tr><td>季度报告</td><td>2026 Q4</td><td>—</td><td><span class="ad-tag">待生成</span></td></tr>'
+        '<tr><td>月度报告</td><td>2026-11</td><td>—</td><td><span class="ad-tag">待生成</span></td></tr>'
+        '<tr><td>决策记录</td><td>累计</td><td>—</td><td><span class="ad-tag">待生成</span></td></tr>'
+        "</tbody></table>",
+    )
+    + '<div class="ad-grid-2 ad-mt">'
+    + _card(
+        "导出格式",
+        '<p class="ad-card-note">PDF / HTML / PNG；打印与 PDF 固定使用 Light 主题，'
+        "每个数字带 data_as_of 与 source。</p>",
+    )
+    + _card(
+        "必须出现的声明",
+        '<p class="ad-card-note">非投资建议 · 历史不代表未来 · 数据可能延迟 · alpha 未证明。</p>',
+    )
+    + "</div>"
+)
+
+_WORKSPACE_HTML: dict[str, str] = {
+    "today": _TODAY_HTML,
+    "portfolio": _PORTFOLIO_HTML,
+    "research": _RESEARCH_INTRO_HTML,
+    "decision": _DECISION_HTML,
+    "memory": _MEMORY_HTML,
+    "reports": _REPORTS_HTML,
+}
+
+
+def workspace_html(workspace_id: str) -> str:
+    """工作区画布骨架（研究区只留说明，真正的 13 Tab 由 Gradio 组件挂入）。"""
+    return _WORKSPACE_HTML[normalize_workspace(workspace_id)]
+
+
+# ---------------------------------------------------------------------------
+# 右栏证据 + 底部作品栏
+# ---------------------------------------------------------------------------
+
+
+def evidence_items(workspace_id: str, state: ContextState | None = None) -> list[tuple[str, str, str]]:
+    """（标签, 值, 语气）：来源/口径/反证/置信度，一屏可扫。"""
+    state = state or ContextState(workspace=normalize_workspace(workspace_id))
+    base = [
+        ("数据来源", "Tushare（唯一数据源）", "neutral"),
+        ("数据时点", state.data_as_of, "mono"),
+        ("口径", "信号 qfq · 成交原始价 · ST 5%", "neutral"),
+        ("时间窗", state.window, "neutral"),
+    ]
+    extra: dict[str, list[tuple[str, str, str]]] = {
+        "today": [("反证", "尚未加载反证；无结论时不显示方向性措辞", "muted")],
+        "portfolio": [("风险", "集中度/行业/风格暴露待持仓接入", "muted")],
+        "research": [("证据要求", "证据/反证/参数/代码版本缺一不可", "muted")],
+        "decision": [
+            ("置信度", "—", "mono"),
+            ("反证", "最强反方论点尚未生成", "muted"),
+            ("红队", "未生成", "muted"),
+        ],
+        "memory": [("历史", "只追加，不篡改", "neutral")],
+        "reports": [("归因", "事实与推断分列", "muted")],
+    }
+    return base + extra.get(normalize_workspace(workspace_id), [])
+
+
+def _rail_item(label: str, value: str, tone: str) -> str:
+    css = "ad-mono" if tone == "mono" else ""
+    tag = ' <span class="ad-tag">待接入</span>' if tone == "muted" else ""
+    return (
+        '<div class="ad-rail-item">'
+        f'<div class="ad-rail-label">{_e(label)}</div>'
+        f'<div class="ad-rail-value {css}">{_e(value)}{tag}</div>'
+        "</div>"
+    )
+
+
+def render_evidence_html(workspace_id: str, state: ContextState | None = None) -> str:
+    items = "".join(_rail_item(label, value, tone) for label, value, tone in evidence_items(workspace_id, state))
+    return (
+        '<div class="ad-rail-title">证据栏</div>'
+        '<div class="ad-rail-label">来源、时间、口径、反证、置信度</div>'
+        f"{items}"
+    )
+
+
+_ARTIFACT_GROUPS: tuple[tuple[str, str], ...] = (
+    ("图表", "K 线、净值、回撤"),
+    ("表格", "推荐、跟踪、因子"),
+    ("导出", "PDF / HTML / PNG"),
+    ("历史版本", "只追加，可回看"),
+    ("引用", "文件名 + 页码"),
+)
+
+
+def render_artifact_tray_html() -> str:
+    items = "".join(
+        f'<div class="ad-tray-item"><div class="ad-kicker">{_e(name)}</div>'
+        f'<div class="ad-card-note">{_e(note)}</div>'
+        '<div class="ad-card-note">暂无产物</div></div>'
+        for name, note in _ARTIFACT_GROUPS
+    )
+    return f'<div class="ad-tray-grid">{items}</div>'
+
+
+DISCLAIMER = "非投资建议 · 历史不代表未来 · 数据可能延迟 · alpha 未证明 · 不自动下单、不托管资金"
+
+
+# ---------------------------------------------------------------------------
+# 命令面板
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Command:
+    id: str
+    label: str
+    kind: str  # workspace / object / decision / action
+    workspace: str
+    target: str
+    hint: str = ""
+    keywords: tuple[str, ...] = ()
+
+
+COMMAND_KIND_LABELS: dict[str, str] = {
+    "workspace": "工作区",
+    "object": "对象",
+    "decision": "决策",
+    "action": "动作",
+}
+
+
+def build_command_catalog(
+    objects: Iterable[tuple[str, str]] = (),
+    decisions: Iterable[tuple[str, str]] = (),
+) -> tuple[Command, ...]:
+    """工作区 + 对象 + 最近决策的统一命令表。"""
+    commands: list[Command] = []
+    for ws in WORKSPACES:
+        commands.append(
+            Command(
+                id=f"ws:{ws.id}",
+                label=ws.title,
+                kind="workspace",
+                workspace=ws.id,
+                target=ws.id,
+                hint=ws.subtitle,
+                keywords=(ws.id, ws.subtitle, ws.mode),
+            )
+        )
+    for code, name in objects:
+        text = f"{code} {name}".strip()
+        commands.append(
+            Command(
+                id=f"obj:{code}",
+                label=text or code,
+                kind="object",
+                workspace="research",
+                target=code,
+                hint="在研究区打开该对象",
+                keywords=(code, name),
+            )
+        )
+    for title, detail in decisions:
+        commands.append(
+            Command(
+                id=f"decision:{title}",
+                label=title,
+                kind="decision",
+                workspace="memory",
+                target=title,
+                hint=detail,
+                keywords=(detail, "决策", "复盘"),
+            )
+        )
+    commands.append(
+        Command(
+            id="decision:recent",
+            label="最近决策",
+            kind="decision",
+            workspace="memory",
+            target="recent",
+            hint="跳到记忆区查看决策日志与复盘",
+            keywords=("决策", "日志", "复盘", "recent"),
+        )
+    )
+    return tuple(commands)
+
+
+DEFAULT_CATALOG: tuple[Command, ...] = build_command_catalog()
+
+
+def _normalize_query(value: str | None) -> str:
+    return "".join((value or "").split()).casefold()
+
+
+def _subsequence(needle: str, haystack: str) -> bool:
+    iterator = iter(haystack)
+    return all(char in iterator for char in needle)
+
+
+def _score(command: Command, query: str) -> int:
+    label = _normalize_query(command.label)
+    target = _normalize_query(command.target)
+    keywords = [_normalize_query(item) for item in command.keywords]
+    if query in (label, target) or query in keywords:
+        return 100
+    if label.startswith(query) or target.startswith(query):
+        return 85
+    if query in label or query in target:
+        return 70
+    for word in keywords:
+        if query and query in word:
+            return 60
+    if _subsequence(query, label):
+        return 35
+    return 0
+
+
+def search_commands(
+    query: str | None,
+    catalog: Sequence[Command] = DEFAULT_CATALOG,
+    limit: int = 8,
+) -> list[Command]:
+    """空查询返回默认入口；否则按匹配度排序，稳定且可预测。"""
+    if not _normalize_query(query):
+        return list(catalog[:limit])
+    normalized = _normalize_query(query)
+    scored = [(_score(command, normalized), index, command) for index, command in enumerate(catalog)]
+    hits = [(score, index, command) for score, index, command in scored if score > 0]
+    hits.sort(key=lambda item: (-item[0], item[1]))
+    return [command for _, _, command in hits[:limit]]
+
+
+def handle_command(
+    query: str | None,
+    catalog: Sequence[Command] = DEFAULT_CATALOG,
+) -> tuple[str | None, str]:
+    """命令面板：返回（要跳转的工作区 id 或 None, 结果 HTML）。"""
+    text = (query or "").strip()
+    if not text:
+        return None, (
+            '<div class="ad-command-result">输入对象代码、工作区名（今日/组合/研究/决策/记忆/报告）'
+            "或「最近决策」；回车跳转。</div>"
+        )
+    hits = search_commands(text, catalog)
+    if not hits:
+        return None, (
+            '<div class="ad-command-result">未找到匹配项。试试工作区名、股票代码，或「最近决策」。</div>'
+        )
+    rows = "".join(
+        '<div class="ad-command-hit">'
+        f'<span>{_e(command.label)}{" · " + _e(command.hint) if command.hint else ""}</span>'
+        f'<span class="ad-command-kind">{_e(COMMAND_KIND_LABELS.get(command.kind, command.kind))}</span>'
+        "</div>"
+        for command in hits
+    )
+    return hits[0].workspace, f'<div class="ad-command-result">{rows}</div>'
+
+
+# ---------------------------------------------------------------------------
+# Gradio 装配
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class AdvisorShell:
+    """构建结果，便于 app.py 与测试拿到组件引用。"""
+
+    workspace_switch: Any
+    mode_switch: Any
+    command_box: Any
+    command_hint: Any
+    context_html: Any
+    evidence_html: Any
+    artifact_html: Any
+    workspace_columns: dict[str, Any]
+    research_banner: Any
+    catalog: tuple[Command, ...]
+
+
+_TREE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("状态", ("today", "portfolio")),
+    ("研究", ("research",)),
+    ("决策与记忆", ("decision", "memory")),
+    ("报告", ("reports",)),
+)
+
+
+def build_advisor_shell(
+    research_builder: Callable[[], Any],
+    *,
+    objects: Sequence[tuple[str, str]] = (),
+    decisions: Sequence[tuple[str, str]] = (),
+    obj: str = DEFAULT_OBJECT,
+    obj_kind: str = "组合",
+    window: str = "近 20 个交易日",
+    data_as_of: str = "—",
+    view_time: str = "—",
+) -> AdvisorShell:
+    """在调用方的 ``gr.Blocks`` 上下文里装配整个 Advisor Shell。
+
+    只允许在读档/展示层调用；``research_builder`` 负责挂旧 13 Tab。
+    """
+    import gradio as gr
+
+    catalog = build_command_catalog(objects, decisions)
+    base = ContextState(
+        workspace=DEFAULT_WORKSPACE,
+        mode=get_workspace(DEFAULT_WORKSPACE).mode,
+        obj=obj,
+        obj_kind=obj_kind,
+        window=window,
+        data_as_of=data_as_of,
+        view_time=view_time,
+    )
+
+    with gr.Column(elem_id="advisor-shell"):
+        workspace_state = gr.State(base.workspace)
+        with gr.Row(elem_classes=["ad-context-bar"]):
+            with gr.Column(scale=3, min_width=200):
+                gr.HTML(render_brand_html())
+                context_html = gr.HTML(render_context_bar_html(base), elem_id="ad-context-meta")
+            workspace_switch = gr.Radio(
+                choices=[(ws.title, ws.id) for ws in WORKSPACES],
+                value=base.workspace,
+                show_label=False,
+                container=False,
+                scale=6,
+                min_width=360,
+                elem_id="ad-workspaces",
+            )
+            mode_switch = gr.Radio(
+                choices=list(MODES),
+                value=base.mode,
+                show_label=False,
+                container=False,
+                scale=3,
+                min_width=200,
+                elem_id="ad-modes",
+            )
+            command_box = gr.Textbox(
+                show_label=False,
+                placeholder="命令面板：对象 / 工作区 / 最近决策",
+                container=False,
+                scale=4,
+                min_width=240,
+                elem_id="ad-command-input",
+            )
+        command_hint = gr.HTML("", elem_classes=["ad-command-hint"])
+
+        with gr.Row(elem_classes=["ad-body"]):
+            with gr.Column(scale=2, min_width=190, elem_classes=["ad-tree"]):
+                gr.HTML('<div class="ad-rail-title">上下文树</div>')
+                tree_buttons: list[Any] = []
+                for group, ids in _TREE_GROUPS:
+                    gr.HTML(f'<div class="ad-group-title">{_e(group)}</div>')
+                    for workspace_id in ids:
+                        workspace = get_workspace(workspace_id)
+                        button = gr.Button(
+                            workspace.title,
+                            size="sm",
+                            elem_classes=["ad-tree-link"],
+                            elem_id=f"ad-tree-{workspace.id}",
+                        )
+                        tree_buttons.append((workspace.id, button))
+
+            with gr.Column(scale=8, elem_classes=["ad-canvas"]):
+                columns: dict[str, Any] = {}
+                research_banner: Any = None
+                for workspace in WORKSPACES:
+                    active = "ad-workspace-on" if workspace.id == base.workspace else ""
+                    with gr.Column(
+                        elem_id=f"ad-workspace-{workspace.id}",
+                        elem_classes=["ad-workspace", active] if active else ["ad-workspace"],
+                    ) as column:
+                        gr.HTML(workspace_html(workspace.id))
+                        if workspace.id == "research":
+                            research_banner = research_builder()
+                        columns[workspace.id] = column
+
+            with gr.Column(scale=2, min_width=220, elem_classes=["ad-rail"]):
+                evidence_html = gr.HTML(render_evidence_html(base.workspace, base), elem_id="ad-evidence")
+
+        with gr.Accordion("作品与引用 · Artifact Tray", open=False, elem_id="ad-artifact-tray"):
+            artifact_html = gr.HTML(render_artifact_tray_html(), elem_id="ad-artifacts")
+
+        gr.HTML(f'<div class="ad-disclaimer">{_e(DISCLAIMER)}</div>')
+
+    def _on_workspace(value: str | None):
+        state = state_for_workspace(
+            value, obj=obj, obj_kind=obj_kind, window=window, data_as_of=data_as_of, view_time=view_time
+        )
+        return [
+            render_context_bar_html(state),
+            render_evidence_html(state.workspace, state),
+            gr.update(value=state.mode),
+            gr.update(value=state.workspace),
+        ]
+
+    def _on_mode(mode: str | None, workspace_id: str | None):
+        state = replace(
+            base,
+            workspace=normalize_workspace(workspace_id or workspace_switch.value),
+            mode=mode or base.mode,
+        )
+        return render_context_bar_html(state)
+
+    def _jump(workspace_id: str):
+        return workspace_id
+
+    def _on_command_submit(query: str | None):
+        workspace_id, hint = handle_command(query, catalog)
+        if not workspace_id:
+            return [gr.update() for _ in range(len(workspace_outputs))] + [hint]
+        state = state_for_workspace(
+            workspace_id, obj=obj, obj_kind=obj_kind, window=window, data_as_of=data_as_of, view_time=view_time
+        )
+        return [
+            gr.update(value=state.workspace),
+            render_context_bar_html(state),
+            render_evidence_html(state.workspace, state),
+            gr.update(value=state.mode),
+            gr.update(value=state.workspace),
+            hint,
+        ]
+
+    def _on_command_hint(query: str | None) -> str:
+        _workspace_id, hint = handle_command(query, catalog)
+        return hint
+
+    workspace_outputs = [context_html, evidence_html, mode_switch, workspace_state]
+    command_outputs = [workspace_switch, *workspace_outputs, command_hint]
+    workspace_switch.change(_on_workspace, workspace_switch, workspace_outputs)
+    mode_switch.change(_on_mode, [mode_switch, workspace_state], context_html)
+    for workspace_id, button in tree_buttons:
+        button.click(lambda value=workspace_id: _jump(value), None, workspace_switch)
+    command_box.submit(_on_command_submit, command_box, command_outputs)
+    command_box.input(_on_command_hint, command_box, [command_hint])
+
+    return AdvisorShell(
+        workspace_switch=workspace_switch,
+        mode_switch=mode_switch,
+        command_box=command_box,
+        command_hint=command_hint,
+        context_html=context_html,
+        evidence_html=evidence_html,
+        artifact_html=artifact_html,
+        workspace_columns=columns,
+        research_banner=research_banner,
+        catalog=catalog,
+    )
+
+
+def advisor_js() -> str:
+    """挂到 ``launch(head=...)`` 的前端脚本。
+
+    两件事：Ctrl+K / ⌘K 聚焦命令面板；按顶栏工作区单选的当前值切换画布可见性
+    （六块画布常驻挂载，只切 ``ad-workspace-on`` 类，避免 Gradio 的
+    ``visible`` 更新在首次挂载研究区时偶发不生效）。
+    """
+    return """
+<script>
+(() => {
+  const syncWorkspaces = () => {
+    const box = document.querySelector('#ad-workspaces');
+    if (!box) return;
+    const checked = box.querySelector('input:checked');
+    if (!checked) return;
+    const activeId = 'ad-workspace-' + checked.value;
+    document.querySelectorAll('.ad-workspace').forEach((column) => {
+      const want = column.id === activeId;
+      if (column.classList.contains('ad-workspace-on') !== want) {
+        column.classList.toggle('ad-workspace-on', want);
+      }
+    });
+  };
+  document.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      const root = document.querySelector('#ad-command-input');
+      const input = root && (root.querySelector('textarea') || root.querySelector('input'));
+      if (input) { event.preventDefault(); input.focus(); }
+    }
+  });
+  document.addEventListener('change', (event) => {
+    const target = event.target;
+    if (target && target.closest && target.closest('#ad-workspaces')) syncWorkspaces();
+  }, true);
+  document.addEventListener('DOMContentLoaded', syncWorkspaces);
+  new MutationObserver(syncWorkspaces).observe(document.documentElement, { childList: true, subtree: true });
+  setInterval(syncWorkspaces, 250);
+})();
+</script>
+"""
+
+
+__all__ = [
+    "COMMAND_KIND_LABELS",
+    "DEFAULT_CATALOG",
+    "DEFAULT_OBJECT",
+    "DEFAULT_WORKSPACE",
+    "DISCLAIMER",
+    "LEGACY_ROUTES",
+    "LEGACY_TABS",
+    "LEGACY_TAB_LABELS",
+    "MODES",
+    "MODE_HINTS",
+    "WORKSPACES",
+    "WORKSPACE_IDS",
+    "AdvisorShell",
+    "Command",
+    "ContextState",
+    "Workspace",
+    "advisor_js",
+    "build_advisor_shell",
+    "build_command_catalog",
+    "context_bar_fields",
+    "evidence_items",
+    "get_workspace",
+    "handle_command",
+    "normalize_workspace",
+    "render_artifact_tray_html",
+    "render_brand_html",
+    "render_context_bar_html",
+    "render_evidence_html",
+    "resolve_legacy_tab",
+    "search_commands",
+    "state_for_workspace",
+    "workspace_html",
+    "workspace_visibility",
+]

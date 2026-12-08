@@ -26,6 +26,7 @@ from astock.events import build_ai_context
 from astock.llm import chat as llm_chat
 from astock.agent_chat_ui import agent_export_allowed_paths, build_agent_chat_tab
 from astock.agent.store import DEFAULT_DB_PATH as AGENT_DB_PATH
+from astock.advisor import advisor_css, advisor_js, advisor_theme, build_advisor_shell
 
 # >>>>>>>>>>>> 配置区 <<<<<<<<<<<<<
 TUSHARE_TOKEN = os.getenv("TUSHARE_TOKEN", "")
@@ -378,13 +379,15 @@ def _chat_page_context(question, p_text=""):
         parts.append(_citation_block(citations))
     return "\n".join(parts)
 
-# ====== 11. UI ======
-with gr.Blocks(title="AStockAgent") as app:
-    gr.Markdown("# 📈 AStockAgent 智能投顾（全功能·全指标·真实请求）")
-    
-    portfolio_in = gr.Textbox(label="持仓 代码:权重", placeholder="例如: 600519.SH:0.6,000001.SZ:0.4", lines=2)
-    stocks_cur  = gr.State(",".join(load_stocks()))
+# ====== 11. UI（ADR-019 Advisor Shell：6 工作区；旧 13 Tab 全部保留在研究区） ======
 
+
+def build_research_tabs():
+    """旧 13 Tab 全部保留，作为「研究」工作区的唯一内容来源。
+
+    不删除任何入口：标签、控件与回调原样挂载，只是从一级 Tab 变为研究区内的
+    二级 Tab；旧路由由 astock.advisor.shell.LEGACY_ROUTES 继续兼容。
+    """
     with gr.Tabs():
         # — 单股
         with gr.Tab("🔍 单股"):
@@ -398,6 +401,7 @@ with gr.Blocks(title="AStockAgent") as app:
 
         # — 组合
         with gr.Tab("📊 组合"):
+            portfolio_in = gr.Textbox(label="持仓 代码:权重", placeholder="例如: 600519.SH:0.6,000001.SZ:0.4", lines=2)
             b1 = gr.Button("分析组合", variant="primary")
             b2 = gr.Button("统计图表")
             o = gr.Markdown()
@@ -501,8 +505,33 @@ with gr.Blocks(title="AStockAgent") as app:
         # — 回测（新）
         build_backtest_tab()
 
+    return recommend_banner
+
+
+def _data_as_of_label() -> str:
+    """Context Bar 的数据时点：本地行情缓存的最新写入时间；无缓存时如实说明。"""
+    from pathlib import Path
+
+    from astock.config import CACHE_DIR
+
+    daily = Path(CACHE_DIR) / "daily"
+    files = list(daily.glob("*.parquet")) if daily.exists() else []
+    if not files:
+        return "—（无本地缓存）"
+    newest = max(files, key=lambda path: path.stat().st_mtime)
+    stamp = datetime.datetime.fromtimestamp(newest.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+    return f"{stamp} · 本地缓存"
+
+
+with gr.Blocks(title="AStockAgent 私人证券研究台") as app:
+    shell = build_advisor_shell(
+        research_builder=build_research_tabs,
+        objects=[(code, "") for code in load_stocks()],
+        data_as_of=_data_as_of_label(),
+        view_time=datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+    )
     # 页面加载/刷新时重新聚合横幅（构建期只算一次，16:40 调度结果进不来）
-    bind_banner_refresh(app, recommend_banner)
+    bind_banner_refresh(app, shell.research_banner)
 
 # ====== 12. 启动 ======
 if __name__ == "__main__":
@@ -514,7 +543,9 @@ if __name__ == "__main__":
             app.launch(
                 server_port=candidate,
                 share=False,
-                theme="soft",
+                theme=advisor_theme(),
+                css=advisor_css(),
+                head=advisor_js(),
                 allowed_paths=agent_export_allowed_paths(),
             )
             break

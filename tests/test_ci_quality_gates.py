@@ -53,7 +53,9 @@ MYPY_UI_WHITELIST = {
 # plan-20261114-002 新增 astock/agent/chart_service.py（QL5 唯一审计入口，非 UI，受检）。
 # plan-20261107-009 新增 astock/agent/evals.py（离线评测 harness，非 UI，受检）。
 # plan-20261128-006 新增 astock/thesis_sync.py（产品×论文事实源校验，非 UI，受检）。
-EXPECTED_CHECKED_MODULES = 46
+# plan-20261207-001 新增 astock/advisor/{__init__,design,shell}.py（ADR-019/020 壳层，
+# 非 UI 白名单，必须受 mypy 检查：shell.py 是纯装配层，design.py 是 token 表）。
+EXPECTED_CHECKED_MODULES = 49
 
 
 def _ci() -> dict[str, Any]:
