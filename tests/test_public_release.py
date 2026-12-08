@@ -17,6 +17,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from tools import check_public_release as scanner
 from tools import clean_git_history as history
@@ -87,6 +88,14 @@ class ScanRulesTests(unittest.TestCase):
         self.assertEqual([f.rule_id for f in findings], ["secret.assignment"])
         # 真正读取环境变量（os.environ["X"] / getenv("X")）不是明文密钥。
         self.assertEqual(scanner.scan_text("demo.py", 'password = os.environ["ASTOCK_PASSWORD"]'), [])
+
+    def test_all_caps_literal_without_env_suffix_is_an_error(self):
+        # 评审 P2：不能只看「全大写」就当成环境变量名。`api_key=<全大写串>` 全大写
+        # 但不是 *_API_KEY/*_TOKEN 这类名字，必须照报。
+        findings = scanner.scan_text("docs/ops.md", "api_key=" + "ABCDEFGH" + "12345678")
+        self.assertEqual([f.rule_id for f in findings], ["secret.assignment-unquoted"])
+        # 真正的环境变量名（后缀白名单）仍豁免。
+        self.assertEqual(scanner.scan_text("docs/ops.md", "API_KEY=DEEPSEEK_API_KEY"), [])
 
     def test_devloop_paths_are_errors_too(self):
         # 评审 P2：已跟踪的 .devloop 文件会被 clone/打包带走，不能因「只是日志」降级。
@@ -504,6 +513,143 @@ class HistoryCleanerTests(unittest.TestCase):
             # apply 默认拒绝；显式 --allow-stash 才继续（本地历史本身没有敏感路径）。
             self.assertEqual(history.apply_cleanup(root, dry_run=False), 1)
             self.assertEqual(history.apply_cleanup(root, dry_run=False, allow_stash=True), 0)
+
+    def test_remote_scan_covers_pull_refs(self):
+        # 评审 P1：PR ref 不在 --mirror 的默认分支里；只核对 heads/tags 会漏掉
+        # 只在 refs/pull/*/head 上存在的敏感提交。
+        if shutil.which("git") is None:  # pragma: no cover
+            self.skipTest("git 不可用")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            origin = tmp_path / "origin.git"
+            root = tmp_path / "repo"
+            subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+            subprocess.run(["git", "init", "-q", "--initial-branch=main", str(root)], check=True)
+
+            def git(*args: str) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    ["git", *args],
+                    cwd=str(root),
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+
+            git("config", "user.email", "dev@example.com")
+            git("config", "user.name", "dev")
+            git("config", "core.autocrlf", "false")
+            (root / "app.py").write_text("print('ok')\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "safe")
+            git("remote", "add", "origin", str(origin))
+            git("push", "-q", "-u", "origin", "main")
+
+            # 只推到 refs/pull/7/head 的提交：main 与任何分支都不可达。
+            git("checkout", "-q", "-b", "pr-head")
+            profile = root / ".screenshot-profile"
+            profile.mkdir()
+            (profile / "Cookies").write_text("cookie\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "pr leak")
+            git("push", "-q", "origin", "HEAD:refs/pull/7/head")
+            git("checkout", "-q", "main")
+            git("branch", "-q", "-D", "pr-head")
+
+            self.assertNotIn(".screenshot-profile/Cookies", history.list_history_paths(root))
+            report = history.verify_history(root)
+            self.assertTrue(report.remote_checked, report.remote_error)
+            self.assertIn(".screenshot-profile/Cookies", report.remote_sensitive)
+            self.assertFalse(report.ok)
+
+    def test_remote_fetch_failure_is_not_reported_as_clean(self):
+        # 评审 P1：确认服务端有 PR ref 却 fetch 失败时，不能静默当成「已核对 0 条」。
+        if shutil.which("git") is None:  # pragma: no cover
+            self.skipTest("git 不可用")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            origin = tmp_path / "origin.git"
+            root = tmp_path / "repo"
+            subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+            subprocess.run(["git", "init", "-q", "--initial-branch=main", str(root)], check=True)
+            subprocess.run(
+                ["git", "-c", "user.email=dev@example.com", "-c", "user.name=dev", "commit", "-q",
+                 "--allow-empty", "-m", "init"],
+                cwd=str(root),
+                check=True,
+            )
+            subprocess.run(["git", "remote", "add", "origin", str(origin)], cwd=str(root), check=True)
+
+            with mock.patch.object(history, "_fetch_pull_refs", return_value="模拟 fetch 失败"):
+                report = history.verify_history(root)
+                self.assertFalse(report.remote_checked)
+                self.assertIn("模拟 fetch 失败", report.remote_error)
+                self.assertFalse(report.ok)
+
+                err = io.StringIO()
+                with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                    self.assertEqual(history.main(["--root", str(root), "--verify"]), 1)
+                self.assertIn("未能核对", err.getvalue())
+
+    def test_allow_stash_with_local_sensitive_is_a_clean_accept(self):
+        # 评审 P2：--allow-stash 的语义是「接受保留 stash，只要求本地 branches/tags
+        # 干净」。本地有敏感历史 + stash 时它应返回 0 且不再打印 BLOCK；verify 仍退 1。
+        if shutil.which("git") is None:  # pragma: no cover
+            self.skipTest("git 不可用")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = {
+                "GIT_AUTHOR_NAME": "dev",
+                "GIT_AUTHOR_EMAIL": "dev@example.com",
+                "GIT_COMMITTER_NAME": "dev",
+                "GIT_COMMITTER_EMAIL": "dev@example.com",
+            }
+
+            def git(*args: str) -> None:
+                subprocess.run(
+                    ["git", *args],
+                    cwd=str(root),
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    env={**os.environ, **env},
+                )
+
+            git("init", "-q", "--initial-branch=main")
+            git("config", "core.autocrlf", "false")
+            (root / "app.py").write_text("print('ok')\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "init")
+            git("checkout", "-q", "-b", "leak")
+            profile = root / ".screenshot-profile" / "Default"
+            profile.mkdir(parents=True)
+            (profile / "Login Data").write_text("cookies\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "leak")
+            git("checkout", "-q", "main")
+            (root / "run.log").write_text("trace\n", encoding="utf-8")
+            git("add", "-A")
+            git("stash", "push", "-q", "-m", "wip")
+
+            report = history.verify_history(root, check_remote=False)
+            self.assertTrue(report.sensitive)
+            self.assertTrue(report.stash_sensitive)
+
+            # 未显式接受时绝不重写。
+            self.assertEqual(history.apply_cleanup(root, dry_run=False), 1)
+
+            out = io.StringIO()
+            with redirect_stdout(out), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    history.apply_cleanup(root, dry_run=False, allow_stash=True), 0
+                )
+            text = out.getvalue()
+            self.assertNotIn("BLOCK", text)
+            self.assertIn("NOTE: stash 保留", text)
+            self.assertIn("OK: 本地 branches/tags 历史已清理", text)
+
+            after = history.verify_history(root, check_remote=False)
+            self.assertEqual(after.sensitive, ())
+            self.assertFalse(after.ok)  # stash 仍在，verify 必须继续退 1
 
     def test_verify_detects_sensitive_remote_branch(self):
         # 评审 P1：只核对本地 main 不能证明 GitHub 上约 40 个分支/PR ref 干净。

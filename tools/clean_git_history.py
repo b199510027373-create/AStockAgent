@@ -208,6 +208,41 @@ def _remote_url(root: Path, remote: str) -> str | None:
     return completed.stdout.strip() or None
 
 
+def _fetch_pull_refs(mirror: Path, url: str) -> str:
+    """把 ``refs/pull/*/head`` 同步进镜像；返回空串表示成功。
+
+    先 ``ls-remote`` 确认服务端是否真的广告 PR ref：没有 PR ref 时 fetch 失败可以忽略
+    （例如普通 bare 仓库）；一旦确认存在 PR ref，fetch 失败必须返回错误——否则镜像里
+    缺了 PR 提交，``remote_checked`` 会误报「已核对 0 条敏感」。
+    """
+
+    probe = subprocess.run(
+        ["git", "-C", str(mirror), "ls-remote", "--refs", url, "refs/pull/*/head"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if probe.returncode != 0:
+        return f"ls-remote refs/pull/* 失败：{probe.stderr.strip()[:300]}"
+    if not probe.stdout.strip():
+        return ""
+    fetch = subprocess.run(
+        # 目标用独立命名空间：refs/pull/1 与 refs/pull/1/head 前缀冲突，直接映射会
+        # 报 "some local refs could not be updated"。
+        ["git", "-C", str(mirror), "fetch", "--quiet", "--no-tags", "--force", url,
+         "+refs/pull/*/head:refs/clean-history/pull/*"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if fetch.returncode != 0:
+        # 确认存在 PR ref 却拉不下来：不能把它当成「PR ref 干净」。
+        return f"fetch refs/pull/* 失败（PR 提交未扫描）：{fetch.stderr.strip()[:300]}"
+    return ""
+
+
 def list_remote_history_paths(root: Path, remote: str = "origin") -> tuple[list[str] | None, str]:
     """镜像 clone 远端后枚举全部 ref 历史里的路径。
 
@@ -229,16 +264,10 @@ def list_remote_history_paths(root: Path, remote: str = "origin") -> tuple[list[
         )
         if clone.returncode != 0:
             return [], f"镜像 clone 失败：{clone.stderr.strip()[:300]}"
-        # --mirror 会取 heads/tags；PR ref 视服务端是否广告而定，这里显式补一次，
-        # 不存在 refs/pull/* 时失败可忽略（不影响 heads/tags 的结论）。
-        subprocess.run(
-            ["git", "-C", str(mirror), "fetch", "--quiet", "--no-tags", "--force", url,
-             "+refs/pull/*/head:refs/pull/*"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
+        # --mirror 会取 heads/tags；PR ref 需要显式 fetch，失败按 fail-closed 处理。
+        error = _fetch_pull_refs(mirror, url)
+        if error:
+            return [], error
         log = subprocess.run(
             ["git", "-C", str(mirror), "log", "--all", "--diff-filter=A", "--pretty=format:", "--name-only", "-z"],
             capture_output=True,
@@ -362,7 +391,14 @@ def _drop_original_refs(root: Path) -> None:
     _run_git(root, "gc", "--prune=now", "--quiet", check=False)
 
 
-def _print_report(report: HistoryReport) -> None:
+def _stash_accepted_note(count: int) -> str:
+    return (
+        f"NOTE: stash 保留（已显式 --allow-stash 接受，共 {count} 条敏感路径）；"
+        "--verify 仍会因 stash 未清理而返回 1"
+    )
+
+
+def _print_report(report: HistoryReport, *, accept_stash: bool = False) -> None:
     print(f"本地 branches/tags: {report.total_paths} 条路径，敏感 {len(report.sensitive)} 条")
     for line in _summarize_sensitive(report.sensitive):
         print(line)
@@ -378,6 +414,9 @@ def _print_report(report: HistoryReport) -> None:
         for line in _summarize_sensitive(report.remote_sensitive):
             print(line)
     if report.stash_sensitive:
+        if accept_stash:
+            print(_stash_accepted_note(len(report.stash_sensitive)))
+            return
         print(f"BLOCK: 本地 stash 仍有 {len(report.stash_sensitive)} 条敏感路径，不能视为完成：")
         for line in _summarize_sensitive(report.stash_sensitive):
             print(line)
@@ -388,11 +427,16 @@ def _print_report(report: HistoryReport) -> None:
 
 
 def apply_cleanup(root: Path, *, dry_run: bool, allow_stash: bool = False) -> int:
-    """执行（或演练）历史重写。"""
+    """执行（或演练）历史重写。
+
+    ``allow_stash`` 的语义：**接受保留**本地 stash（不 drop、不迁移），只要求本地
+    branches/tags 重写干净。它既不删除 stash，也不会让 ``--verify`` 忽略 stash；
+    传了它之后 ``--apply`` 在重写完成时返回 0，未传则 stash 非空一律返回 1。
+    """
 
     print("重写范围: 本地 branches/tags（refs/remotes/* 与 stash 不改写）")
     report = verify_history(root, check_remote=False)
-    _print_report(report)
+    _print_report(report, accept_stash=allow_stash)
     if report.stash_sensitive and not allow_stash:
         print(
             "ERROR: 本地 stash 仍有敏感路径，先 git stash drop 或迁走；"
@@ -439,10 +483,12 @@ def apply_cleanup(root: Path, *, dry_run: bool, allow_stash: bool = False) -> in
         print("ERROR: 重写后仍有敏感路径，请补充规则后重跑", file=sys.stderr)
         return 1
     if after.stash_sensitive:
-        print(f"BLOCK: 本地 stash 仍有 {len(after.stash_sensitive)} 条敏感路径，不能视为完成")
-        for line in _summarize_sensitive(after.stash_sensitive):
-            print(line)
-        return 1
+        if not allow_stash:
+            print(f"BLOCK: 本地 stash 仍有 {len(after.stash_sensitive)} 条敏感路径，不能视为完成")
+            for line in _summarize_sensitive(after.stash_sensitive):
+                print(line)
+            return 1
+        print(_stash_accepted_note(len(after.stash_sensitive)))
     print("OK: 本地 branches/tags 历史已清理")
     print("警示: 远端仍是旧历史，push 之前 --verify 会显示远端敏感路径，属预期；推送后必须重跑 --verify")
     print(
@@ -470,7 +516,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--allow-stash",
         action="store_true",
-        help="配合 --apply：stash 仍有敏感路径时仍重写（须已轮换凭据并在清单 §0 记录）",
+        help="配合 --apply：接受保留本地 stash（不 drop），只要求本地 branches/tags 干净；"
+        "--verify 仍会因 stash 返回 1",
     )
     args = parser.parse_args(argv)
 

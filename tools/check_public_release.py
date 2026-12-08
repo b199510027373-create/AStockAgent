@@ -185,12 +185,18 @@ class ScanResult:
         return not self.errors
 
 
-ENV_REFERENCE = re.compile(r"^[A-Z][A-Z0-9_]{7,}$")
+ENV_REFERENCE = re.compile(
+    r"^[A-Z][A-Z0-9_]*_(?:API_KEY|KEY|TOKEN|SECRET|PASSWORD|PASSWD|DSN|URL|HOST|PORT|ENDPOINT|ID)$"
+)
 ENV_LOOKUP_HINTS = ("environ[", "environ.get(", "getenv(")
 
 
 def is_env_reference(value: str) -> bool:
-    """``TOKEN = TUSHARE_TOKEN`` 这类「右边是常量/环境变量名」不是明文密钥。"""
+    """``token = TUSHARE_TOKEN`` 这类「右边是环境变量名」不是明文密钥。
+
+    只认 ``*_KEY/TOKEN/SECRET/PASSWORD/...`` 后缀的标识符，不能只看「全大写」：
+    ``API_KEY=<16 位全大写串>`` 也是全大写串，但它就是明文密钥，必须照报。
+    """
 
     return bool(ENV_REFERENCE.fullmatch(value.strip()))
 

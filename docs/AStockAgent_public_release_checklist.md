@@ -18,6 +18,10 @@
 | 浏览器凭据轮换 | **待 owner 执行**：stash 里有 Edge `Login Data` / `Vpn Tokens` / `EdgePushStorageWithConnectTokenAndKey/*`，重写历史不撤销已泄露的 Cookie/token | 本清单 §8 |
 | CI 门禁 | 每次 push / PR 跑发布扫描 + 路径脱敏检查 | `.github/workflows/ci.yml` 的 `Public release scan` 步骤 |
 
+> `--allow-stash` 的语义是「**接受保留** stash（不 drop），只要求本地 branches/tags 干净」：
+> 传了它 `--apply` 才会在「本地敏感历史已清、stash 仍在」时返回 0；`--verify` 不看这个开关，
+> stash 未清一律退 1。owner 若选择保留，须在本节记录轮换日期与理由，并接受 `--verify` 长期非 0。
+
 ## 1. 发布前必须跑的三条命令
 
 ```powershell
@@ -27,8 +31,10 @@
 ```
 
 三条都返回 0 才算可以公开。前两条已接入 CI，第三条只能在本机跑（CI 的 checkout 是浅克隆，
-看不到全部历史）。第三条会额外 `git clone --mirror` 远端（含 `refs/pull/*`）并用同一套规则
-复扫，**远端任一分支仍敏感、或本机 stash 仍有 314 条凭据时都会退出 1**——这是刻意的阻断，
+看不到全部历史）。第三条会额外 `git clone --mirror` 远端并用同一套规则复扫 heads/tags；
+PR ref 单独处理：先 `git ls-remote --refs origin 'refs/pull/*/head'` 确认服务端是否真的有 PR，
+有则显式拉进镜像（拉失败会报「PR 提交未扫描」并退 1，**不会**当成 0 条敏感），没有才跳过。
+**远端任一分支/PR 仍敏感、或本机 stash 仍有 314 条凭据时都会退出 1**——这是刻意的阻断，
 不是脚本坏了；stash 的去留只能由 owner 决定（见 §8）。只想看本地分支可加 `--skip-remote`。
 
 ## 2. 路径脱敏（可复现）
@@ -65,11 +71,12 @@
 2026-12-08 实测：
 
 - 本地 branches/tags：2077 个路径、**0 条敏感**（任何分支/标签都没有 `.screenshot-profile*`）；
-- 远端 origin（`--mirror` 拉取 heads/tags/`refs/pull/*`）：1705 个路径、**0 条敏感**；
+- 远端 origin（`--mirror` 拉取 heads/tags，另按需显式拉取并核对 `refs/pull/*/head`）：
+  1705 个路径、**0 条敏感**；
 - 本地 `refs/stash`：**314 条敏感**（`.screenshot-profile/*` 153、`.screenshot-profile2/*` 130、
   `.thesis_compose_out/*` 8、parquet 7、`.tmp_*` 与日志 16）。stash 不会被 `git push --all`
   推送，但它是本地 WIP（`stash@{0}` 疑似其他并发会话），脚本**不擅自 drop**，`--verify`
-  与 `--apply` 都会因它退出 1，交由 owner 决定去留（§8）。
+  与未加 `--allow-stash` 的 `--apply` 都会因它退出 1，交由 owner 决定去留（§8）。
 
 > 历史结论修正：此前用 `git log --all`（会把 `refs/stash` 算进去）得到「314 条需重写」，
 > 误把本地 stash 当成了公开历史。按 `--branches --tags HEAD` 与远端镜像复验，GitHub 上
@@ -85,10 +92,12 @@
 .\.venv\Scripts\python.exe tools\clean_git_history.py --apply --dry-run
 
 # 3) 真正重写：工作区必须干净；stash 非空默认拒绝（会丢并发会话的 WIP）。
-#    确认 stash 可丢弃后加 --allow-stash；脚本先 git bundle 备份全部 refs 到 .git-history-backup/
-.\.venv\Scripts\python.exe tools\clean_git_history.py --apply
+#    --allow-stash 表示「接受保留 stash、不 drop」，不是删除它；加与不加都会先备份全部 refs。
+#    选了保留还要在 §0 记录轮换日期与理由。
+.\.venv\Scripts\python.exe tools\clean_git_history.py --apply --allow-stash
 
-# 4) 复核：应输出「历史里没有敏感路径」；stash 还在就仍会 BLOCK 退 1（这是有意为之）
+# 4) 复核：应输出「历史里没有敏感路径」；stash 还在就仍会 BLOCK 退 1（这是有意为之，
+#    --allow-stash 不改变 --verify 的判定）
 .\.venv\Scripts\python.exe tools\clean_git_history.py --verify
 ```
 
