@@ -154,11 +154,17 @@ def collect(root: Path, ref: str) -> dict:
             credential_checks.append(check)
 
         # Cookies 有两处可能位置；不存在也必须显式记录，避免「没查到」被当成「没检查」。
+        # 存在时连同行数一起记录，否则 LEAK 判定会漏掉「已有 cookie」的情况。
         for rel in ("Default/Network/Cookies", "Default/Cookies"):
             path = profile + "/" + rel
-            credential_checks.append(
-                {"profile": profile, "path": path, "exists": path_exists(root, ref, path)}
-            )
+            exists = path_exists(root, ref, path)
+            check = {"profile": profile, "path": path, "exists": exists}
+            if exists:
+                data = blob_bytes(root, ref, path)
+                check["size"] = len(data)
+                check["sha256"] = hashlib.sha256(data).hexdigest()
+                check["rows"] = sqlite_counts(data, ("cookies",))
+            credential_checks.append(check)
 
         push_dir = profile + "/Default/" + PUSH_DIR
         push_files = [e for e in entries if str(e["path"]).startswith(push_dir + "/")]
@@ -265,6 +271,31 @@ def render_markdown(report: dict) -> str:
     return "\n".join(lines)
 
 
+def leak_reasons(check: dict) -> list[str]:
+    """判断一项检查是否构成凭据泄漏；返回人类可读原因（空列表=干净）。
+
+    - EdgePush 目录：列出 files 后逐个看 size；非空文件即可能存在 token。
+    - Cookies：文件存在本身就说明有持久会话，必须报出；存在且能读出 cookie 行数时带上行数。
+    - Login Data / Vpn Tokens：按 sqlite 行数判断（0 行=空壳）。
+    """
+    reasons: list[str] = []
+    files = check.get("files")
+    if files is not None:
+        non_empty = [f for f in files if int(f.get("size") or 0) > 0]
+        if non_empty:
+            names = ", ".join(str(f.get("path")) for f in non_empty)
+            reasons.append("非空推送文件: " + names)
+        return reasons
+    rows = check.get("rows") or {}
+    positive = {k: v for k, v in rows.items() if v > 0}
+    if positive:
+        reasons.append("rows=" + json.dumps(positive, ensure_ascii=False))
+        return reasons
+    if check.get("exists") and str(check.get("path", "")).endswith("Cookies"):
+        reasons.append("Cookies 文件存在")
+    return reasons
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--ref", required=True, help="提交 SHA 或引用")
@@ -283,18 +314,17 @@ def main(argv: list[str] | None = None) -> int:
         Path(args.md_out).write_text(render_markdown(report), encoding="utf-8")
 
     checks = report["credential_checks"]
-    leaks = [
-        c
-        for c in checks
-        if c.get("exists") and any(v > 0 for v in c.get("rows", {}).values())
-    ]
+    leaks = [(c, leak_reasons(c)) for c in checks if leak_reasons(c)]
     print(
         "audit " + report["ref"] + ": " + str(report["path_count"])
         + " profile files, " + str(len(checks)) + " credential checks, leaks="
         + str(len(leaks))
     )
-    for check in leaks:
-        print("  LEAK " + check["profile"] + " " + check["path"] + ": " + str(check["rows"]))
+    for check, reasons in leaks:
+        print(
+            "  LEAK " + check["profile"] + " " + check["path"] + ": "
+            + "; ".join(reasons)
+        )
     return 1 if leaks else 0
 
 

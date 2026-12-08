@@ -805,7 +805,7 @@ class CredentialAuditTests(unittest.TestCase):
                 con.close()
             return db.read_bytes()
 
-    def _repo_with_profiles(self, logins_rows=()):
+    def _repo_with_profiles(self, logins_rows=(), cookies_rows=None, push_payload=b""):
         td = tempfile.TemporaryDirectory()
         repo = Path(td.name)
         def run(*args):
@@ -829,7 +829,15 @@ class CredentialAuditTests(unittest.TestCase):
             ".screenshot-profile/Default/Vpn Tokens",
             self._sqlite_bytes({"vpn_token_config": [], "vpn_metrics_config": []}),
         )
-        write(".screenshot-profile/Default/EdgePushStorageWithConnectTokenAndKey/LOG", b"")
+        if cookies_rows is not None:
+            write(
+                ".screenshot-profile/Default/Network/Cookies",
+                self._sqlite_bytes({"cookies": list(cookies_rows)}),
+            )
+        write(
+            ".screenshot-profile/Default/EdgePushStorageWithConnectTokenAndKey/LOG",
+            push_payload,
+        )
         write(
             ".screenshot-profile2/Default/Login Data For Account",
             self._sqlite_bytes(
@@ -882,6 +890,36 @@ class CredentialAuditTests(unittest.TestCase):
 
     def test_audit_detects_non_empty_login_rows(self):
         repo = self._repo_with_profiles(logins_rows=("alice",))
+        with redirect_stdout(io.StringIO()):
+            code = audit.main(["--ref", "HEAD", "--root", str(repo)])
+        self.assertEqual(code, 1)
+
+    def test_audit_detects_non_empty_push_token_file(self):
+        # EdgePush 目录里的 LOG 非 0 字节时，即使 sqlite rows 全 0 也必须报 LEAK。
+        payload = b"chrome-extension://token=abc"
+        repo = self._repo_with_profiles(push_payload=payload)
+        report = audit.collect(repo, "HEAD")
+        push = next(
+            c for c in report["credential_checks"]
+            if c["path"].endswith(".screenshot-profile/Default/" + audit.PUSH_DIR)
+        )
+        self.assertEqual(push["files"][0]["size"], len(payload))
+        self.assertTrue(audit.leak_reasons(push))
+        with redirect_stdout(io.StringIO()):
+            code = audit.main(["--ref", "HEAD", "--root", str(repo)])
+        self.assertEqual(code, 1)
+
+    def test_audit_detects_existing_cookies(self):
+        # Cookies 文件只要存在就可能有持久会话；存在且能读出 cookie 行时一并记录行数。
+        repo = self._repo_with_profiles(cookies_rows=[("example.com",)])
+        report = audit.collect(repo, "HEAD")
+        cookies = next(
+            c for c in report["credential_checks"]
+            if c["path"].endswith(".screenshot-profile/Default/Network/Cookies")
+        )
+        self.assertTrue(cookies["exists"])
+        self.assertEqual(cookies["rows"]["cookies"], 1)
+        self.assertIn("rows=", " ".join(audit.leak_reasons(cookies)))
         with redirect_stdout(io.StringIO()):
             code = audit.main(["--ref", "HEAD", "--root", str(repo)])
         self.assertEqual(code, 1)
