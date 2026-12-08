@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+from tools import audit_stash_credentials as audit
 from tools import check_public_release as scanner
 from tools import clean_git_history as history
 from tools import sanitize_local_paths as sanitizer
@@ -763,6 +765,8 @@ class ReleaseArtifactTests(unittest.TestCase):
         # 2026-12-09 审计：stash 中的 Edge 凭据文件均为空，§0 不得再写“待 owner 轮换”。
         self.assertIn("审计为空", text)
         self.assertIn("0 条登录", text)
+        self.assertIn("tools/audit_stash_credentials.py", text)
+        self.assertIn("credential_audit_20261209", text)
         self.assertNotIn("浏览器凭据轮换 | **待 owner 执行**", text)
 
     def test_readme_links_every_screenshot(self):
@@ -782,6 +786,134 @@ class ReleaseArtifactTests(unittest.TestCase):
     def test_ci_runs_sanitizer_too(self):
         workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertIn("tools/sanitize_local_paths.py --check", workflow)
+
+
+class CredentialAuditTests(unittest.TestCase):
+    """stash 凭据审计：区分「缺失」与「空文件」，覆盖两个 profile 与 EdgePush 全目录。"""
+
+    @staticmethod
+    def _sqlite_bytes(tables):
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "x.sqlite"
+            con = sqlite3.connect(str(db))
+            try:
+                for table, rows in tables.items():
+                    con.execute('create table "' + table + '" (v text)')
+                    con.executemany('insert into "' + table + '" values (?)', rows)
+                con.commit()
+            finally:
+                con.close()
+            return db.read_bytes()
+
+    def _repo_with_profiles(self, logins_rows=()):
+        td = tempfile.TemporaryDirectory()
+        repo = Path(td.name)
+        def run(*args):
+            subprocess.run(
+                ["git", "-C", str(repo), *args], check=True, capture_output=True
+            )
+        run("init", "-q")
+        run("config", "user.email", "t@example.com")
+        run("config", "user.name", "t")
+
+        def write(rel, data):
+            p = repo / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(data)
+
+        write(
+            ".screenshot-profile/Default/Login Data",
+            self._sqlite_bytes({"logins": [(r,) for r in logins_rows], "stats": []}),
+        )
+        write(
+            ".screenshot-profile/Default/Vpn Tokens",
+            self._sqlite_bytes({"vpn_token_config": [], "vpn_metrics_config": []}),
+        )
+        write(".screenshot-profile/Default/EdgePushStorageWithConnectTokenAndKey/LOG", b"")
+        write(
+            ".screenshot-profile2/Default/Login Data For Account",
+            self._sqlite_bytes(
+                {"logins": [], "insecure_credentials": [], "password_notes": [], "breached": []}
+            ),
+        )
+        write(".screenshot-profile2/Default/EdgePushStorageWithConnectTokenAndKey/LOCK", b"")
+        run("add", "-A")
+        run("commit", "-q", "-m", "profiles")
+        self.addCleanup(td.cleanup)
+        return repo
+
+    def test_audit_reports_rows_missing_and_push_files(self):
+        repo = self._repo_with_profiles()
+        report = audit.collect(repo, "HEAD")
+        self.assertEqual(report["path_count"], 5)
+        self.assertTrue(all(len(p["sha256"]) == 64 for p in report["paths"]))
+
+        checks = report["credential_checks"]
+        login = next(c for c in checks if c["path"].endswith("/Default/Login Data"))
+        self.assertTrue(login["exists"])
+        self.assertEqual(login["rows"]["logins"], 0)
+        self.assertEqual(login["rows"]["stats"], 0)
+
+        vpn2 = next(c for c in checks if c["path"].endswith("profile2/Default/Vpn Tokens"))
+        self.assertFalse(vpn2["exists"])  # 缺失与 0 字节必须是两种结论
+
+        cookies = [c for c in checks if c["path"].endswith("Cookies")]
+        self.assertEqual(len(cookies), 4)
+        self.assertFalse(any(c["exists"] for c in cookies))
+
+        push = [c for c in checks if "EdgePush" in c["path"]]
+        self.assertEqual(len(push), 2)
+        for check in push:
+            self.assertTrue(check["exists"])
+            self.assertEqual(len(check["files"]), 1)
+            self.assertEqual(check["files"][0]["size"], 0)
+
+        with tempfile.TemporaryDirectory() as td:
+            out_json = Path(td) / "audit.json"
+            out_md = Path(td) / "audit.md"
+            with redirect_stdout(io.StringIO()):
+                code = audit.main(
+                    ["--ref", "HEAD", "--root", str(repo), "--json", str(out_json),
+                     "--md", str(out_md)]
+                )
+            self.assertEqual(code, 0)
+            self.assertIn("不存在", out_md.read_text(encoding="utf-8"))
+            self.assertEqual(json.loads(out_json.read_text(encoding="utf-8"))["path_count"], 5)
+
+    def test_audit_detects_non_empty_login_rows(self):
+        repo = self._repo_with_profiles(logins_rows=("alice",))
+        with redirect_stdout(io.StringIO()):
+            code = audit.main(["--ref", "HEAD", "--root", str(repo)])
+        self.assertEqual(code, 1)
+
+    def test_committed_audit_report_covers_both_profiles(self):
+        data = json.loads(
+            (ROOT / "docs" / "AStockAgent_credential_audit_20261209.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(data["path_count"], 285)
+        self.assertEqual(set(data["profiles"]), {".screenshot-profile", ".screenshot-profile2"})
+        self.assertEqual(len(data["paths"]), 285)
+        self.assertTrue(all(len(p["sha256"]) == 64 for p in data["paths"]))
+        self.assertEqual(len(data["credential_checks"]), 12)
+
+        cookies = [c for c in data["credential_checks"] if c["path"].endswith("Cookies")]
+        self.assertEqual(len(cookies), 4)
+        self.assertFalse(any(c["exists"] for c in cookies))
+
+        push = [c for c in data["credential_checks"] if "EdgePush" in c["path"]]
+        self.assertEqual(len(push), 2)
+        for check in push:
+            self.assertTrue(check["exists"])
+            self.assertTrue(check["files"])
+            self.assertTrue(all(f["size"] == 0 for f in check["files"]))
+
+        md = (ROOT / "docs" / "AStockAgent_credential_audit_20261209.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("285", md)
+        self.assertIn("screenshot-profile2", md)
 
 
 if __name__ == "__main__":

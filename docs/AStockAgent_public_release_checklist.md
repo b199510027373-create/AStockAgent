@@ -185,27 +185,40 @@ gh repo view b199510027373-create/AStockAgent --json description,repositoryTopic
 - **未跟踪文件**：`data/app_capture_*.log`、`.tmp_*.py` 等本机临时文件不在 `git ls-files`
   里，脚本不会处理，也不会被提交（已由 `.gitignore` 与人工确认双重兜底）。
 
-## 8. 浏览器凭据轮换（2026-12-09 审计：无需轮换）
+## 8. 浏览器凭据轮换（2026-12-09 全量审计：无需轮换）
 
 历史里的 `.screenshot-profile/`、`.screenshot-profile2/` 是 Edge 用户配置目录，曾出现在
 **本地 stash**（不是 GitHub 历史）；2026-12-09 已 `git stash drop stash@{0}`（wip-devloop-main，
 f05a5d8），但 stash 对象只是解除引用，底层 blob 要等 `git gc`/2 周宽限期后才真正消失。
 
-为避免「按文件名假定泄露」，2026-12-09 对 drop 前的 stash 提交做了逐文件内容审计
-（`stash@{0}` 的 untracked 父提交 `07696d79c6d6…`，路径 `.screenshot-profile*/Default/…`）：
+为避免「按文件名假定泄露」，2026-12-09 用可复现脚本
+[`tools/audit_stash_credentials.py`](../tools/audit_stash_credentials.py) 对 drop 前的
+untracked 父提交 `07696d79c6d6…` 做了**全量**审计：两个 profile 共 **285 个文件**逐文件
+sha256，凭据候选逐个判定「存在/不存在」与内容是 0 行还是非 0；完整清单见
+`docs/AStockAgent_credential_audit_20261209.json`，可读报告见同名 `.md`。
 
-| 文件 | 审计方法 | 结果 |
-| --- | --- | --- |
-| `Login Data` | sqlite `select count(*) from logins` | **0 条**登录（stats 也 0） |
-| `Login Data For Account` | sqlite 各表计数 | 仅 `meta` 5 行，`logins` 等全 0 |
-| `Vpn Tokens` | sqlite `vpn_token_config` / `vpn_metrics_config` | 两张表各 **0 行** |
-| `EdgePushStorageWithConnectTokenAndKey/LOG`、`LOCK` | 字节级 | 各 **0 字节** |
-| `Network/Cookies`、`Cookies` | 路径存在性 | **不存在**（两个 profile 都是） |
+| 文件（两个 profile 各一份） | 存在 | 大小 | 内容判定 |
+| --- | --- | --- | --- |
+| `Default/Login Data` | 是 | 51200 B | `logins=0`、`stats=0`、`insecure_credentials=0`、`breached=0` |
+| `Default/Login Data For Account` | 是 | 51200 B | `logins=0`、`insecure_credentials=0`、`password_notes=0`、`breached=0`（仅 `meta` 5 行） |
+| `Default/Vpn Tokens` | 是 | 28672 B | `vpn_token_config=0`、`vpn_metrics_config=0` |
+| `Default/EdgePushStorageWithConnectTokenAndKey/` | 是 | — | 目录只有 `LOCK`、`LOG` 两个文件，各 **0 字节** |
+| `Default/Network/Cookies`、`Default/Cookies` | **否** | — | 两处均不存在（`git cat-file -e` 显式判定） |
 
-结论：stash 里只有 Edge 配置目录的空壳与 Cache/Storage，**没有任何已保存密码、VPN token、
-推送 token 或站点 Cookie**；此前「314 条敏感」是按文件名命中，不是按内容命中。因此
-**无需轮换**，§0 第 18 行据此标「审计为空」。桌面版 Edge 的真实用户配置（`%LOCALAPPDATA%\Microsoft\Edge\User Data`）
+脚本把「缺失」和「0 字节」分开记录，并列出 EdgePush 目录的**每个**文件；结论：stash 只有
+Edge 配置目录的空壳与 Cache/Storage，**没有任何已保存密码、VPN token、推送 token 或站点
+Cookie**。此前「314 条敏感」是按文件名命中，不是按内容命中。因此 **无需轮换**，§0 第 18 行
+据此标「审计为空」。桌面版 Edge 的真实用户配置（`%LOCALAPPDATA%\Microsoft\Edge\User Data`）
 从未进入 stash，不受影响。
+
+复现（对象在 `git gc` 宽限期后可能消失，已提交的报告即冻结证据）：
+
+```bash
+git rev-parse 'stash@{0}^3'   # = 07696d7…（drop 前的 untracked 父提交）
+python tools/audit_stash_credentials.py --ref 07696d7 \
+    --json docs/AStockAgent_credential_audit_20261209.json \
+    --md docs/AStockAgent_credential_audit_20261209.md
+```
 
 若仍不放心，可按以下顺序自查（可选，不作为发布门禁）：
 
