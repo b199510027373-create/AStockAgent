@@ -19,6 +19,14 @@
   枚举本地分支/标签历史里出现过的所有路径，按规则分类并打印；命中则以退出码 1 结束。
   不用 ``--all``：``--all`` 会把 ``refs/remotes/*`` 也算进去，而远端跟踪分支在重写后
   仍指向旧提交，会让复核永远失败（重写只作用于本地 branches/tags）。
+* 远端核对：``--verify`` 默认再把 ``origin`` 镜像 clone 到临时目录，对
+  ``refs/heads/*``、``refs/tags/*`` 与 ``refs/pull/*`` 的全部历史跑同一份规则，
+  输出会区分「本地 branches/tags」与「远端已核对」。拉不到远端时**不视为通过**
+  （fail-closed），只能显式 ``--skip-remote`` 做本地检查。
+* stash：本地 ``refs/stash`` 不会被 ``git push`` 推送，但它保存了本机曾提交过的
+  Edge ``Login Data``/``Vpn Tokens`` 等凭据；只要 stash 里还有敏感路径，任何模式都
+  不会打印全局 OK，``--apply`` 也默认拒绝，必须 ``git stash drop``/迁走，或显式
+  ``--allow-stash`` 声明已轮换凭据并接受保留（并在发布清单 §0 记录）。
 * ``--apply`` 先检查工作区是否干净（脏工作区拒绝执行，除非 ``--allow-dirty``），
   再用 ``git bundle create`` 把全部 refs 备份到 ``.git-history-backup/``，备份失败
   立即中止；备份完成后执行 ``git bundle verify`` 自检。备份目录已在 ``.gitignore`` 里。
@@ -46,6 +54,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -90,17 +99,32 @@ class HistoryReport:
     """历史扫描结果。
 
     ``sensitive`` 只统计会被 push 的本地分支/标签；``stash_sensitive`` 是本地 stash
-    （``refs/stash``）里的敏感路径——stash 不会被 ``git push --all`` 推送，但若直接在
-    该机器上打包/迁移仓库仍会带出去，所以报告里必须显式提示，而不是静默忽略。
+    （``refs/stash``）里的敏感路径；``remote_*`` 是对远端 ref（heads/tags/PR）的核对
+    结果。stash 与远端都不影响「本地 branches/tags」判定，但**任何一项不干净都不能
+    视为完成**（发布对象包含远端历史与可能被迁移/打包的 stash）。
     """
 
     total_paths: int
     sensitive: tuple[str, ...]
     stash_sensitive: tuple[str, ...] = ()
+    remote_name: str = "origin"
+    remote_total_paths: int | None = None
+    remote_sensitive: tuple[str, ...] = ()
+    remote_error: str = ""
+
+    @property
+    def remote_checked(self) -> bool:
+        """是否真的核对过远端（未配置远端时为 False，拉取失败时 remote_error 非空）。"""
+
+        return self.remote_total_paths is not None and not self.remote_error
 
     @property
     def ok(self) -> bool:
-        return not self.sensitive
+        """本地 branches/tags、stash、远端 ref 全部干净，且远端可核对。"""
+
+        if self.remote_error:
+            return False
+        return not (self.sensitive or self.stash_sensitive or self.remote_sensitive)
 
 
 def is_sensitive(path: str) -> bool:
@@ -175,16 +199,83 @@ def list_stash_paths(root: Path) -> list[str]:
     return _parse_paths(completed.stdout)
 
 
-def verify_history(root: Path) -> HistoryReport:
-    """扫描分支/标签历史与本地 stash，返回敏感路径清单。"""
+def _remote_url(root: Path, remote: str) -> str | None:
+    """返回远端 URL；未配置该远端时返回 None。"""
+
+    completed = _run_git(root, "remote", "get-url", remote, check=False)
+    if completed.returncode != 0:
+        return None
+    return completed.stdout.strip() or None
+
+
+def list_remote_history_paths(root: Path, remote: str = "origin") -> tuple[list[str] | None, str]:
+    """镜像 clone 远端后枚举全部 ref 历史里的路径。
+
+    返回 ``(paths, error)``：``paths`` 为 None 表示没有配置该远端；``error`` 非空表示
+    拉取失败——两种情况都不能当作「远端干净」，由调用方决定是否失败。
+    """
+
+    url = _remote_url(root, remote)
+    if url is None:
+        return None, ""
+    with tempfile.TemporaryDirectory(prefix="astock-history-") as tmp:
+        mirror = Path(tmp) / "mirror.git"
+        clone = subprocess.run(
+            ["git", "clone", "--mirror", "--quiet", url, str(mirror)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if clone.returncode != 0:
+            return [], f"镜像 clone 失败：{clone.stderr.strip()[:300]}"
+        # --mirror 会取 heads/tags；PR ref 视服务端是否广告而定，这里显式补一次，
+        # 不存在 refs/pull/* 时失败可忽略（不影响 heads/tags 的结论）。
+        subprocess.run(
+            ["git", "-C", str(mirror), "fetch", "--quiet", "--no-tags", "--force", url,
+             "+refs/pull/*/head:refs/pull/*"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        log = subprocess.run(
+            ["git", "-C", str(mirror), "log", "--all", "--diff-filter=A", "--pretty=format:", "--name-only", "-z"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if log.returncode != 0:
+            return [], f"远端历史读取失败：{log.stderr.strip()[:300]}"
+        return _parse_paths(log.stdout), ""
+
+
+def verify_history(root: Path, *, check_remote: bool = True, remote: str = "origin") -> HistoryReport:
+    """扫描本地分支/标签、stash，并按需核对远端全部 ref，返回敏感路径清单。"""
 
     paths = list_history_paths(root)
     sensitive = tuple(path for path in paths if is_sensitive(path))
     stash_sensitive = tuple(path for path in list_stash_paths(root) if is_sensitive(path))
-    return HistoryReport(
+    report = HistoryReport(
         total_paths=len(paths),
         sensitive=sensitive,
         stash_sensitive=stash_sensitive,
+        remote_name=remote,
+    )
+    if not check_remote:
+        return report
+    remote_paths, remote_error = list_remote_history_paths(root, remote)
+    if remote_paths is None:
+        return report
+    return HistoryReport(
+        total_paths=report.total_paths,
+        sensitive=report.sensitive,
+        stash_sensitive=report.stash_sensitive,
+        remote_name=remote,
+        remote_total_paths=len(remote_paths),
+        remote_sensitive=tuple(path for path in remote_paths if is_sensitive(path)),
+        remote_error=remote_error,
     )
 
 
@@ -271,27 +362,46 @@ def _drop_original_refs(root: Path) -> None:
     _run_git(root, "gc", "--prune=now", "--quiet", check=False)
 
 
-def _print_stash_note(report: HistoryReport) -> None:
-    if not report.stash_sensitive:
-        return
-    print(
-        f"NOTE: 本地 stash 里还有 {len(report.stash_sensitive)} 条敏感路径"
-        "（stash 不会被 git push --all 推送；确认无用后 git stash drop，或迁到私有仓库）"
-    )
-    for line in _summarize_sensitive(report.stash_sensitive):
-        print(line)
-
-
-def apply_cleanup(root: Path, *, dry_run: bool) -> int:
-    """执行（或演练）历史重写。"""
-
-    report = verify_history(root)
-    print(f"历史路径: {report.total_paths}；敏感路径: {len(report.sensitive)}")
+def _print_report(report: HistoryReport) -> None:
+    print(f"本地 branches/tags: {report.total_paths} 条路径，敏感 {len(report.sensitive)} 条")
     for line in _summarize_sensitive(report.sensitive):
         print(line)
-    _print_stash_note(report)
-    if report.ok:
-        print("OK: 历史里没有敏感路径，无需重写")
+    if report.remote_error:
+        print(f"ERROR: 远端 {report.remote_name} 未能核对：{report.remote_error}", file=sys.stderr)
+    elif report.remote_total_paths is None:
+        print(f"NOTE: 未配置远端 {report.remote_name}，本次只核对本地 branches/tags 与 stash")
+    else:
+        print(
+            f"远端 {report.remote_name}（heads/tags/PR refs）: "
+            f"{report.remote_total_paths} 条路径，敏感 {len(report.remote_sensitive)} 条"
+        )
+        for line in _summarize_sensitive(report.remote_sensitive):
+            print(line)
+    if report.stash_sensitive:
+        print(f"BLOCK: 本地 stash 仍有 {len(report.stash_sensitive)} 条敏感路径，不能视为完成：")
+        for line in _summarize_sensitive(report.stash_sensitive):
+            print(line)
+        print(
+            "  处理：确认 stash 不再需要后 git stash drop（会丢 WIP），或迁到加密离线备份；"
+            "同时轮换/吊销其中的浏览器登录态、VPN 与推送 token。"
+        )
+
+
+def apply_cleanup(root: Path, *, dry_run: bool, allow_stash: bool = False) -> int:
+    """执行（或演练）历史重写。"""
+
+    print("重写范围: 本地 branches/tags（refs/remotes/* 与 stash 不改写）")
+    report = verify_history(root, check_remote=False)
+    _print_report(report)
+    if report.stash_sensitive and not allow_stash:
+        print(
+            "ERROR: 本地 stash 仍有敏感路径，先 git stash drop 或迁走；"
+            "如已轮换凭据并决定保留，加 --allow-stash 并在发布清单 §0 记录",
+            file=sys.stderr,
+        )
+        return 1
+    if not report.sensitive:
+        print("OK: 本地 branches/tags 历史里没有敏感路径（远端仍需 --verify 核对）")
         return 0
     if dry_run:
         print("dry-run：未重写；确认备份可用后去掉 --dry-run")
@@ -321,14 +431,20 @@ def apply_cleanup(root: Path, *, dry_run: bool) -> int:
         return 1
     _drop_original_refs(root)
 
-    after = verify_history(root)
-    print(f"重写后敏感路径: {len(after.sensitive)}")
+    after = verify_history(root, check_remote=False)
+    print(f"重写后本地敏感路径: {len(after.sensitive)}")
     if after.sensitive:
         for line in _summarize_sensitive(after.sensitive):
             print(line)
         print("ERROR: 重写后仍有敏感路径，请补充规则后重跑", file=sys.stderr)
         return 1
-    print("OK: 历史已清理")
+    if after.stash_sensitive:
+        print(f"BLOCK: 本地 stash 仍有 {len(after.stash_sensitive)} 条敏感路径，不能视为完成")
+        for line in _summarize_sensitive(after.stash_sensitive):
+            print(line)
+        return 1
+    print("OK: 本地 branches/tags 历史已清理")
+    print("警示: 远端仍是旧历史，push 之前 --verify 会显示远端敏感路径，属预期；推送后必须重跑 --verify")
     print(
         "下一步（人工确认后执行）：git fetch --prune origin && "
         "git push --force-with-lease origin --all && git push --force-with-lease origin --tags"
@@ -346,6 +462,16 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--apply", action="store_true", help="真正重写历史；先备份")
     parser.add_argument("--dry-run", action="store_true", help="配合 --apply：只打印将要执行的命令")
     parser.add_argument("--allow-dirty", action="store_true", help="允许在工作区有改动时重写（不推荐）")
+    parser.add_argument(
+        "--skip-remote",
+        action="store_true",
+        help="只核对本地 branches/tags 与 stash；不能证明 GitHub 远端历史干净",
+    )
+    parser.add_argument(
+        "--allow-stash",
+        action="store_true",
+        help="配合 --apply：stash 仍有敏感路径时仍重写（须已轮换凭据并在清单 §0 记录）",
+    )
     args = parser.parse_args(argv)
 
     root = args.root.expanduser().resolve()
@@ -361,15 +487,21 @@ def main(argv: list[str] | None = None) -> int:
             print("ERROR: 工作区有未提交改动，重写会丢失上下文；先 commit/stash 或加 --allow-dirty", file=sys.stderr)
             print(status[:2000], file=sys.stderr)
             return 1
-        return apply_cleanup(root, dry_run=args.dry_run)
+        return apply_cleanup(root, dry_run=args.dry_run, allow_stash=args.allow_stash)
 
-    report = verify_history(root)
-    print(f"历史路径: {report.total_paths}；敏感路径: {len(report.sensitive)}")
-    for line in _summarize_sensitive(report.sensitive):
-        print(line)
-    _print_stash_note(report)
+    report = verify_history(root, check_remote=not args.skip_remote)
+    _print_report(report)
+    if report.stash_sensitive:
+        print("ERROR: 本地 stash 仍有敏感路径，不能视为完成（先 git stash drop/迁走）", file=sys.stderr)
+        return 1
+    if report.remote_error:
+        print("ERROR: 远端未能核对，不能证明公开历史干净", file=sys.stderr)
+        return 1
     if report.ok:
-        print("OK: 历史里没有敏感路径")
+        if report.remote_checked:
+            print("OK: 本地 branches/tags、stash 与远端全部 ref 均无敏感路径")
+        else:
+            print("OK: 本地 branches/tags 与 stash 无敏感路径（远端未核对，不能证明 GitHub 历史干净）")
         return 0
     print("ERROR: 历史里仍有敏感路径，发布前请运行 python tools/clean_git_history.py --apply", file=sys.stderr)
     return 1

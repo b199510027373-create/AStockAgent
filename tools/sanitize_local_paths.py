@@ -224,16 +224,18 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.check:
         # 门禁模式同时看两件事：替换表能改的命中，以及替换表覆盖不到、但发布扫描器
-        # 能识别的个人路径（如 POSIX 家目录）。任一存在都不能算通过。
+        # 能识别的个人路径（如 POSIX 家目录）。任一存在都不能算通过；扫描器的
+        # warning 也按失败处理，避免「降级成 warning 就放行」的旧问题回归。
         remaining = scan_repository(root)
-        if not changes and not remaining.errors:
+        leftover = [*remaining.errors, *remaining.warnings]
+        if not changes and not leftover:
             print("OK: 未发现本机绝对路径")
             return 0
         if changes:
             _print_changes(changes)
-        if remaining.errors:
-            for finding in remaining.errors:
-                print(f"  {finding.path}:{finding.line} {finding.rule_id}", file=sys.stderr)
+        for finding in leftover:
+            level = "ERROR" if finding.severity == "error" else "WARN"
+            print(f"  {level} {finding.path}:{finding.line} {finding.rule_id}", file=sys.stderr)
         print("ERROR: 发现本机绝对路径，请运行 python tools/sanitize_local_paths.py --apply", file=sys.stderr)
         return 1
 
@@ -253,12 +255,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: {problem}", file=sys.stderr)
 
     # 写完后用发布扫描器复扫：仍有个人路径/密钥说明规则没覆盖到（例如新写法），
-    # 必须失败而不是只提示。扫描器覆盖 sanitize 规则之外的形态（如 POSIX 家目录）。
+    # 必须失败而不是只提示。扫描器覆盖 sanitize 规则之外的形态（如 POSIX 家目录），
+    # warning 同样按失败处理（发布门禁里不存在「只提示」的路径命中）。
     remaining = scan_repository(root)
-    if remaining.errors:
+    leftover = [*remaining.errors, *remaining.warnings]
+    if leftover:
         print("ERROR: 仍有文件包含个人路径或密钥：", file=sys.stderr)
-        for finding in remaining.errors:
-            print(f"  {finding.path}:{finding.line} {finding.rule_id}", file=sys.stderr)
+        for finding in leftover:
+            level = "ERROR" if finding.severity == "error" else "WARN"
+            print(f"  {level} {finding.path}:{finding.line} {finding.rule_id}", file=sys.stderr)
         return 1
 
     if failed or problems:

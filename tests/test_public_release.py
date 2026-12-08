@@ -6,6 +6,7 @@ LICENSE 与 README 许可证章节齐全，CI 每次 push 都会跑发布扫描�
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from tools import check_public_release as scanner
@@ -79,15 +81,40 @@ class ScanRulesTests(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertEqual(scanner.scan_text("demo.py", line), [])
 
-    def test_journal_paths_downgrade_but_secrets_do_not(self):
+    def test_quoted_env_like_value_is_an_error(self):
+        # 评审 P2：带引号的取值是字面量，不能套用「全大写=环境变量名」的豁免。
+        findings = scanner.scan_text("docs/ops.md", 'api_key = "' + "ABCDEFGH" + "12345678" + '"')
+        self.assertEqual([f.rule_id for f in findings], ["secret.assignment"])
+        # 真正读取环境变量（os.environ["X"] / getenv("X")）不是明文密钥。
+        self.assertEqual(scanner.scan_text("demo.py", 'password = os.environ["ASTOCK_PASSWORD"]'), [])
+
+    def test_devloop_paths_are_errors_too(self):
+        # 评审 P2：已跟踪的 .devloop 文件会被 clone/打包带走，不能因「只是日志」降级。
         path_line = "cd " + "C:" + "\\Users\\alice\\Documents\\AStockAgent"
         secret_line = FAKE_SK_LINE
         journal_path = scanner.scan_text(".devloop/handoffs/ho-20261101-001.md", path_line)
         journal_secret = scanner.scan_text(".devloop/handoffs/ho-20261101-001.json", secret_line)
+        posix = scanner.scan_text(".devloop/calendar.md", "cd " + "/home/" + "alice")
         repo_path = scanner.scan_text("docs/ops.md", path_line)
-        self.assertEqual([f.severity for f in journal_path], ["warning"])
+        self.assertEqual([f.severity for f in journal_path], ["error"])
         self.assertEqual([f.severity for f in journal_secret], ["error"])
+        self.assertEqual([f.severity for f in posix], ["error"])
         self.assertEqual([f.severity for f in repo_path], ["error"])
+
+    def test_sanitize_check_fails_on_journal_path(self):
+        # sanitize --check 曾只看 error，.devloop 里的 POSIX 家目录可以带病通过；
+        # 现在路径命中一律 error，门禁必须退出 1。
+        if shutil.which("git") is None:  # pragma: no cover
+            self.skipTest("git 不可用")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".devloop").mkdir()
+            target = root / ".devloop" / "calendar.md"
+            target.write_text("cd " + "/home/" + "alice/project\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q"], cwd=str(root), check=True)
+            subprocess.run(["git", "add", "-A"], cwd=str(root), check=True)
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(sanitizer.main(["--root", str(root), "--check"]), 1)
 
     def test_secret_snippet_is_redacted(self):
         findings = scanner.scan_text("demo.py", FAKE_SK_LINE)
@@ -392,9 +419,28 @@ class HistoryCleanerTests(unittest.TestCase):
             git("push", "-q", "origin", "main")
             old_remote = git("rev-parse", "refs/remotes/origin/main").stdout.strip()
 
+            # 第二个远端分支同样带敏感文件：远端核对必须覆盖它，不能只看 main。
+            git("checkout", "-q", "-b", "feature-leak")
+            profile = root / ".screenshot-profile" / "Default"
+            profile.mkdir(parents=True)
+            (profile / "Login Data").write_text("cookies\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "leak")
+            git("push", "-q", "-u", "origin", "feature-leak")
+            git("checkout", "-q", "main")
+            self.assertIn(
+                ".screenshot-profile/Default/Login Data",
+                history.verify_history(root).remote_sensitive,
+            )
+
             self.assertEqual(history.apply_cleanup(root, dry_run=False), 0)
             self.assertEqual(git("rev-parse", "refs/remotes/origin/main").stdout.strip(), old_remote)
             git("push", "-q", "--force-with-lease", "origin", "--all")
+
+            remote_after = history.verify_history(root)
+            self.assertTrue(remote_after.remote_checked, remote_after.remote_error)
+            self.assertEqual(remote_after.remote_sensitive, ())
+            self.assertTrue(remote_after.ok, remote_after)
 
             clone = tmp_path / "clone"
             subprocess.run(["git", "clone", "-q", "--branch", "main", str(origin), str(clone)], check=True)
@@ -413,9 +459,9 @@ class HistoryCleanerTests(unittest.TestCase):
                 )
                 self.assertEqual(completed.returncode, 0, f"{path} 未被 .gitignore 忽略")
 
-    def test_stash_sensitive_is_reported_without_blocking(self):
-        # stash 不会被 git push --all 推送，因此不阻断「可推送历史」判定；
-        # 但必须显式报告，否则等于把本地 314 条藏起来（评审 P0 的证据纠正）。
+    def test_stash_sensitive_blocks_completion(self):
+        # 评审 P1：stash 里 314 条 Edge 登录态/VPN token 是已泄露凭据；脚本不能先打印
+        # 全局 OK。stash 非空时 verify 必须退 1 并给出阻断性措辞，apply 默认拒绝。
         if shutil.which("git") is None:  # pragma: no cover
             self.skipTest("git 不可用")
         with tempfile.TemporaryDirectory() as tmp:
@@ -446,9 +492,74 @@ class HistoryCleanerTests(unittest.TestCase):
             git("add", "-A")
             git("stash", "push", "-q", "-m", "wip")
 
-            report = history.verify_history(root)
-            self.assertTrue(report.ok)
+            report = history.verify_history(root, check_remote=False)
+            self.assertFalse(report.ok)
             self.assertEqual(report.stash_sensitive, ("run.log",))
+
+            out = io.StringIO()
+            with redirect_stdout(out), redirect_stderr(io.StringIO()):
+                self.assertEqual(history.main(["--root", str(root), "--verify"]), 1)
+            self.assertIn("不能视为完成", out.getvalue())
+
+            # apply 默认拒绝；显式 --allow-stash 才继续（本地历史本身没有敏感路径）。
+            self.assertEqual(history.apply_cleanup(root, dry_run=False), 1)
+            self.assertEqual(history.apply_cleanup(root, dry_run=False, allow_stash=True), 0)
+
+    def test_verify_detects_sensitive_remote_branch(self):
+        # 评审 P1：只核对本地 main 不能证明 GitHub 上约 40 个分支/PR ref 干净。
+        # bare origin 除 main 外再放一个含 .screenshot-profile/Login Data 的分支，
+        # 脚本必须从远端镜像里报出它，并以退出码 1 结束。
+        if shutil.which("git") is None:  # pragma: no cover
+            self.skipTest("git 不可用")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            origin = tmp_path / "origin.git"
+            root = tmp_path / "repo"
+            subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+            subprocess.run(["git", "init", "-q", "--initial-branch=main", str(root)], check=True)
+            env = {
+                "GIT_AUTHOR_NAME": "dev",
+                "GIT_AUTHOR_EMAIL": "dev@example.com",
+                "GIT_COMMITTER_NAME": "dev",
+                "GIT_COMMITTER_EMAIL": "dev@example.com",
+            }
+
+            def git(*args: str) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    ["git", *args],
+                    cwd=str(root),
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    env={**os.environ, **env},
+                )
+
+            git("config", "core.autocrlf", "false")
+            (root / "app.py").write_text("print('ok')\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "safe")
+            git("remote", "add", "origin", str(origin))
+            git("push", "-q", "-u", "origin", "main")
+
+            git("checkout", "-q", "-b", "feature-leak")
+            profile = root / ".screenshot-profile" / "Default"
+            profile.mkdir(parents=True)
+            (profile / "Login Data").write_text("cookies\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "leak")
+            git("push", "-q", "-u", "origin", "feature-leak")
+            git("checkout", "-q", "main")
+
+            report = history.verify_history(root)
+            self.assertTrue(report.remote_checked, report.remote_error)
+            self.assertIn(".screenshot-profile/Default/Login Data", report.remote_sensitive)
+            self.assertFalse(report.ok)
+
+            out = io.StringIO()
+            with redirect_stdout(out), redirect_stderr(io.StringIO()):
+                self.assertEqual(history.main(["--root", str(root), "--verify"]), 1)
+            self.assertIn("远端 origin", out.getvalue())
+            self.assertIn(".screenshot-profile", out.getvalue())
 
     def test_dirty_worktree_blocks_apply(self):
         if shutil.which("git") is None:  # pragma: no cover

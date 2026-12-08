@@ -14,8 +14,8 @@
 | 截图 | 24 张真实运行截图在 `deliverables/screenshots/`，README 表格逐张链接 | `git ls-files deliverables/screenshots` |
 | 工作区密钥 | 无 | `python tools/check_public_release.py` |
 | 工作区个人路径 | 已替换为 `<repo>` / `<home>` / `<private>` | `python tools/sanitize_local_paths.py --check` |
-| 历史敏感路径 | 可推送历史（branches/tags）**0 条**；本地 stash 另有 314 条（不会被 push，但不要打包外传） | `python tools/clean_git_history.py --verify` |
-| 浏览器凭据轮换 | **待 owner 执行**：历史里有 Edge `Login Data` / `Vpn Tokens` / `EdgePushStorageWithConnectTokenAndKey/*`，重写历史不撤销已泄露的 Cookie/token | 本清单 §8 |
+| 历史敏感路径 | 本地 branches/tags **0 条**；GitHub 远端（heads/tags/PR refs）核对 **0 条**；本地 stash 另有 314 条 | `python tools/clean_git_history.py --verify`（stash 非空时故意退出 1） |
+| 浏览器凭据轮换 | **待 owner 执行**：stash 里有 Edge `Login Data` / `Vpn Tokens` / `EdgePushStorageWithConnectTokenAndKey/*`，重写历史不撤销已泄露的 Cookie/token | 本清单 §8 |
 | CI 门禁 | 每次 push / PR 跑发布扫描 + 路径脱敏检查 | `.github/workflows/ci.yml` 的 `Public release scan` 步骤 |
 
 ## 1. 发布前必须跑的三条命令
@@ -27,7 +27,9 @@
 ```
 
 三条都返回 0 才算可以公开。前两条已接入 CI，第三条只能在本机跑（CI 的 checkout 是浅克隆，
-看不到全部历史）。
+看不到全部历史）。第三条会额外 `git clone --mirror` 远端（含 `refs/pull/*`）并用同一套规则
+复扫，**远端任一分支仍敏感、或本机 stash 仍有 314 条凭据时都会退出 1**——这是刻意的阻断，
+不是脚本坏了；stash 的去留只能由 owner 决定（见 §8）。只想看本地分支可加 `--skip-remote`。
 
 ## 2. 路径脱敏（可复现）
 
@@ -60,15 +62,18 @@
   `.thesis_compose_out*`（排版中间产物）；
 - 文件名：`*.log`、`*.tmp`、`*.parquet`、`*.db-journal`、`.tmp_*`、`.env`、`env.env`。
 
-2026-12-08 实测：分支/标签历史共 2074 个路径、**0 条敏感**（`.screenshot-profile*`
-从未进入任何 branch/tag）；本地 `refs/stash` 里有 2074 个路径、**314 条敏感**
-（`.screenshot-profile/*` 153、`.screenshot-profile2/*` 130、`.thesis_compose_out/*` 8、
-parquet 7、`.tmp_*` 与日志 16）。stash 不会被 `git push --all` 推送，但它是本地 WIP
-（`stash@{0}` 疑似其他并发会话），本清单不擅自 drop，交由 owner 决定去留。
+2026-12-08 实测：
+
+- 本地 branches/tags：2077 个路径、**0 条敏感**（任何分支/标签都没有 `.screenshot-profile*`）；
+- 远端 origin（`--mirror` 拉取 heads/tags/`refs/pull/*`）：1705 个路径、**0 条敏感**；
+- 本地 `refs/stash`：**314 条敏感**（`.screenshot-profile/*` 153、`.screenshot-profile2/*` 130、
+  `.thesis_compose_out/*` 8、parquet 7、`.tmp_*` 与日志 16）。stash 不会被 `git push --all`
+  推送，但它是本地 WIP（`stash@{0}` 疑似其他并发会话），脚本**不擅自 drop**，`--verify`
+  与 `--apply` 都会因它退出 1，交由 owner 决定去留（§8）。
 
 > 历史结论修正：此前用 `git log --all`（会把 `refs/stash` 算进去）得到「314 条需重写」，
-> 误把本地 stash 当成了公开历史。按 `--branches --tags HEAD` 复验，GitHub 上已推送的
-> 历史是干净的，**不需要**对公开仓库执行 filter-branch / force-push。
+> 误把本地 stash 当成了公开历史。按 `--branches --tags HEAD` 与远端镜像复验，GitHub 上
+> 已推送的历史是干净的，**不需要**对公开仓库执行 filter-branch / force-push。
 
 ### 3.2 执行步骤
 
@@ -79,10 +84,11 @@ parquet 7、`.tmp_*` 与日志 16）。stash 不会被 `git push --all` 推送�
 # 2) 演练：只打印将要执行的 filter-branch 命令
 .\.venv\Scripts\python.exe tools\clean_git_history.py --apply --dry-run
 
-# 3) 真正重写：工作区必须干净；脚本先 git bundle 备份全部 refs 到 .git-history-backup/
+# 3) 真正重写：工作区必须干净；stash 非空默认拒绝（会丢并发会话的 WIP）。
+#    确认 stash 可丢弃后加 --allow-stash；脚本先 git bundle 备份全部 refs 到 .git-history-backup/
 .\.venv\Scripts\python.exe tools\clean_git_history.py --apply
 
-# 4) 复核：应输出「历史里没有敏感路径」
+# 4) 复核：应输出「历史里没有敏感路径」；stash 还在就仍会 BLOCK 退 1（这是有意为之）
 .\.venv\Scripts\python.exe tools\clean_git_history.py --verify
 ```
 
@@ -102,6 +108,8 @@ git gc --prune=now
 ```
 
 `.git-history-backup/` 已加入 `.gitignore`：bundle 里就是待清除的旧 refs，绝不能被提交。
+脚本在重写完成后会复扫本地并提示「远端仍是旧历史，必须推送后再 `--verify`」——远端核对
+不会因为本地重写成功而自动变绿。
 
 ### 3.3 推送与分支影响（**需要人工确认**）
 
@@ -157,7 +165,8 @@ gh repo view b199510027373-create/AStockAgent --json description,repositoryTopic
 - **MIT 许可证是默认选择**：由开发会话按「公开研究项目」惯例选定，若 owner 需要 Apache-2.0
   或私有条款需在合并前改 `LICENSE` 并同步 README。
 - **`.devloop/` 会话日志**：按「保留审计痕迹」保留在仓库中，其中个人路径已脱敏为占位符；
-  `tools/check_public_release.py` 对 `.devloop/` 里的个人路径只记 warning，密钥仍是 error。
+  `tools/check_public_release.py` 对 `.devloop/` 与源码一视同仁（个人路径也是 error），
+  不再留「warning 放行」的例外。
 - **未跟踪文件**：`data/app_capture_*.log`、`.tmp_*.py` 等本机临时文件不在 `git ls-files`
   里，脚本不会处理，也不会被提交（已由 `.gitignore` 与人工确认双重兜底）。
 
@@ -173,5 +182,6 @@ gh repo view b199510027373-create/AStockAgent --json description,repositoryTopic
 3. 若曾在该浏览器登录过 DeepSeek / Tushare / GitHub，按 §5 的密钥轮换流程更新；
 4. 完成后把「已轮换日期 + 操作人」补到 §0 表格，本清单才算闭环。
 
-> 注意：轮换与历史重写是两件独立的事。先轮换（立即降低损失），再重写（减少继续扩散）；
-> 只做重写而不轮换，等于把泄露的 token 换了个 commit 继续公开。
+> 注意：轮换是**必做项**，历史重写不是。当前可推送历史与远端 refs 都已核对为 0 条敏感，
+> 所以按 §5 发布后**不回写历史**；先让 owner 完成轮换（立即降低损失），再决定 stash 去留。
+> 只做历史清理而不轮换，等于把泄露的 token 换了个位置继续存在。

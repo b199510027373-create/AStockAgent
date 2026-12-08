@@ -17,11 +17,14 @@
 * 只扫描 ``git ls-files`` 列出的文件；未跟踪文件（``.env``、缓存、截图工作目录）
   本来就不该发布，不在扫描范围；
 * 二进制文件、超过 ``--max-file-bytes`` 的文件跳过；UTF-8 解码失败时回退 GBK；
-* 命中分两级：``error`` 阻断发布，``warning`` 只提示；
+* 命中分两级：``error`` 阻断发布，``warning`` 只提示（目前没有按目录降级的规则）；
 * ``.devloop/`` 是 DevLoop 会话日志，会原样记录开发者本机命令行，因此其中的
-  **个人路径** 只记 warning；但**密钥**在 .devloop 里同样是 error；
+  **个人路径同样是 error**——已跟踪的日志文件可能会被 clone/打包带走，不能因为
+  「只是日志」就放行；密钥在 .devloop 里当然也是 error；
 * 占位符（``your_xxx``、``<token>``、``changeme`` 等）不算命中，保证
-  ``.env.example`` 这类模板可以正常入库。
+  ``.env.example`` 这类模板可以正常入库；``API_KEY = DEEPSEEK_API_KEY`` 这类
+  「右边是常量/环境变量名」**未加引号**的赋值也不算明文，但一旦带引号就必须按
+  字面量处理（``api_key = "ABCDEFGH..."`` 会命中，见测试里的拼装样例）。
 
 退出码：0 表示没有 error，1 表示存在 error（可直接当发布门禁）。
 """
@@ -38,9 +41,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-JOURNAL_PREFIX = ".devloop/"
 DEFAULT_MAX_FILE_BYTES = 2 * 1024 * 1024
-
 # 出现这些片段的取值一律视为占位符，不当成真实密钥。
 PLACEHOLDER_MARKERS = (
     "your_",
@@ -76,8 +77,9 @@ class Rule:
     pattern: re.Pattern[str]
     # 取值所在分组；None 表示整个匹配就是敏感内容。
     value_group: int | None = None
-    # 命中 .devloop/ 会话日志时是否降级为 warning。
-    journal_downgrade: bool = False
+    # 仅对「未加引号」的赋值生效：右边是全大写常量/环境变量名时不按明文处理。
+    # 带引号的值是字面量，不能套用这条豁免（评审 P2：api_key = "ABCDEFGH..."）。
+    env_reference_allowed: bool = False
 
     @property
     def is_secret(self) -> bool:
@@ -126,13 +128,13 @@ RULES: tuple[Rule, ...] = (
             r"\s*[:=]\s*([A-Za-z0-9_\-]{8,})(?![A-Za-z0-9_\-(\[.])"
         ),
         value_group=1,
+        env_reference_allowed=True,
     ),
     Rule(
         "path.windows-profile",
         "个人 Windows 用户目录",
         re.compile(r"(?i)(?<![A-Za-z0-9])[A-Z]:[\\/]+Users[\\/]+([^\\/\s\"'`<>*]+)"),
         value_group=1,
-        journal_downgrade=True,
     ),
     Rule(
         "path.posix-home",
@@ -140,7 +142,6 @@ RULES: tuple[Rule, ...] = (
         # 不要求末尾斜杠：`/home/<user>` 这类同样算个人路径。
         re.compile(r"(?<![\w.\-])/(?:home|Users)/([A-Za-z0-9._\-]+)(?=[/\s\"'`<>*]|$)"),
         value_group=1,
-        journal_downgrade=True,
     ),
 )
 
@@ -185,12 +186,24 @@ class ScanResult:
 
 
 ENV_REFERENCE = re.compile(r"^[A-Z][A-Z0-9_]{7,}$")
+ENV_LOOKUP_HINTS = ("environ[", "environ.get(", "getenv(")
 
 
 def is_env_reference(value: str) -> bool:
     """``TOKEN = TUSHARE_TOKEN`` 这类「右边是常量/环境变量名」不是明文密钥。"""
 
     return bool(ENV_REFERENCE.fullmatch(value.strip()))
+
+
+def is_env_lookup(line: str, match: re.Match[str]) -> bool:
+    """``password = os.environ["ASTOCK_PASSWORD"]`` 是代码里的环境变量读取。
+
+    带引号的取值本来是字面量，但 ``os.environ[...]``/``getenv(...)`` 里的名字不是
+    密钥本身，不能因为「带引号 + 全大写」就报 error。
+    """
+
+    prefix = line[: match.start()]
+    return any(hint in prefix for hint in ENV_LOOKUP_HINTS)
 
 
 def is_placeholder(value: str) -> bool:
@@ -242,12 +255,14 @@ def scan_line(line: str, *, rel_path: str) -> list[Finding]:
                 if rule.id.startswith("path."):
                     if is_safe_path_segment(value):
                         continue
-                elif is_placeholder(value) or is_env_reference(value):
+                elif is_placeholder(value) or (rule.env_reference_allowed and is_env_reference(value)):
+                    continue
+                elif is_env_reference(value) and is_env_lookup(line, match):
+                    # 带引号但确实是 os.environ["X"]/getenv("X") 的读取，不是字面量密钥。
                     continue
             elif rule.is_secret and is_placeholder(match.group(0)):
                 # 没有捕获组的密钥规则（sk- 前缀）也要放过文档里的伪密钥。
                 continue
-            severity = "warning" if (rule.journal_downgrade and rel_path.startswith(JOURNAL_PREFIX)) else "error"
             findings.append(
                 Finding(
                     rule_id=rule.id,
@@ -255,7 +270,6 @@ def scan_line(line: str, *, rel_path: str) -> list[Finding]:
                     path=rel_path,
                     line=0,
                     snippet=_snippet(line, match, redact_match=rule.is_secret),
-                    severity=severity,
                 )
             )
     return findings
@@ -356,8 +370,6 @@ def scan_repository(
         findings.extend(scan_text(rel_path, text))
 
     notes: list[str] = []
-    if any(f.path.startswith(JOURNAL_PREFIX) for f in findings):
-        notes.append(".devloop/ 里的个人路径按会话日志降级为 warning；密钥仍按 error 处理")
     pdfs = [path for path in skipped if path.lower().endswith(".pdf")]
     if pdfs:
         notes.append(f"{len(pdfs)} 个 PDF 未做文本提取，需人工确认（示例：{', '.join(pdfs[:3])}）")
