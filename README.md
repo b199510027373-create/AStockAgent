@@ -334,6 +334,31 @@ python -m pytest tests -q -m "not png"
 
 当前覆盖：信号次日成交、资金不足一手、一字涨停不可买、T+1、成本侵蚀、平价数据指标无 `inf`、周线聚合、分钟前复权、前向收益；技术分、事件情感、别名、行业分散、LLM JSON 解析；参数网格、walk-forward、连续持仓、策略实验室、显著性、因子 IC；调度幂等、严格 JSON、ST 5%、行业上限、NW/BH、t 分布、SQLite ledger、PIT 快照；产品图文/PDF/面试文档与事实源一致性。共 1262 个通过 + 3 个跳过（2026-12-01 实测，`pytest tests -q -m "not png"`）。
 
+### Advisor Shell 对象跳转 e2e（真实输入事件）
+
+对象跳转的回归证据不依赖人工点击：`tools/e2e_object_jump.py` 通过 Chrome DevTools Protocol
+发送真实鼠标点击、`Input.insertText` 与 Enter 按键，断言命令面板回车后「研究」工作区激活、
+单股代码框预填目标代码，并把截图与运行清单写入 `deliverables/screenshots/advisor-shell/`。
+
+前置条件：应用已启动；headless Chrome 已开 CDP；`websockets` 随 requirements 安装。
+
+```powershell
+# 终端 1：启动应用（7861 起找空闲端口，看控制台确认实际端口）
+.venv\Scripts\python.exe app.py
+
+# 终端 2：启动 headless Chrome（9222 为 CDP 端口）
+& "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe" `
+    --headless=new --remote-debugging-port=9222 `
+    --user-data-dir="$PWD\.tmp\chrome-e2e" --no-first-run --disable-gpu about:blank
+
+# 终端 3：执行断言（自动探测 7861–7870；也可 --app-url 指定）
+.venv\Scripts\python.exe tools\e2e_object_jump.py
+```
+
+退出码：0 通过、1 脚本异常、2 前置条件不满足、3 断言失败。通过后
+`e2e-object-jump.png` 与 `e2e-object-jump.json` 会刷新，`tests/test_e2e_object_jump.py`
+同时校验这两份证据仍在仓库内，避免回归证据退回临时目录。
+
 ## 已知待办
 
 - 用回填批次先看技术分，再等实盘批次积累 20+ 天，比较“技术分回填”和“完整推荐（技术+事件）”的差异。

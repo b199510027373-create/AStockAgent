@@ -1,0 +1,35 @@
+# Advisor Shell 对象跳转 e2e 证据
+
+本目录是 `tools/e2e_object_jump.py` 的归档输出，供评审与长期回归复跑；它不是手工截图，
+每次复跑都会覆盖，内容与当次真实浏览器状态一致。
+
+| 文件 | 说明 |
+| --- | --- |
+| `e2e-object-jump.png` | 断言通过后的整页截图：顶部命令框显示对象，命令面板提示「在研究区打开该对象」，工作区停在「研究 · 单股」，代码框预填 `600519.SH` |
+| `e2e-object-jump.json` | 运行清单：对象、断言动作、App/CDP 地址、检查时间、预填耗时、跳转前后工作区与代码框状态 |
+
+## 复跑
+
+前置条件：应用已启动（`python app.py`，7861–7870 自动选端口）；headless Chrome 已开 CDP
+（`--headless=new --remote-debugging-port=9222`）；`websockets` 随 requirements 安装。
+
+```powershell
+python tools/e2e_object_jump.py
+# 指定端口/浏览器/对象时：
+python tools/e2e_object_jump.py --app-url http://127.0.0.1:7862 --cdp-url http://127.0.0.1:9222 --object 600519.SH
+```
+
+退出码：0 通过、1 脚本异常、2 前置条件不满足、3 断言失败。失败时会另存
+`.tmp/e2e-object-jump-failure.png` 方便排查，本目录不写入失败证据。
+
+断言方式：在命令面板上派发真实鼠标点击（`Input.dispatchMouseEvent`）→ `Input.insertText`
+写入对象代码 → `Input.dispatchKeyEvent` 发送 Enter → 轮询 DOM，要求
+`.ad-workspace-on == ["ad-workspace-research"]`、研究区单股代码框值等于对象代码、命令框也保留
+该代码。页面内不合成 `KeyboardEvent`。
+
+## 维护
+
+- 脚本或 UI 选择器变化时同步更新 `tools/e2e_object_jump.py` 与 `tests/test_e2e_object_jump.py`，
+  再复跑一次刷新本目录，二者缺一不可。
+- 截图是 1600×1450 的整页长图（命令面板、研究单股表单、右栏证据栏同时可见），用于评审时
+  核对「命令回车 → 研究区激活 + 代码框预填」的因果链；只保留这一张，避免多份过期证据。
