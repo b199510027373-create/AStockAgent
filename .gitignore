@@ -8,7 +8,11 @@ env.env
 cache/
 data/recommendations/
 data/agent/
-data/*.db
+# 完整台账及其备份/WAL/SHM 一律不入库（.db.bak-* 是 prune 前的生产数据副本）
+data/*.db*
+data/*.log
+data/probe.txt
+font_test.docx
 .pytest_cache/
 .ipynb_checkpoints/
 .coverage
