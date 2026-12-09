@@ -366,21 +366,32 @@ def check_citations(cdp: CDP, shots_dir: Path | None) -> str:
                 f"点击 {href} 后 {hash_timeout:.1f}s 内 location.hash 未生效",
             )
         ) from exc
-    card_id = json.dumps(href[1:])
-    if not cdp.eval(f"document.getElementById({card_id}) !== null"):
+    card_id = href[1:]
+    card_text = cdp.eval(
+        "(() => { const el = document.getElementById("
+        f"{json.dumps(card_id)}); return el ? el.innerText : null; "
+        "})()"
+    )
+    if card_text is None:
         raise AssertionError(
             _citation_evidence(
-                _citation_state(cdp), f"锚点 {href} 指向的详情卡 {href[1:]} 不存在"
+                _citation_state(cdp), f"锚点 {href} 指向的详情卡 {card_id} 不存在"
             )
         )
-    text = _body(cdp)
-    if "文件：年报.pdf" not in text:
+    card_text = str(card_text)
+    if "文件：年报.pdf" not in card_text:
         raise AssertionError(
-            _citation_evidence(_citation_state(cdp), "引用详情卡没有显示「文件：年报.pdf」")
+            _citation_evidence(
+                _citation_state(cdp),
+                f"详情卡 {card_id} 没有显示「文件：年报.pdf」，card_text={card_text[-200:]!r}",
+            )
         )
-    if "定位：" not in text:
+    if "定位：" not in card_text:
         raise AssertionError(
-            _citation_evidence(_citation_state(cdp), "引用详情卡没有显示定位信息")
+            _citation_evidence(
+                _citation_state(cdp),
+                f"详情卡 {card_id} 没有显示定位信息，card_text={card_text[-200:]!r}",
+            )
         )
     shot = ""
     if shots_dir is not None:
