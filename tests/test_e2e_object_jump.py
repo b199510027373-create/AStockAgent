@@ -44,7 +44,9 @@ def test_state_problems_reports_workspace_and_prefill_misses():
 
 def test_code_selector_uses_stable_elem_id():
     assert e2e.RESEARCH_CODE_INPUT == "#ad-research-single-code textarea"
-    assert "ad-research-single-code" in e2e._STATE_JS
+    # 断言完整选择器（不是子串）：JS 里少写 ` textarea` 时这里必须失败。
+    assert f"document.querySelector('{e2e.RESEARCH_CODE_INPUT}')" in e2e._STATE_JS
+    assert "__CODE_SELECTOR__" not in e2e._STATE_JS
     app_source = (e2e.REPO_ROOT / "app.py").read_text(encoding="utf-8")
     assert 'elem_id="ad-research-single-code"' in app_source
 
@@ -166,6 +168,22 @@ def test_run_returns_exit_3_and_writes_failure_shot(monkeypatch, tmp_path):
 def test_failure_shot_error_does_not_mask_assertion(monkeypatch, tmp_path):
     def boom(_cdp, _path):
         raise e2e.CDPError("诊断截图失败")
+
+    rc = _run_with_fake_cdp(monkeypatch, tmp_path, boom)
+    assert rc == e2e.EXIT_ASSERTION
+
+
+def test_failure_shot_write_error_does_not_mask_assertion(monkeypatch, tmp_path):
+    def boom(_cdp, _path):
+        raise OSError("磁盘只读")
+
+    rc = _run_with_fake_cdp(monkeypatch, tmp_path, boom)
+    assert rc == e2e.EXIT_ASSERTION
+
+
+def test_failure_shot_decode_error_does_not_mask_assertion(monkeypatch, tmp_path):
+    def boom(_cdp, _path):
+        raise ValueError("Invalid base64-encoded string")
 
     rc = _run_with_fake_cdp(monkeypatch, tmp_path, boom)
     assert rc == e2e.EXIT_ASSERTION

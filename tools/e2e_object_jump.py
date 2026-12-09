@@ -64,9 +64,10 @@ RESEARCH_ROOT = "#ad-workspace-research"
 RESEARCH_CODE_INPUT = "#ad-research-single-code textarea"
 ACTIVE_WORKSPACE = ".ad-workspace-on"
 
-_STATE_JS = """
+# 选择器字面量只保留 RESEARCH_CODE_INPUT 一份，JS 侧从模板插值，避免两处各写一份而漂移。
+_STATE_TEMPLATE = """
 (() => {
-  const code = document.querySelector('#ad-research-single-code textarea');
+  const code = document.querySelector('__CODE_SELECTOR__');
   const commandRoot = document.querySelector('#ad-command-input');
   const command = commandRoot ? commandRoot.querySelector('textarea') : null;
   const hint = document.querySelector('.ad-command-hint');
@@ -81,6 +82,7 @@ _STATE_JS = """
   };
 })()
 """
+_STATE_JS = _STATE_TEMPLATE.replace("__CODE_SELECTOR__", RESEARCH_CODE_INPUT)
 
 _VISIBLE_COMMAND_JS = """
 (() => {
@@ -338,7 +340,8 @@ def _save_failure_shot(cdp: CDP | None) -> None:
     try:
         _capture(cdp, path)
         print(f"[info] 诊断截图：{path}", file=sys.stderr)
-    except (CDPError, AssertionFailed) as exc:
+    # 写盘失败（只读/磁盘满/.tmp 被占用）与 b64 解码失败也不得把 exit 3 掩盖成 exit 1。
+    except (CDPError, AssertionFailed, OSError, ValueError) as exc:
         print(f"[info] 诊断截图失败：{exc}", file=sys.stderr)
 
 
