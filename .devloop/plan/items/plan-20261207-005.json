@@ -46,7 +46,7 @@
     "branch": "feat/plan-20261207-005-decision-room",
     "commit": "63b894d",
     "pr": "https://github.com/b199510027373-create/AStockAgent/pull/92",
-    "ci": "pending — rework commit 63b894d not pushed yet",
+    "ci": "SUCCESS — run 48385449735, test 4m22s, png-export 1m8s",
     "test": [
       "Target: .venv\\Scripts\\python.exe -m pytest tests/test_advisor_decision.py -q -> 45 passed, 1 warning in 4.04s",
       "Full: .venv\\Scripts\\python.exe -m pytest tests -q -> 1564 passed, 3 skipped, 107 warnings, 80 subtests passed in 328.88s",
@@ -57,5 +57,5 @@
     ]
   },
   "createdAt": "2026-12-07T17:02:23.000Z",
-  "updatedAt": "2026-12-09T19:23:48.464Z"
+  "updatedAt": "2026-12-09T19:28:41.660Z"
 }
