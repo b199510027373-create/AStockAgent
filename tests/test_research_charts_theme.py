@@ -233,7 +233,8 @@ def test_theme_probe_wired_into_chart_callbacks(app_module):
     assert "def single(ts_code, view_mode=\"basic\", theme=\"light\")" in APP_SOURCE
     assert "[c, view_mode, theme_probe]" in APP_SOURCE
     assert "[portfolio_in, theme_probe]" in APP_SOURCE
-    assert 'elem_classes=["ad-chart"]' in APP_SOURCE
+    assert 'elem_classes=["ad-chart", "ad-chart-single"]' in APP_SOURCE
+    assert 'elem_classes=["ad-chart", "ad-chart-stats"]' in APP_SOURCE
     js = advisor_js()
     assert "#ad-theme-probe textarea" in js
     assert "MutationObserver" in js
@@ -284,8 +285,8 @@ def test_theme_switch_shows_stale_hint():
     """切换主题后已渲染图表不重绘：容器提示重跑，而不是静默保留旧数据色。
 
     评审 iss-mxgbe8su 的处理口径：.ad-chart-stale 提示 + 用户重跑图表；
-    清除路径必须绑真实渲染元素（体检/统计图表按钮、工作区 Radio label），
-    不能绑不存在的 ``#ad-workspaces button``（评审 iss-mxgcl3ep）。
+    清除路径必须绑真实渲染元素（体检/统计图表按钮），且只清被重绘的图表
+    （评审 iss-mxgcl3ep / iss-mxgeivm7：切工作区不重绘，不清提示）。
     CSS 提示文案由 design.advisor_css 提供，JS 由 shell.advisor_js 挂载/清除。
     """
     from astock.advisor.shell import advisor_js
@@ -293,9 +294,11 @@ def test_theme_switch_shows_stale_hint():
     js = advisor_js()
     assert "ad-chart-stale" in js
     assert "clearChartsStale" in js
-    for selector in ("#ad-run-single", "#ad-run-stats", "#ad-workspaces label"):
-        assert selector in js, f"stale 清除路径未绑定真实元素 {selector}"
+    assert re.search(r"#ad-run-single[^}]*\.ad-chart-single", js), "体检只清单股提示"
+    assert re.search(r"#ad-run-stats[^}]*\.ad-chart-stats", js), "统计图表只清组合提示"
+    assert "#ad-workspaces label" not in js, "切工作区不重绘图表，不应清除提示"
     assert "#ad-workspaces button" not in js, "Radio 无 button 元素，该选择器永不命中"
+    assert re.search(r"const clearChartsStale = \(scope\)", js), "按图表范围清除"
     css = design.advisor_css()
     assert ".ad-chart.ad-chart-stale::after" in css
     assert "主题已切换，请重新运行图表" in css
@@ -306,7 +309,7 @@ def test_theme_switch_shows_stale_hint():
 
 
 def test_stale_hint_clear_targets_render_controls(app_module):
-    """stale 清除选择器必须命中 app 中真实存在的按钮 elem_id（评审 iss-mxgcl3ep）。"""
+    """stale 清除选择器必须命中 app 中真实存在的控件与图表（评审 iss-mxgcl3ep / iss-mxgeivm7）。"""
     import gradio as gr
 
     ids = {
@@ -315,6 +318,15 @@ def test_stale_hint_clear_targets_render_controls(app_module):
         if isinstance(block, gr.Button) and block.elem_id
     }
     assert {"ad-run-single", "ad-run-stats"} <= ids
+    chart_classes = {
+        tuple(block.elem_classes)
+        for block in app_module.app.blocks.values()
+        if isinstance(block, gr.Plot)
+    }
+    assert ("ad-chart", "ad-chart-single") in chart_classes
+    assert ("ad-chart", "ad-chart-stats") in chart_classes
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "切换工作区不会重绘图表，提示保留" in readme, "README 口径需与清除范围一致"
 
 
 def test_p_charts_nav_heatmap_vol_use_tokens(app_module):

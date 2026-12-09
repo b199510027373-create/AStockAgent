@@ -543,7 +543,7 @@ def build_research_tabs():
             view_mode = gr.Radio(["基础视图", "全指标视图"], value="基础视图", label="显示模式")
             b = gr.Button("体检", variant="primary", elem_id="ad-run-single")
             t = gr.Markdown()
-            p = gr.Plot(elem_classes=["ad-chart"])
+            p = gr.Plot(elem_classes=["ad-chart", "ad-chart-single"])
             pat = gr.Markdown(label="📊 图形策略识别")
             b.click(
                 lambda c, m, t: single(c, "basic" if m == "基础视图" else "full", t),
@@ -558,9 +558,9 @@ def build_research_tabs():
             b1 = gr.Button("分析组合", variant="primary")
             b2 = gr.Button("统计图表", elem_id="ad-run-stats")
             o = gr.Markdown()
-            g1 = gr.Plot(elem_classes=["ad-chart"])
-            g2 = gr.Plot(elem_classes=["ad-chart"])
-            g3 = gr.Plot(elem_classes=["ad-chart"])
+            g1 = gr.Plot(elem_classes=["ad-chart", "ad-chart-stats"])
+            g2 = gr.Plot(elem_classes=["ad-chart", "ad-chart-stats"])
+            g3 = gr.Plot(elem_classes=["ad-chart", "ad-chart-stats"])
             b1.click(lambda x: portfolio(x)[0], portfolio_in, o)
             b2.click(lambda x, t: p_charts(portfolio(x)[1], t), [portfolio_in, theme_probe], [g1, g2, g3])
 

@@ -51,7 +51,7 @@ A 股研究助手（本地优先）：Gradio + Tushare + SQLite 台账。把「�
 | [22_research_chart_light.png](deliverables/screenshots/22_research_chart_light.png) | 研究区单股图表（Light）：背景/网格/刻度/图例/数据色统一走 `design.plotly_layout` + `design.plotly_colorway`（ADR-020） |
 | [23_research_chart_dark.png](deliverables/screenshots/23_research_chart_dark.png) | 研究区单股图表（Dark）：图表背景 `#171A1D` 与壳层一致，无白底；K 线实体改用 Dark token（`#6FAF8B`/`#D07A70`，对比度 ≥3:1） |
 
-主题切换（Dark→Light 或反向）后，已渲染图表会显示「主题已切换，请重新运行图表」提示：点击「体检」/「统计图表」或切换工作区时提示自动清除，图表按新主题 token 重绘；页面以目标主题加载时图表直接使用目标 token（ADR-020 §2.5、评审 iss-mxgbe8su / iss-mxgcl3ep）。
+主题切换（Dark→Light 或反向）后，已渲染图表会显示「主题已切换，请重新运行图表」提示：点击「体检」时只清除单股图的提示，点击「统计图表」时只清除组合三图的提示，对应图表按新主题 token 重绘；**切换工作区不会重绘图表，提示保留**。页面以目标主题加载时图表直接使用目标 token（ADR-020 §2.5、评审 iss-mxgbe8su / iss-mxgcl3ep / iss-mxgeivm7）。
 
 命令面板「跳转对象」同样复用 `#ad-theme-probe` 主题探针（`_open_command_object(query, theme)` → `single(target, "basic", theme)`），Dark 壳层下跳转生成的 K 线走 Dark token；该路径由 `tests/test_research_charts_theme.py::test_command_panel_path_carries_theme` 覆盖（评审 iss-mxgbdz92）。
 
