@@ -740,14 +740,28 @@ def test_app_wires_computed_workspaces_into_shell(monkeypatch: pytest.MonkeyPatc
 
 def test_app_module_passes_workspace_markdown_into_shell() -> None:
     tree = ast.parse(Path("app.py").read_text(encoding="utf-8"))
+    blocks = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.With)
+        and any(
+            isinstance(item.context_expr, ast.Call)
+            and getattr(item.context_expr.func, "attr", None) == "Blocks"
+            for item in node.items
+        )
+    ]
+    assert len(blocks) == 1
     calls = [
         node
-        for node in ast.walk(tree)
+        for node in ast.walk(blocks[0])
         if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "build_advisor_shell"
     ]
     assert len(calls) == 1
-    keywords = {keyword.arg for keyword in calls[0].keywords}
-    assert "workspace_markdown" in keywords
+    keyword = next(keyword for keyword in calls[0].keywords if keyword.arg == "workspace_markdown")
+    assert isinstance(keyword.value, ast.Call)
+    assert getattr(keyword.value.func, "id", None) == "_advisor_workspace_markdown"
+    assert keyword.value.args == []
+    assert keyword.value.keywords == []
 
 
 def test_app_adapter_cash_only_book_renders_instead_of_error(monkeypatch: pytest.MonkeyPatch) -> None:
