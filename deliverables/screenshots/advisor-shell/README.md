@@ -22,10 +22,18 @@ python tools/e2e_object_jump.py --app-url http://127.0.0.1:7862 --cdp-url http:/
 退出码：0 通过、1 脚本异常、2 前置条件不满足、3 断言失败。失败时会另存
 `.tmp/e2e-object-jump-failure.png` 方便排查，本目录不写入失败证据。
 
+失败分支可这样自检（未知代码不会触发跳转，命令面板提示「未找到匹配项」）：
+
+```powershell
+python tools/e2e_object_jump.py --object 000000.SZ
+# 期望退出码 3，末行 [FAIL] 列出未通过项，并生成 .tmp/e2e-object-jump-failure.png
+```
+
 断言方式：在命令面板上派发真实鼠标点击（`Input.dispatchMouseEvent`）→ `Input.insertText`
 写入对象代码 → `Input.dispatchKeyEvent` 发送 Enter → 轮询 DOM，要求
-`.ad-workspace-on == ["ad-workspace-research"]`、研究区单股代码框值等于对象代码、命令框也保留
-该代码。页面内不合成 `KeyboardEvent`。
+`.ad-workspace-on == ["ad-workspace-research"]`、研究区单股代码框
+`#ad-research-single-code textarea` 的值等于对象代码、命令框也保留该代码、命令面板提示包含
+「在研究区打开该对象」。页面内不合成 `KeyboardEvent`。
 
 ## 维护
 

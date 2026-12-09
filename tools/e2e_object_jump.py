@@ -61,15 +61,12 @@ EXIT_ASSERTION = 3
 
 COMMAND_INPUT = "#ad-command-input textarea"
 RESEARCH_ROOT = "#ad-workspace-research"
+RESEARCH_CODE_INPUT = "#ad-research-single-code textarea"
 ACTIVE_WORKSPACE = ".ad-workspace-on"
 
 _STATE_JS = """
 (() => {
-  const research = document.querySelector('#ad-workspace-research');
-  const inputs = research
-    ? [...research.querySelectorAll('textarea')].filter((el) => el.getClientRects().length > 0)
-    : [];
-  const code = inputs.length ? inputs[0] : null;
+  const code = document.querySelector('#ad-research-single-code textarea');
   const commandRoot = document.querySelector('#ad-command-input');
   const command = commandRoot ? commandRoot.querySelector('textarea') : null;
   const hint = document.querySelector('.ad-command-hint');
@@ -129,6 +126,9 @@ def state_problems(state: dict[str, Any], expected_object: str) -> list[str]:
         problems.append(f"单股代码框未预填：期望 {expected_object!r}，实际 {state.get('code')!r}")
     if state.get("command") != expected_object:
         problems.append(f"命令面板内容异常：期望 {expected_object!r}，实际 {state.get('command')!r}")
+    hint = state.get("hint")
+    if not isinstance(hint, str) or expected_object not in hint or "在研究区打开该对象" not in hint:
+        problems.append(f"命令面板提示未显示对象跳转：{hint!r}")
     return problems
 
 

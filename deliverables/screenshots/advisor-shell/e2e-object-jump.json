@@ -1,15 +1,15 @@
 {
   "object": "600519.SH",
   "assertion": "命令面板回车 → 研究区激活 + 单股代码框预填（真实鼠标/输入/键盘事件）",
-  "app_url": "http://127.0.0.1:7862",
+  "app_url": "http://127.0.0.1:7861",
   "cdp_url": "http://127.0.0.1:9222",
-  "checked_at": "2026-12-09T05:22:35+08:00",
-  "prefill_elapsed_s": 0.215,
+  "checked_at": "2026-12-09T23:17:23+08:00",
+  "prefill_elapsed_s": 0.694,
   "before": {
     "active": [
       "ad-workspace-today"
     ],
-    "code": null,
+    "code": "",
     "command": "600519.SH",
     "command_focused": true,
     "hint": ""

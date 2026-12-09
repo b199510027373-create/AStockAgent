@@ -357,7 +357,15 @@ python -m pytest tests -q -m "not png"
 
 退出码：0 通过、1 脚本异常、2 前置条件不满足、3 断言失败。通过后
 `e2e-object-jump.png` 与 `e2e-object-jump.json` 会刷新，`tests/test_e2e_object_jump.py`
-同时校验这两份证据仍在仓库内，避免回归证据退回临时目录。
+同时校验这两份证据仍在仓库内，避免回归证据退回临时目录。失败分支用未知对象自检（期望
+退出码 3，并在 `.tmp/e2e-object-jump-failure.png` 留诊断图）：
+
+```powershell
+.venv\Scripts\python.exe tools\e2e_object_jump.py --object 000000.SZ
+```
+
+断言读取稳定的 `#ad-research-single-code textarea`（不依赖研究区首个可见 textarea 的 DOM
+顺序），并额外要求命令面板提示包含「在研究区打开该对象」。
 
 ## 已知待办
 

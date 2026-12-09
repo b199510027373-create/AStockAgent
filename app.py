@@ -403,7 +403,11 @@ def build_research_tabs():
     with gr.Tabs():
         # — 单股
         with gr.Tab("🔍 单股"):
-            c = gr.Textbox(label="代码", placeholder="例如: 600519.SH")
+            c = gr.Textbox(
+                label="代码",
+                placeholder="例如: 600519.SH",
+                elem_id="ad-research-single-code",
+            )
             view_mode = gr.Radio(["基础视图", "全指标视图"], value="基础视图", label="显示模式")
             b = gr.Button("体检", variant="primary")
             t = gr.Markdown()
