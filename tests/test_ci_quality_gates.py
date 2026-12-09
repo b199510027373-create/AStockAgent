@@ -119,10 +119,13 @@ def test_ci_runs_mypy_over_package_entrypoint() -> None:
 
 
 def test_ci_runs_pytest_with_coverage_gate() -> None:
-    """pytest 与 coverage 都要跑，且门槛只在 .coveragerc 里定义一次。"""
+    """pytest 与 coverage 都要跑，且门槛只在 .coveragerc 里定义一次。
+
+    ui（真实浏览器 DOM）由夜间 advisor-dom-e2e job 跑，主 job 必须排除。
+    """
     commands = "\n".join(_run_commands(_test_job()))
 
-    assert 'coverage run -m pytest tests -q -m "not png"' in commands
+    assert 'coverage run -m pytest tests -q -m "not png and not ui"' in commands
     assert "coverage report" in commands
     assert "--fail-under" not in commands, "门槛重复写在 CI 与 .coveragerc 会互相打架"
 

@@ -824,10 +824,23 @@ def advisor_js() -> str:
     两件事：Ctrl+K / ⌘K 聚焦命令面板；按顶栏工作区单选的当前值切换画布可见性
     （六块画布常驻挂载，只切 ``ad-workspace-on`` 类，避免 Gradio 的
     ``visible`` 更新在首次挂载研究区时偶发不生效）。
+
+    可见性同步完全事件驱动，不再有定时器兜底：
+
+    - 用户点击顶栏：捕获阶段 ``change``/``click``（Gradio 改的是 ``checked``
+      property，不会冒泡出可观察的 attribute 变更）；
+    - 树按钮/命令面板跳转：Gradio 回填 ``workspace_switch`` 并重渲染 Context
+      Bar，``MutationObserver`` 以 ``#ad-workspaces`` 与 ``#ad-context-meta``
+      的 DOM 更新作为「回调已落地」的稳定信号；
+    - 首屏：Gradio 在 ``load`` 之后才挂载，观察根节点直到关键节点出现。
+
+    同步本身按帧合并（``requestAnimationFrame``），即使观察目标密集更新也只
+    重算一次类名，不引入轮询延迟。
     """
     return """
 <script>
 (() => {
+  let scheduled = false;
   const syncWorkspaces = () => {
     const box = document.querySelector('#ad-workspaces');
     if (!box) return;
@@ -841,6 +854,16 @@ def advisor_js() -> str:
       }
     });
   };
+  // 一帧内最多同步一次：首屏/流式输出时 MutationObserver 会密集回调。
+  const scheduleSync = () => {
+    if (scheduled) return;
+    scheduled = true;
+    requestAnimationFrame(() => { scheduled = false; syncWorkspaces(); });
+  };
+  const inWorkspaceSwitch = (event) => {
+    const target = event.target;
+    return !!(target && target.closest && target.closest('#ad-workspaces'));
+  };
   document.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
       const root = document.querySelector('#ad-command-input');
@@ -849,12 +872,42 @@ def advisor_js() -> str:
     }
   });
   document.addEventListener('change', (event) => {
-    const target = event.target;
-    if (target && target.closest && target.closest('#ad-workspaces')) syncWorkspaces();
+    if (inWorkspaceSwitch(event)) scheduleSync();
   }, true);
+  document.addEventListener('click', (event) => {
+    if (inWorkspaceSwitch(event)) scheduleSync();
+  }, true);
+
+  // Gradio 组件信号：顶栏单选与 Context Bar 都是回填工作区时必更新的节点。
+  // 注意：input.checked 是 property，程序化回填不会产生 attribute mutation，
+  // 所以 attributeFilter 只保留 class（Gradio 切换 on/off 会改它）。
+  // 程序化切换（命令面板/树按钮）的唯一有效信号是 #ad-context-meta 重渲染：
+  // 新增只 gr.update(value=...) 单选、不重渲染 Context Bar 的回调会静默失效，
+  // 必须同时更新 Context Bar（现有两条回填路径都走 render_context_bar_html）。
+  const observer = new MutationObserver(scheduleSync);
+  const observeGradio = () => {
+    const radios = document.querySelector('#ad-workspaces');
+    const context = document.querySelector('#ad-context-meta');
+    if (radios) {
+      observer.observe(radios, {
+        childList: true, subtree: true, attributes: true,
+        attributeFilter: ['class'],
+      });
+    }
+    if (context) observer.observe(context, { childList: true, subtree: true, characterData: true });
+    return !!(radios && context);
+  };
+  if (!observeGradio()) {
+    const mountObserver = new MutationObserver(() => {
+      if (observeGradio()) {
+        mountObserver.disconnect();
+        syncWorkspaces();
+      }
+    });
+    mountObserver.observe(document.documentElement, { childList: true, subtree: true });
+  }
   document.addEventListener('DOMContentLoaded', syncWorkspaces);
-  new MutationObserver(syncWorkspaces).observe(document.documentElement, { childList: true, subtree: true });
-  setInterval(syncWorkspaces, 250);
+  window.addEventListener('load', () => { observeGradio(); syncWorkspaces(); });
 })();
 </script>
 """
