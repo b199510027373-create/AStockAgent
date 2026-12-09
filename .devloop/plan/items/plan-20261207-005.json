@@ -44,9 +44,9 @@
       "tests/test_advisor_dom.py"
     ],
     "branch": "feat/plan-20261207-005-decision-room",
-    "commit": "4f252ee",
+    "commit": "e89302e",
     "pr": "https://github.com/b199510027373-create/AStockAgent/pull/92",
-    "ci": "PENDING — push 后触发",
+    "ci": "SUCCESS — run 48378046647, test 3m33s, png-export 1m4s（首次 apt 字体安装失败，重跑通过）",
     "test": [
       "Target: .venv\\Scripts\\python.exe -m pytest tests/test_advisor_decision.py -q -> 40 passed",
       "Full: .venv\\Scripts\\python.exe -m pytest tests -q -> 1559 passed, 3 skipped, 80 subtests passed",
@@ -56,5 +56,5 @@
     ]
   },
   "createdAt": "2026-12-07T17:02:23.000Z",
-  "updatedAt": "2026-12-09T18:46:48.771Z"
+  "updatedAt": "2026-12-09T18:52:25.500Z"
 }
