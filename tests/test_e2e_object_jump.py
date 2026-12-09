@@ -42,6 +42,40 @@ def test_state_problems_reports_workspace_and_prefill_misses():
     assert any("命令面板提示" in item for item in problems)
 
 
+def test_evidence_viewport_height_clamps_finite_page_height():
+    assert e2e.evidence_viewport_height(2000) == 2000
+    assert e2e.evidence_viewport_height(1450.9) == 1450
+    assert e2e.evidence_viewport_height(99999) == e2e.EVIDENCE_VIEWPORT_MAX_HEIGHT
+
+
+@pytest.mark.parametrize("value", [None, 0, -1, float("nan"), float("inf"), True, "2648"])
+def test_evidence_viewport_height_rejects_unusable_height(value):
+    # 旧实现会静默回退 1450，正好截出看不到代码框的图；这里必须显式失败。
+    with pytest.raises(ValueError):
+        e2e.evidence_viewport_height(value)
+
+
+def test_visibility_problems_checks_both_inputs_are_inside_viewport():
+    good = {
+        "viewport": 2648,
+        "command": {"top": 20.0, "bottom": 60.0},
+        "code": {"top": 2400.0, "bottom": 2500.0},
+    }
+    assert e2e.visibility_problems(good, 2648) == []
+
+    clipped = {
+        "viewport": 1450,
+        "command": {"top": 20.0, "bottom": 60.0},
+        "code": {"top": 1400.0, "bottom": 1600.0},
+    }
+    problems = e2e.visibility_problems(clipped, 1450)
+    assert len(problems) == 1
+    assert "研究区代码框" in problems[0]
+
+    assert e2e.visibility_problems(None, 2648)
+    assert e2e.visibility_problems({"command": None, "code": None}, 2648)
+
+
 def test_code_selector_uses_stable_elem_id():
     assert e2e.RESEARCH_CODE_INPUT == "#ad-research-single-code textarea"
     # 断言完整选择器（不是子串）：JS 里少写 ` textarea` 时这里必须失败。
@@ -75,12 +109,26 @@ def test_discover_app_url_rejects_unreachable_explicit_url(monkeypatch):
         e2e.discover_app_url("http://127.0.0.1:1")
 
 
+def _png_size(path: Path) -> tuple[int, int]:
+    data = path.read_bytes()
+    assert data.startswith(b"\x89PNG\r\n\x1a\n"), "截图不是 PNG"
+    assert data[12:16] == b"IHDR", "PNG 缺少 IHDR"
+    return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+
+
 def test_committed_screenshot_is_a_real_png():
     png = e2e.DEFAULT_OUT_DIR / "e2e-object-jump.png"
     assert png.is_file(), f"证据截图未归档：{png}"
     data = png.read_bytes()
     assert data.startswith(b"\x89PNG\r\n\x1a\n"), "截图不是 PNG"
     assert len(data) > 10_000, "截图过小，疑似占位文件"
+
+    manifest = json.loads((e2e.DEFAULT_OUT_DIR / "e2e-object-jump.json").read_text(encoding="utf-8"))
+    width, height = _png_size(png)
+    # 不信任清单的自述：PNG 实际尺寸必须与清单一致，且真的高于旧 1450 视口。
+    assert width == e2e.EVIDENCE_VIEWPORT_WIDTH
+    assert height == manifest["viewport"]["height"]
+    assert e2e.EVIDENCE_VIEWPORT_MIN_HEIGHT < height <= e2e.EVIDENCE_VIEWPORT_MAX_HEIGHT
 
 
 def test_committed_manifest_records_the_assertion():
@@ -91,6 +139,8 @@ def test_committed_manifest_records_the_assertion():
     assert manifest["after"]["active"] == ["ad-workspace-research"]
     assert manifest["after"]["code"] == manifest["object"]
     assert manifest["screenshot"] == "e2e-object-jump.png"
+    assert manifest["viewport"]["width"] == e2e.EVIDENCE_VIEWPORT_WIDTH
+    assert e2e.EVIDENCE_VIEWPORT_MIN_HEIGHT <= manifest["viewport"]["height"] <= e2e.EVIDENCE_VIEWPORT_MAX_HEIGHT
     assert manifest["prefill_elapsed_s"] >= 0
 
 
@@ -110,7 +160,7 @@ class _FakeCDP:
         self.sent.append((method, params))
         return {}
 
-    def eval_js(self, expression: str) -> object:
+    def eval_js(self, expression: str, **kwargs: object) -> object:
         if expression == e2e._COMMAND_RECT_JS:
             return {"x": 100.0, "y": 80.0}
         if "activeElement" in expression:
@@ -147,14 +197,119 @@ class _FakeCDP:
         self.closed = True
 
 
-def _run_with_fake_cdp(monkeypatch, tmp_path, capture) -> int:
+class _SuccessCDP(_FakeCDP):
+    """通过路径：页面 2648 高，resize 后 DOM 复核与视口检查都通过。"""
+
+    def __init__(self, url: str) -> None:
+        super().__init__(url)
+        self.page_height: object = 2648
+        self.viewport_height = e2e.EVIDENCE_VIEWPORT_MIN_HEIGHT
+        self.resize_heights: list[int] = []
+
+    def send(self, method: str, params: dict[str, object] | None = None) -> dict[str, object]:
+        if method == "Emulation.setDeviceMetricsOverride" and isinstance(params, dict):
+            self.resize_heights.append(int(params["height"]))
+            self.viewport_height = int(params["height"])
+        return super().send(method, params)
+
+    def eval_js(self, expression: str, **kwargs: object) -> object:
+        if expression == e2e._PAGE_HEIGHT_JS:
+            return self.page_height
+        if expression == e2e._STATE_JS:
+            # 与 wait_for 的 pre-resize 快照区分：清单 after 必须来自 resize 后重读。
+            return {**_passing_state(), "snapshot": "post-resize"}
+        if expression == e2e._VISIBILITY_JS:
+            return {
+                "viewport": self.viewport_height,
+                "command": {"top": 10.0, "bottom": 50.0, "height": 40.0},
+                "code": {"top": 1200.0, "bottom": 1300.0, "height": 100.0},
+            }
+        return super().eval_js(expression, **kwargs)
+
+    def wait_for(self, expression: str, predicate, *, timeout: float) -> object:
+        if expression == e2e._VISIBLE_COMMAND_JS:
+            return True
+        return {**_passing_state(), "snapshot": "pre-resize"}
+
+
+class _UnreadableHeightCDP(_SuccessCDP):
+    def eval_js(self, expression: str, **kwargs: object) -> object:
+        if expression == e2e._PAGE_HEIGHT_JS:
+            return None
+        return super().eval_js(expression, **kwargs)
+
+
+class _HeightExceptionCDP(_SuccessCDP):
+    def eval_js(self, expression: str, **kwargs: object) -> object:
+        if expression == e2e._PAGE_HEIGHT_JS:
+            raise e2e.CDPError("Runtime.evaluate 异常：高度脚本崩溃")
+        return super().eval_js(expression, **kwargs)
+
+
+class _ClippedCodeCDP(_SuccessCDP):
+    def __init__(self, url: str) -> None:
+        super().__init__(url)
+        self.page_height = 1450
+
+    def eval_js(self, expression: str, **kwargs: object) -> object:
+        if expression == e2e._VISIBILITY_JS:
+            return {
+                "viewport": self.viewport_height,
+                "command": {"top": 10.0, "bottom": 50.0, "height": 40.0},
+                "code": {"top": 1500.0, "bottom": 1700.0, "height": 200.0},
+            }
+        return super().eval_js(expression, **kwargs)
+
+
+def _run_with_fake_cdp(monkeypatch, tmp_path, capture, fake_cls=_FakeCDP) -> int:
     _FAKE_INSTANCES.clear()
-    monkeypatch.setattr(e2e, "CDP", _FakeCDP)
+    monkeypatch.setattr(e2e, "CDP", fake_cls)
     monkeypatch.setattr(e2e, "discover_app_url", lambda _url: "http://127.0.0.1:7862")
     monkeypatch.setattr(e2e, "wait_page_target", lambda _url: {"webSocketDebuggerUrl": "ws://fake"})
     monkeypatch.setattr(e2e, "_capture", capture)
     args = e2e.parse_args(["--app-url", "http://127.0.0.1:7862", "--out-dir", str(tmp_path)])
     return e2e.run(args)
+
+
+def test_run_success_records_resized_viewport_and_rechecks_dom(monkeypatch, tmp_path):
+    captured: list[Path] = []
+    rc = _run_with_fake_cdp(
+        monkeypatch, tmp_path, lambda _cdp, path: captured.append(path), _SuccessCDP
+    )
+    assert rc == e2e.EXIT_OK
+    fake = _FAKE_INSTANCES[-1]
+    assert isinstance(fake, _SuccessCDP)
+    manifest = json.loads((tmp_path / "e2e-object-jump.json").read_text(encoding="utf-8"))
+    # 视口必须真的从 1450 撑到页面高度；删掉 resize 或写死 1450 时这三条都会失败。
+    assert fake.resize_heights == [e2e.EVIDENCE_VIEWPORT_MIN_HEIGHT, 2648]
+    assert fake.viewport_height == 2648
+    assert manifest["viewport"] == {"width": e2e.EVIDENCE_VIEWPORT_WIDTH, "height": 2648}
+    # 清单里的 after 必须来自 resize 后的重读，而不是 resize 前的 wait_for 快照。
+    assert manifest["after"]["snapshot"] == "post-resize"
+    assert captured and captured[0].name == "e2e-object-jump.png"
+
+
+def test_run_returns_exit_3_when_page_height_is_unreadable(monkeypatch, tmp_path):
+    rc = _run_with_fake_cdp(monkeypatch, tmp_path, lambda _cdp, _path: None, _UnreadableHeightCDP)
+    assert rc == e2e.EXIT_ASSERTION
+    assert not (tmp_path / "e2e-object-jump.json").exists()
+
+
+def test_run_returns_exit_3_when_height_script_raises(monkeypatch, tmp_path):
+    rc = _run_with_fake_cdp(monkeypatch, tmp_path, lambda _cdp, _path: None, _HeightExceptionCDP)
+    assert rc == e2e.EXIT_ASSERTION
+    assert not (tmp_path / "e2e-object-jump.json").exists()
+
+
+def test_run_returns_exit_3_when_code_box_is_outside_viewport(monkeypatch, tmp_path):
+    rc = _run_with_fake_cdp(monkeypatch, tmp_path, lambda _cdp, _path: None, _ClippedCodeCDP)
+    assert rc == e2e.EXIT_ASSERTION
+    assert not (tmp_path / "e2e-object-jump.json").exists()
+
+
+def test_visibility_js_uses_the_stable_code_selector():
+    assert f"document.querySelector('{e2e.RESEARCH_CODE_INPUT}')" in e2e._VISIBILITY_JS
+    assert "__CODE_SELECTOR__" not in e2e._VISIBILITY_JS
 
 
 def test_run_returns_exit_3_and_writes_failure_shot(monkeypatch, tmp_path):
