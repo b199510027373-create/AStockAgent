@@ -16,6 +16,7 @@ from astock.advisor.shell import (
     DISCLAIMER,
     LEGACY_TAB_LABELS,
     LEGACY_TABS,
+    LEGACY_WORKSPACE,
     MODES,
     WORKSPACE_IDS,
     WORKSPACES,
@@ -86,6 +87,44 @@ def test_workspace_visibility_is_exclusive():
     assert workspace_visibility("🔍 单股")["research"] is True
 
 
+def test_legacy_redirect_switch_changes_real_navigation(monkeypatch):
+    """ASTOCK_LEGACY_REDIRECT=0 必须真的改变工作区/命令跳转，而不只是模型层参数。"""
+    monkeypatch.setenv("ASTOCK_LEGACY_REDIRECT", "0")
+    assert normalize_workspace("回测") == LEGACY_WORKSPACE
+    assert state_for_workspace("回测").workspace == LEGACY_WORKSPACE
+    assert workspace_visibility("回测")[LEGACY_WORKSPACE] is True
+    assert handle_command("回测")[0] == LEGACY_WORKSPACE
+    assert handle_command("组合(研究)")[0] == LEGACY_WORKSPACE
+
+    monkeypatch.delenv("ASTOCK_LEGACY_REDIRECT")
+    assert normalize_workspace("回测") == "research"
+    assert handle_command("回测")[0] == "research"
+    assert handle_command("组合(研究)")[0] == "research"
+
+
+def test_gradio_shell_mounts_legacy_workspace_only_in_rollback_mode(monkeypatch):
+    gr = pytest.importorskip("gradio")
+    from astock.advisor.shell import build_advisor_shell
+
+    monkeypatch.setenv("ASTOCK_LEGACY_REDIRECT", "0")
+    with gr.Blocks() as demo:
+        shell = build_advisor_shell(
+            research_builder=lambda: gr.Markdown("legacy tabs", elem_id="legacy-tabs"),
+            objects=[("600519.SH", "贵州茅台")],
+        )
+
+    assert LEGACY_WORKSPACE in shell.workspace_columns
+    object_command = next(command for command in shell.catalog if command.kind == "object")
+    assert object_command.workspace == LEGACY_WORKSPACE
+    assert shell.workspace_columns[LEGACY_WORKSPACE].elem_id == f"ad-workspace-{LEGACY_WORKSPACE}"
+    assert any(value == LEGACY_WORKSPACE for _, value in shell.workspace_switch.choices)
+    assert shell.research_banner.elem_id == "legacy-tabs"
+    config = demo.get_config_file()
+    elem_ids = {component.get("props", {}).get("elem_id") for component in config["components"]}
+    assert "ad-workspace-legacy" in elem_ids
+    assert "legacy-tabs" in elem_ids
+
+
 # ---------------------------------------------------------------------------
 # Context Bar
 # ---------------------------------------------------------------------------
@@ -142,6 +181,18 @@ def test_decision_workspace_always_offers_do_nothing_option():
     assert "什么都不做" in html
     assert "Red Team" in html
     assert "认错条件" in html
+
+
+def test_workspace_html_resolves_legacy_alias_in_rollback_mode(monkeypatch):
+    """回退模式下旧别名必须先 normalize 再查表，不能 KeyError（iss-mxgbhquj）。"""
+    monkeypatch.setenv("ASTOCK_LEGACY_REDIRECT", "0")
+    legacy_html = workspace_html(LEGACY_WORKSPACE)
+    assert workspace_html("回测") == legacy_html
+    assert workspace_html("组合(研究)") == legacy_html
+
+    monkeypatch.delenv("ASTOCK_LEGACY_REDIRECT")
+    assert workspace_html("回测") == workspace_html("research")
+    assert workspace_html(LEGACY_WORKSPACE) == legacy_html
 
 
 def test_evidence_rail_lists_source_caliber_and_counter_evidence():
@@ -220,6 +271,20 @@ def test_resolve_object_target_only_consumes_object_hits():
     assert resolve_object_target("600519.SH", catalog) == "600519.SH"
     assert resolve_object_target("决策", catalog) is None
     assert resolve_object_target("zzz", catalog) is None
+
+
+def test_legacy_mode_object_commands_target_legacy_workspace():
+    """回退模式输入代码必须落到旧版 Tab 所在工作区，不能停在只有提示的 Research（iss-mxgbhtuj）。"""
+    catalog = build_command_catalog(
+        objects=[("600519.SH", "贵州茅台")],
+        legacy_mode=True,
+    )
+    workspace, target, _html = handle_command("600519", catalog)
+    assert workspace == LEGACY_WORKSPACE
+    assert target == "600519.SH"
+
+    default_catalog = build_command_catalog(objects=[("600519.SH", "贵州茅台")])
+    assert handle_command("600519", default_catalog)[0] == "research"
 
 
 def test_search_prefers_exact_label_and_is_stable():
@@ -310,6 +375,13 @@ def test_gradio_shell_wires_six_workspaces_into_one_exclusive_view():
     script = advisor_js()
     assert "ctrlKey" in script
     assert "ad-workspace-on" in script
+    # 可见性同步是事件驱动的：不允许再出现 250ms setInterval 轮询兜底。
+    assert "setInterval" not in script
+    assert "MutationObserver" in script
+    assert "#ad-context-meta" in script
+    # checked/aria-checked 是 property，程序化回填不会产生 attribute mutation；
+    # 写进 attributeFilter 只会制造「已监视单选回填」的错觉。
+    assert "attributeFilter: ['checked'" not in script
     # 组件树里 6 个工作区列 + 证据栏 + 上下文栏都存在
     config = demo.get_config_file()
     elem_ids = {

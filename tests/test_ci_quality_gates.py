@@ -46,7 +46,7 @@ MYPY_UI_WHITELIST = {
         "recommend_ui",
     )
 }
-# astock 下共 62 个 .py，排除上述 9 个 → 53 个受检 + app.py = mypy 的 54 个文件。
+# astock 下共 63 个 .py，排除上述 9 个 → 54 个受检 + app.py = mypy 的 55 个文件。
 # plan-20261107-006 新增 astock/agent/tools/market_tools.py（非 UI，必须受 mypy 检查）。
 # plan-20261107-007 新增 astock/agent/chat.py 与 astock/agent_chat_ui.py：都不在 UI
 # 白名单里，因此同样受 mypy 检查（UI 白名单只豁免历史 Gradio 模块）。
@@ -56,9 +56,10 @@ MYPY_UI_WHITELIST = {
 # plan-20261207-001 新增 astock/advisor/{__init__,design,shell}.py（ADR-019/020 壳层，
 # 非 UI 白名单，必须受 mypy 检查：shell.py 是纯装配层，design.py 是 token 表）。
 # plan-20261207-002 新增 astock/advisor/model.py、astock/advisor/ips.py（非 UI，受检）；
-# 两条分支合并后 advisor 共 5 个 .py，均在白名单外。
+# 四条分支合并后 advisor 共 8 个 .py，均在白名单外。
 # plan-20261207-003 新增 astock/advisor/today.py、astock/advisor/portfolio.py（驾驶舱，非 UI，受检）。
-EXPECTED_CHECKED_MODULES = 53
+# plan-20261207-004 新增 astock/advisor/research.py（研究能力收拢模型层，非 UI，受检）。
+EXPECTED_CHECKED_MODULES = 54
 
 
 def _ci() -> dict[str, Any]:
@@ -120,10 +121,13 @@ def test_ci_runs_mypy_over_package_entrypoint() -> None:
 
 
 def test_ci_runs_pytest_with_coverage_gate() -> None:
-    """pytest 与 coverage 都要跑，且门槛只在 .coveragerc 里定义一次。"""
+    """pytest 与 coverage 都要跑，且门槛只在 .coveragerc 里定义一次。
+
+    ui（真实浏览器 DOM）由夜间 advisor-dom-e2e job 跑，主 job 必须排除。
+    """
     commands = "\n".join(_run_commands(_test_job()))
 
-    assert 'coverage run -m pytest tests -q -m "not png"' in commands
+    assert 'coverage run -m pytest tests -q -m "not png and not ui"' in commands
     assert "coverage report" in commands
     assert "--fail-under" not in commands, "门槛重复写在 CI 与 .coveragerc 会互相打架"
 

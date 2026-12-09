@@ -41,6 +41,16 @@ WORKSPACES: tuple[Workspace, ...] = (
 WORKSPACE_IDS: tuple[str, ...] = tuple(ws.id for ws in WORKSPACES)
 WORKSPACE_BY_ID: dict[str, Workspace] = {ws.id: ws for ws in WORKSPACES}
 
+#: 回退模式专用工作区：不进入 6 个常驻工作区，只在 ASTOCK_LEGACY_REDIRECT=0 时挂载。
+LEGACY_WORKSPACE = "legacy"
+_LEGACY_WORKSPACE = Workspace(
+    LEGACY_WORKSPACE,
+    "旧版 Tab",
+    "回退模式：旧 13 Tab 原样入口",
+    "分析",
+    "旧",
+)
+
 MODES: tuple[str, ...] = ("观察", "分析", "决策", "复盘")
 MODE_HINTS: dict[str, str] = {
     "观察": "只看状态与变化，不急着下结论",
@@ -76,43 +86,71 @@ LEGACY_ROUTES: dict[str, str] = {
     **dict.fromkeys(LEGACY_TAB_LABELS, "research"),
     **{label.replace("🔍 ", "").replace("📊 ", "").replace("📰 ", "").replace("🎯 ", "").replace("📋 ", "").replace("💬 ", "").replace("📈 ", "").replace("🧪 ", ""): "research" for label in LEGACY_TAB_LABELS},
     **{key: "research" for _, key in LEGACY_TABS},
+    "组合(研究)": "research",
+    "组合（研究）": "research",
     "旧版": "research",
     "legacy": "research",
 }
 
 
+def _legacy_tab_aliases() -> dict[str, tuple[str, str]]:
+    """旧 Tab 的单一别名表：标签、去 emoji、key、无空格写法。"""
+    aliases: dict[str, tuple[str, str]] = {}
+    for legacy_label, key in LEGACY_TABS:
+        clean_label = legacy_label.split(" ", 1)[1]
+        for candidate in (
+            legacy_label,
+            clean_label,
+            key,
+            legacy_label.replace(" ", ""),
+            clean_label.replace(" ", ""),
+        ):
+            alias = candidate.strip().casefold()
+            if alias:
+                aliases[alias] = (legacy_label, key)
+    # 「组合」同时是 Portfolio 工作区标题；用显式后缀保留旧 Tab 入口（评审 iss-mxg9o244）。
+    aliases["组合(研究)"] = ("📊 组合", "portfolio")
+    aliases["组合（研究）"] = ("📊 组合", "portfolio")
+    return aliases
+
+
+_LEGACY_TAB_ALIASES = _legacy_tab_aliases()
+
+
 def get_workspace(workspace_id: str) -> Workspace:
     """按 id 取工作区；未知 id 回落到「今日」。"""
+    if workspace_id == LEGACY_WORKSPACE:
+        return _LEGACY_WORKSPACE
     return WORKSPACE_BY_ID.get(workspace_id, WORKSPACE_BY_ID[DEFAULT_WORKSPACE])
 
 
 def normalize_workspace(value: str | None) -> str:
-    """把 id / 中文名 / 旧 Tab 标签统一成工作区 id。"""
+    """把 id / 中文名 / 旧 Tab 标签统一成工作区 id。
+
+    旧路由由 ``astock.advisor.research.resolve_route`` 统一解析；默认深链到
+    Research，``ASTOCK_LEGACY_REDIRECT=0`` 时返回 ``legacy`` 回退工作区。
+    """
     if not value:
         return DEFAULT_WORKSPACE
-    text = value.strip()
-    for ws in WORKSPACES:
-        if text == ws.id or text == ws.title:
-            return ws.id
-    if text in LEGACY_ROUTES:
-        return LEGACY_ROUTES[text]
-    return DEFAULT_WORKSPACE
+    from astock.advisor.research import resolve_route
+
+    return resolve_route(value).workspace
 
 
 def resolve_legacy_tab(value: str) -> tuple[str, str] | None:
-    """旧 Tab 标签/英文 key → （标签, 工具 key）；未知返回 None。"""
-    text = value.strip()
-    if text in LEGACY_TOOL_BY_LABEL:
-        return text, LEGACY_TOOL_BY_LABEL[text]
-    if text in LEGACY_TOOL_BY_KEY:
-        return LEGACY_TOOL_BY_KEY[text], text
-    return None
+    """旧 Tab 标签/去 emoji 名称/英文 key →（标签, 工具 key）；未知返回 None。"""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    return _LEGACY_TAB_ALIASES.get(text.casefold())
 
 
 def workspace_visibility(active: str) -> dict[str, bool]:
-    """同一时刻只有一个工作区可见；返回 6 个工作区的 visible 映射。"""
+    """同一时刻只有一个工作区可见；含回退工作区的 visible 映射。"""
     active_id = normalize_workspace(active)
-    return {ws.id: ws.id == active_id for ws in WORKSPACES}
+    visibility = {ws.id: ws.id == active_id for ws in WORKSPACES}
+    visibility[LEGACY_WORKSPACE] = active_id == LEGACY_WORKSPACE
+    return visibility
 
 
 # ---------------------------------------------------------------------------
@@ -294,6 +332,16 @@ _RESEARCH_INTRO_HTML = (
     + '<div class="ad-mt"></div>'
 )
 
+_LEGACY_HTML = (
+    _page_head("旧版 Tab", "回退模式：旧 13 Tab 原样保留，不经过 Research 重定向。", "分析")
+    + _card(
+        "旧版入口",
+        '<p class="ad-card-note">当前设置 <code>ASTOCK_LEGACY_REDIRECT=0</code>，旧入口直接进入此工作区；'
+        "13 个 Tab 的能力没有删除。移除该环境变量并重启即可回到 Research 统一入口。</p>",
+    )
+    + '<div class="ad-mt"></div>'
+)
+
 _DECISION_HTML = (
     _page_head("决策", "3–5 个方案（含「什么都不做」）、证据/概率/成本、Red Team，最后由你确认。", "决策")
     + _card(
@@ -369,7 +417,12 @@ _WORKSPACE_HTML: dict[str, str] = {
 
 def workspace_html(workspace_id: str) -> str:
     """工作区画布骨架（研究区只留说明，真正的 13 Tab 由 Gradio 组件挂入）。"""
-    return _WORKSPACE_HTML[normalize_workspace(workspace_id)]
+    if workspace_id == LEGACY_WORKSPACE:
+        return _LEGACY_HTML
+    normalized = normalize_workspace(workspace_id)
+    if normalized == LEGACY_WORKSPACE:
+        return _LEGACY_HTML
+    return _WORKSPACE_HTML[normalized]
 
 
 # ---------------------------------------------------------------------------
@@ -470,8 +523,14 @@ COMMAND_KIND_LABELS: dict[str, str] = {
 def build_command_catalog(
     objects: Iterable[tuple[str, str]] = (),
     decisions: Iterable[tuple[str, str]] = (),
+    *,
+    legacy_mode: bool = False,
 ) -> tuple[Command, ...]:
-    """工作区 + 对象 + 最近决策的统一命令表。"""
+    """工作区 + 对象 + 最近决策的统一命令表。
+
+    ``legacy_mode`` 为真时对象命令落到旧版 Tab 工作区，避免回退模式跳到只有
+    提示的 Research 列（评审 iss-mxgbhtuj）。
+    """
     commands: list[Command] = []
     for ws in WORKSPACES:
         commands.append(
@@ -492,9 +551,9 @@ def build_command_catalog(
                 id=f"obj:{code}",
                 label=text or code,
                 kind="object",
-                workspace="research",
+                workspace=LEGACY_WORKSPACE if legacy_mode else "research",
                 target=code,
-                hint="在研究区打开该对象",
+                hint="在旧版 Tab 打开该对象" if legacy_mode else "在研究区打开该对象",
                 keywords=(code, name),
             )
         )
@@ -569,6 +628,14 @@ def search_commands(
     return [command for _, _, command in hits[:limit]]
 
 
+def _legacy_command_route(text: str):
+    """命令面板优先识别旧 13 Tab：默认回 Research，开关关闭时回 legacy 工作区。"""
+    from astock.advisor.research import resolve_route
+
+    decision = resolve_route(text)
+    return decision if decision.legacy else None
+
+
 def handle_command(
     query: str | None,
     catalog: Sequence[Command] = DEFAULT_CATALOG,
@@ -576,13 +643,22 @@ def handle_command(
     """命令面板：返回（要跳转的工作区 id 或 None, 对象 target 或 None, 结果 HTML）。
 
     ``target`` 只在命中 ``kind="object"`` 时返回具体代码，供 app.py 预填单股输入框；
-    工作区/决策命令只跳转，不返回 target。
+    工作区/决策命令只跳转，不返回 target。旧 13 Tab 名称先走统一路由解析。
     """
     text = (query or "").strip()
     if not text:
         return None, None, (
             '<div class="ad-command-result">输入对象代码、工作区名（今日/组合/研究/决策/记忆/报告）'
             "或「最近决策」；回车跳转。</div>"
+        )
+    legacy = _legacy_command_route(text)
+    if legacy is not None:
+        kind = "回退入口" if legacy.workspace == LEGACY_WORKSPACE else "旧入口"
+        return legacy.workspace, None, (
+            '<div class="ad-command-result"><div class="ad-command-hit">'
+            f"<span>{_e(legacy.reason)}</span>"
+            f'<span class="ad-command-kind">{kind}</span>'
+            "</div></div>"
         )
     hits = search_commands(text, catalog)
     if not hits:
@@ -662,7 +738,10 @@ def build_advisor_shell(
 
     markdown_by_workspace = dict(workspace_markdown or {})
 
-    catalog = build_command_catalog(objects, decisions)
+    from astock.advisor.research import legacy_redirect_enabled
+
+    legacy_mode = not legacy_redirect_enabled()
+    catalog = build_command_catalog(objects, decisions, legacy_mode=legacy_mode)
     base = ContextState(
         workspace=DEFAULT_WORKSPACE,
         mode=get_workspace(DEFAULT_WORKSPACE).mode,
@@ -679,8 +758,11 @@ def build_advisor_shell(
             with gr.Column(scale=3, min_width=200):
                 gr.HTML(render_brand_html())
                 context_html = gr.HTML(render_context_bar_html(base), elem_id="ad-context-meta")
+            workspace_choices = [(ws.title, ws.id) for ws in WORKSPACES]
+            if legacy_mode:
+                workspace_choices.append(("旧版 Tab", LEGACY_WORKSPACE))
             workspace_switch = gr.Radio(
-                choices=[(ws.title, ws.id) for ws in WORKSPACES],
+                choices=workspace_choices,
                 value=base.workspace,
                 show_label=False,
                 container=False,
@@ -722,6 +804,15 @@ def build_advisor_shell(
                             elem_id=f"ad-tree-{workspace.id}",
                         )
                         tree_buttons.append((workspace.id, button))
+                if legacy_mode:
+                    gr.HTML('<div class="ad-group-title">回退</div>')
+                    legacy_button = gr.Button(
+                        "旧版 Tab",
+                        size="sm",
+                        elem_classes=["ad-tree-link"],
+                        elem_id=f"ad-tree-{LEGACY_WORKSPACE}",
+                    )
+                    tree_buttons.append((LEGACY_WORKSPACE, legacy_button))
 
             with gr.Column(scale=8, elem_classes=["ad-canvas"]):
                 columns: dict[str, Any] = {}
@@ -742,8 +833,25 @@ def build_advisor_shell(
                         else:
                             gr.HTML(workspace_html(workspace.id))
                         if workspace.id == "research":
-                            research_banner = research_builder()
+                            if legacy_mode:
+                                gr.HTML(
+                                    '<div class="ad-card ad-mt"><p class="ad-card-note">'
+                                    "回退模式已开启：旧 13 Tab 挂在「旧版 Tab」工作区；"
+                                    "移除 <code>ASTOCK_LEGACY_REDIRECT=0</code> 并重启可回到 Research 统一入口。"
+                                    "</p></div>"
+                                )
+                            else:
+                                research_banner = research_builder()
                         columns[workspace.id] = column
+
+                if legacy_mode:
+                    with gr.Column(
+                        elem_id=f"ad-workspace-{LEGACY_WORKSPACE}",
+                        elem_classes=["ad-workspace"],
+                    ) as legacy_column:
+                        gr.HTML(workspace_html(LEGACY_WORKSPACE))
+                        research_banner = research_builder()
+                    columns[LEGACY_WORKSPACE] = legacy_column
 
             with gr.Column(scale=2, min_width=220, elem_classes=["ad-rail"]):
                 evidence_html = gr.HTML(render_evidence_html(base.workspace, base), elem_id="ad-evidence")
@@ -837,10 +945,23 @@ def advisor_js() -> str:
     两件事：Ctrl+K / ⌘K 聚焦命令面板；按顶栏工作区单选的当前值切换画布可见性
     （六块画布常驻挂载，只切 ``ad-workspace-on`` 类，避免 Gradio 的
     ``visible`` 更新在首次挂载研究区时偶发不生效）。
+
+    可见性同步完全事件驱动，不再有定时器兜底：
+
+    - 用户点击顶栏：捕获阶段 ``change``/``click``（Gradio 改的是 ``checked``
+      property，不会冒泡出可观察的 attribute 变更）；
+    - 树按钮/命令面板跳转：Gradio 回填 ``workspace_switch`` 并重渲染 Context
+      Bar，``MutationObserver`` 以 ``#ad-workspaces`` 与 ``#ad-context-meta``
+      的 DOM 更新作为「回调已落地」的稳定信号；
+    - 首屏：Gradio 在 ``load`` 之后才挂载，观察根节点直到关键节点出现。
+
+    同步本身按帧合并（``requestAnimationFrame``），即使观察目标密集更新也只
+    重算一次类名，不引入轮询延迟。
     """
     return """
 <script>
 (() => {
+  let scheduled = false;
   const syncWorkspaces = () => {
     const box = document.querySelector('#ad-workspaces');
     if (!box) return;
@@ -854,6 +975,16 @@ def advisor_js() -> str:
       }
     });
   };
+  // 一帧内最多同步一次：首屏/流式输出时 MutationObserver 会密集回调。
+  const scheduleSync = () => {
+    if (scheduled) return;
+    scheduled = true;
+    requestAnimationFrame(() => { scheduled = false; syncWorkspaces(); });
+  };
+  const inWorkspaceSwitch = (event) => {
+    const target = event.target;
+    return !!(target && target.closest && target.closest('#ad-workspaces'));
+  };
   document.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
       const root = document.querySelector('#ad-command-input');
@@ -862,12 +993,42 @@ def advisor_js() -> str:
     }
   });
   document.addEventListener('change', (event) => {
-    const target = event.target;
-    if (target && target.closest && target.closest('#ad-workspaces')) syncWorkspaces();
+    if (inWorkspaceSwitch(event)) scheduleSync();
   }, true);
+  document.addEventListener('click', (event) => {
+    if (inWorkspaceSwitch(event)) scheduleSync();
+  }, true);
+
+  // Gradio 组件信号：顶栏单选与 Context Bar 都是回填工作区时必更新的节点。
+  // 注意：input.checked 是 property，程序化回填不会产生 attribute mutation，
+  // 所以 attributeFilter 只保留 class（Gradio 切换 on/off 会改它）。
+  // 程序化切换（命令面板/树按钮）的唯一有效信号是 #ad-context-meta 重渲染：
+  // 新增只 gr.update(value=...) 单选、不重渲染 Context Bar 的回调会静默失效，
+  // 必须同时更新 Context Bar（现有两条回填路径都走 render_context_bar_html）。
+  const observer = new MutationObserver(scheduleSync);
+  const observeGradio = () => {
+    const radios = document.querySelector('#ad-workspaces');
+    const context = document.querySelector('#ad-context-meta');
+    if (radios) {
+      observer.observe(radios, {
+        childList: true, subtree: true, attributes: true,
+        attributeFilter: ['class'],
+      });
+    }
+    if (context) observer.observe(context, { childList: true, subtree: true, characterData: true });
+    return !!(radios && context);
+  };
+  if (!observeGradio()) {
+    const mountObserver = new MutationObserver(() => {
+      if (observeGradio()) {
+        mountObserver.disconnect();
+        syncWorkspaces();
+      }
+    });
+    mountObserver.observe(document.documentElement, { childList: true, subtree: true });
+  }
   document.addEventListener('DOMContentLoaded', syncWorkspaces);
-  new MutationObserver(syncWorkspaces).observe(document.documentElement, { childList: true, subtree: true });
-  setInterval(syncWorkspaces, 250);
+  window.addEventListener('load', () => { observeGradio(); syncWorkspaces(); });
 })();
 </script>
 """
@@ -882,6 +1043,7 @@ __all__ = [
     "LEGACY_ROUTES",
     "LEGACY_TABS",
     "LEGACY_TAB_LABELS",
+    "LEGACY_WORKSPACE",
     "MODES",
     "MODE_HINTS",
     "WORKSPACES",
