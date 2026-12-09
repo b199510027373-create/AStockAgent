@@ -52,6 +52,23 @@ class AdvisorPage:
             "document.querySelectorAll('.ad-workspace-on').length === 1",
             timeout=30,
         )
+        self.wait_settled()
+
+    def wait_settled(self, *, timeout: float = 30.0) -> None:
+        """等首屏 Gradio 队列/遮罩结束，避免单次点击被 loading 层吃掉。
+
+        探针确认首屏加载时会出现 ``.eta-bar`` / ``.progress-text`` 进度遮罩
+        （Gradio 6 的 queue 状态），它可能在「6 个单选已挂载」之后才出现，
+        所以不能只等元素挂载。这里同时要求遮罩消失并留一帧余量。
+        """
+        self.cdp.wait_for(
+            "document.querySelectorAll('#ad-workspaces input').length === 6"
+            " && document.querySelectorAll('.ad-workspace-on').length === 1"
+            " && !document.querySelector('.eta-bar')"
+            " && !document.querySelector('.progress-text')",
+            timeout=timeout,
+        )
+        time.sleep(0.2)
 
     def click(self, expression: str) -> None:
         """expression 返回目标元素（会先滚动到视口中央再取坐标）。
@@ -80,21 +97,16 @@ class AdvisorPage:
                 clickCount=1,
             )
 
-    def click_until(self, expression: str, condition: str, *, attempts: int = 6) -> None:
-        """真实鼠标点击并等待 condition；首屏回调未结束时点击可能被遮罩吃掉，重试即可。"""
-        for _ in range(attempts):
-            self.click(expression)
-            try:
-                self.cdp.wait_for(condition, timeout=4)
-                return
-            except TimeoutError:
-                time.sleep(0.5)
-        checked = self.cdp.eval(
-            "[...document.querySelectorAll('#ad-workspaces input:checked')].map((i) => i.value)"
-        )
-        raise AssertionError(
-            f"点击 {expression} 后条件未满足: {condition}; 当前 checked={checked!r}"
-        )
+    def click_and_wait(self, expression: str, condition: str, *, timeout: float = 20.0) -> None:
+        """等首屏稳定后只点一次，再长等待 condition；不重试点击本身。
+
+        旧实现会「点一下→等 4 秒」循环 6 次：条件慢于 4 秒时会重复触发
+        change 回调，也分不清「没点到」与「状态没到」。现在遮罩由
+        :meth:`wait_settled` 负责，点击只发一次，条件给足 20 秒。
+        """
+        self.wait_settled()
+        self.click(expression)
+        self.cdp.wait_for(condition, timeout=timeout)
 
     def press_enter(self) -> None:
         for event in (
@@ -206,7 +218,7 @@ def test_decision_click_switches_only_decision_canvas(advisor_page: AdvisorPage)
     ]
     assert _active_workspaces(page.cdp) == ["ad-workspace-today"]
 
-    page.click_until(
+    page.click_and_wait(
         "[...document.querySelectorAll('#ad-workspaces label')]"
         ".find((label) => label.textContent.includes('决策'))",
         "document.querySelector('#ad-workspace-decision').classList.contains('ad-workspace-on')",
@@ -228,10 +240,11 @@ def test_command_enter_prefills_single_code_and_opens_research(advisor_page: Adv
         "(document.querySelector('#ad-command-input textarea')"
         " || document.querySelector('#ad-command-input input'))"
     )
+    page.cdp.wait_for("!!document.querySelector('#ad-context-meta')", timeout=30)
     context_before = page.cdp.eval(
         "document.querySelector('#ad-context-meta').innerHTML"
     )
-    page.click_until(command_input, "document.activeElement === " + command_input)
+    page.click_and_wait(command_input, "document.activeElement === " + command_input)
     page.cdp.call("Input.insertText", text="600519.SH")
     page.press_enter()
 

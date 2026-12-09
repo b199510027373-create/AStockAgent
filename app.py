@@ -39,6 +39,15 @@ from astock.advisor import (
     resolve_object_target,
 )
 from astock.advisor.design import rgba
+from astock.advisor.research import (
+    CAPABILITIES,
+    RESEARCH_LENSES,
+    InstrumentDrawer,
+    ResearchBoard,
+    ResearchCard,
+    current_code_version,
+    render_research_landing_html,
+)
 
 # >>>>>>>>>>>> 配置区 <<<<<<<<<<<<<
 TUSHARE_TOKEN = os.getenv("TUSHARE_TOKEN", "")
@@ -479,14 +488,44 @@ def _chat_page_context(question, p_text=""):
 # ====== 11. UI（ADR-019 Advisor Shell：6 工作区；旧 13 Tab 全部保留在研究区） ======
 
 _RESEARCH_SINGLE: dict[str, object] = {}
+_RESEARCH_LANDING: dict[str, object] = {}
 _SHELL: dict[str, object] = {}
+
+
+def _build_research_landing() -> str:
+    """研究区首屏：标的抽屉 + 13 能力导航 + 一张明确的占位研究卡片。
+
+    占位卡片不是投资结论，只证明 ResearchCard 的必填来源信息已接入真实渲染路径。
+    """
+    codes = list(load_stocks())
+    code = codes[0] if codes else "全市场"
+    drawer = InstrumentDrawer(
+        code=code,
+        name="",
+        kind="股票" if codes else "市场",
+        data_as_of=_data_as_of_label(),
+    )
+    card = ResearchCard(
+        title="研究入口已装配",
+        conclusion="从标的抽屉或 13 项能力进入具体研究；尚未运行研究时不做任何判断。",
+        instrument=code,
+        data_as_of=_data_as_of_label(),
+        params={"capabilities": len(CAPABILITIES), "lenses": len(RESEARCH_LENSES)},
+        evidence=("13 项旧 Tab 能力已注册到 Research", "标的抽屉覆盖全部能力的统一入口"),
+        counter_evidence=("尚未运行具体研究；此卡片不是投资结论", "数据时点来自本地缓存，可能滞后"),
+        code_version=current_code_version(),
+    )
+    board = ResearchBoard().add(card)
+    landing = render_research_landing_html(drawer=drawer, cards=board.cards)
+    _RESEARCH_LANDING["html"] = landing
+    return landing
 
 
 def build_research_tabs():
     """旧 13 Tab 全部保留，作为「研究」工作区的唯一内容来源。
 
     不删除任何入口：标签、控件与回调原样挂载，只是从一级 Tab 变为研究区内的
-    二级 Tab；旧路由由 astock.advisor.shell.LEGACY_ROUTES 继续兼容。
+    二级 Tab；旧路由由 astock.advisor.research.resolve_route 统一解析并支持回退。
     单股输入框/结果引用登记到 ``_RESEARCH_SINGLE``，供命令面板"跳转对象"预填。
     """
     # 主题探针：advisor_js() 把 Gradio 的 .dark 类同步到这个隐藏输入，
@@ -496,6 +535,7 @@ def build_research_tabs():
     # 登记给外壳：命令面板「跳转对象」也走 single()，必须复用同一主题探针
     # （评审 iss-mxgbdz92）。
     _RESEARCH_SINGLE["theme_probe"] = theme_probe
+    gr.HTML(_build_research_landing(), elem_id="research-landing")
     with gr.Tabs():
         # — 单股
         with gr.Tab("🔍 单股"):
