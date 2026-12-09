@@ -700,8 +700,8 @@ def _build_advisor_context_from_tushare(
             filtered.cash_balances.pop(key, None)
 
     if not quotes:
-        raise ValueError("没有可用持仓行情")
-    snapshot_as_of = max(quote.as_of for quote in quotes.values())
+        notes.append("没有可用持仓行情，仅展示现金与账本数据")
+    snapshot_as_of = max((quote.as_of for quote in quotes.values()), default=as_of)
     snapshot = MarketSnapshot(snapshot_as_of, quotes, {}, "tushare")
 
     benchmark = None

@@ -9,10 +9,12 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import math
 from dataclasses import replace
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Any
 
 import gradio as gr
@@ -734,3 +736,54 @@ def test_app_wires_computed_workspaces_into_shell(monkeypatch: pytest.MonkeyPatc
     assert "数据时点" in rendered["today"]
     assert "配置" in rendered["portfolio"]
     assert "再平衡" in rendered["portfolio"]
+
+
+def test_app_module_passes_workspace_markdown_into_shell() -> None:
+    tree = ast.parse(Path("app.py").read_text(encoding="utf-8"))
+    calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "build_advisor_shell"
+    ]
+    assert len(calls) == 1
+    keywords = {keyword.arg for keyword in calls[0].keywords}
+    assert "workspace_markdown" in keywords
+
+
+def test_app_adapter_cash_only_book_renders_instead_of_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    import app as app_module
+
+    book = SecuritiesBook("现金-only 家族", "CNY")
+    book.add_member(FamilyMember("m1", "成员一", MemberRole.PRINCIPAL, 1980))
+    book.add_account(
+        Account("acc-main", "主账户", ("m1",), "CNY", frozenset({AccountTag.CORE, AccountTag.TAXABLE}))
+    )
+    book.add_instrument(
+        SecurityInstrument("600001.SH", "缺行情制造", AssetClass.EQUITY, "CNY", SaaBucket.EQUITY, "示例集团", "银行")
+    )
+    book.add_holding(Holding("acc-main", "600001.SH", 1_000, 9_000, date(2024, 1, 2)))
+    book.add_cash_balance(CashBalance("acc-main", "CNY", 100_000, "现金"))
+
+    monkeypatch.setattr(app_module, "_load_daily", lambda code, **kwargs: pd.DataFrame())
+
+    context, market = app_module._build_advisor_context_from_tushare(book, demo_ips_book(), demo_policy())
+
+    assert market.prices == {}
+    assert any("600001.SH" in note and "没有 Tushare 行情" in note for note in market.notes)
+    assert any("仅展示现金" in note for note in market.notes)
+    assert context.portfolio.valuation.positions == ()
+    assert context.portfolio.valuation.total_value == pytest.approx(100_000)
+
+    monkeypatch.setenv("ASTOCK_ADVISOR_BOOK", "book.json")
+    monkeypatch.setenv("ASTOCK_ADVISOR_IPS", "ips.json")
+    monkeypatch.setenv("ASTOCK_ADVISOR_POLICY", "policy.json")
+    monkeypatch.setattr(app_module.SecuritiesBook, "load_json", staticmethod(lambda path: object()))
+    monkeypatch.setattr(app_module.IpsBook, "load_json", staticmethod(lambda path: object()))
+    monkeypatch.setattr(app_module.AllocationPolicy, "load_json", staticmethod(lambda path: object()))
+    monkeypatch.setattr(app_module, "_build_advisor_context_from_tushare", lambda *args: (context, market))
+
+    rendered = app_module._advisor_workspace_markdown()
+    assert "数据降级" in rendered["today"]
+    assert "600001.SH" in rendered["today"]
+    assert "净资产" in rendered["today"]
+    assert "取数失败" not in rendered["today"]
