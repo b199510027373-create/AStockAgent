@@ -35,6 +35,7 @@ __all__ = [
     "REPO_ROOT",
     "browser_candidates",
     "find_browser",
+    "find_browser_optional",
     "main",
     "pick_free_port",
     "wait_for_log",
@@ -95,9 +96,8 @@ def _usable_browser(path: str) -> bool:
     return shutil.which(path) is not None
 
 
-def find_browser(explicit: str | None = None) -> str:
-    """``--browser`` > ``AGENT_SMOKE_BROWSER`` > 平台候选；找不到就报清楚。"""
-    requested = explicit or os.environ.get(BROWSER_ENV)
+def _resolve_browser(requested: str | None) -> str | None:
+    """显式路径/环境变量优先；显式指错报错，环境缺件返回 None。"""
     if requested:
         resolved = shutil.which(requested) or requested
         if _usable_browser(resolved):
@@ -106,9 +106,22 @@ def find_browser(explicit: str | None = None) -> str:
     for candidate in browser_candidates():
         if _usable_browser(candidate):
             return shutil.which(candidate) or candidate
+    return None
+
+
+def find_browser(explicit: str | None = None) -> str:
+    """``--browser`` > ``AGENT_SMOKE_BROWSER`` > 平台候选；找不到就报清楚。"""
+    resolved = _resolve_browser(explicit or os.environ.get(BROWSER_ENV))
+    if resolved:
+        return resolved
     raise FileNotFoundError(
         "找不到 Chrome/Edge；安装其一，或用 AGENT_SMOKE_BROWSER 指向可执行文件"
     )
+
+
+def find_browser_optional() -> str | None:
+    """可选场景（如 ``-m ui`` 用例）：环境缺浏览器返回 None，显式指错仍报错。"""
+    return _resolve_browser(os.environ.get(BROWSER_ENV))
 
 
 # ---------------------------------------------------------------------------

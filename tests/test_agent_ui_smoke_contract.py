@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import ast
+import importlib
 import importlib.util
 import json
 import re
@@ -33,6 +34,7 @@ WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 NIGHTLY = WORKFLOWS / "agent-ui-smoke.yml"
 CI = WORKFLOWS / "ci.yml"
 REQUIREMENTS_DEV = REPO_ROOT / "requirements-dev.txt"
+DOM_TEST = REPO_ROOT / "tests" / "test_advisor_dom.py"
 
 EXPECTED_CHECKS = ("upload", "stream", "steps", "figure", "citations", "interrupt")
 MAX_FIXTURE_BYTES = 64 * 1024
@@ -253,6 +255,24 @@ def test_nightly_workflow_is_scheduled_and_manual_only() -> None:
     )
 
 
+def test_nightly_runs_advisor_dom_regression() -> None:
+    """plan-20261209-002：六画布可见性/命令跳转必须有真实浏览器回归入口。"""
+    raw = _workflow(NIGHTLY)
+    steps = raw["jobs"]["advisor-dom-e2e"]["steps"]
+    runs = [str(step.get("run", "")) for step in steps]
+    assert any("tests/test_advisor_dom.py" in run and "-m ui" in run for run in runs), (
+        "nightly 需要运行 tests/test_advisor_dom.py -m ui"
+    )
+    uploads = [step for step in steps if "upload-artifact" in str(step.get("uses", ""))]
+    assert uploads, "DOM 回归失败时需要上传截图证据"
+    assert str(uploads[0].get("if", "")).strip().lower() == "always()", (
+        "证据上传必须用 if: always()"
+    )
+    assert uploads[0].get("with", {}).get("include-hidden-files") is True, (
+        "证据目录在 .workdir 下，必须显式包含隐藏文件"
+    )
+
+
 def test_nightly_installs_the_websocket_driver_dependency() -> None:
     assert CDP.is_file()
     assert "websocket" in CDP.read_text(encoding="utf-8"), "cdp.py 应使用 websocket-client"
@@ -281,6 +301,32 @@ def test_runner_finds_a_free_port_and_reports_missing_browser() -> None:
     with pytest.raises(FileNotFoundError, match="指定的浏览器不存在"):
         runner.find_browser("definitely-not-a-browser-binary")
     assert runner.find_browser(sys.executable) == sys.executable, "显式路径应原样返回"
+
+
+def test_optional_browser_lookup_skips_missing_but_keeps_explicit_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = _load(RUNNER, "agent_smoke_optional_browser")
+    monkeypatch.delenv(runner.BROWSER_ENV, raising=False)
+    monkeypatch.setattr(runner, "browser_candidates", list)
+    assert runner.find_browser_optional() is None, "环境缺浏览器应返回 None 供用例 skip"
+    # 启动脚本仍应把缺件报清楚（不能静默返回空）。
+    with pytest.raises(FileNotFoundError, match="找不到 Chrome/Edge"):
+        runner.find_browser()
+    # 显式指错属于配置错误，不应被当成环境缺件跳过。
+    monkeypatch.setenv(runner.BROWSER_ENV, "definitely-not-a-browser-binary")
+    with pytest.raises(FileNotFoundError, match="指定的浏览器不存在"):
+        runner.find_browser_optional()
+
+
+def test_advisor_dom_helper_skips_when_browser_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = importlib.import_module("tests.smoke.agent_ui.run_smoke")
+    dom = _load(DOM_TEST, "advisor_dom_skip_helper")
+    monkeypatch.setattr(runner, "find_browser_optional", lambda: None)
+    with pytest.raises(pytest.skip.Exception):
+        dom._browser_or_skip()
 
 
 def test_runner_waits_for_log_and_closed_port() -> None:

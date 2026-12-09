@@ -88,7 +88,9 @@ jobs:
           # 显式传 tests，避免收集非测试目录；release/ 已忽略且不再是发布源。
           # 真实 PNG 导出（marker=png）需要 Chrome/字体，只在独立 png-export job 里跑，
           # 不让宿主环境抖动拖红主流水线（评审 P1）。
-          coverage run -m pytest tests -q -m "not png"
+          # 真实浏览器 DOM 回归（marker=ui）由夜间 workflow 的 advisor-dom-e2e
+          # job 每晚跑；主 job 的 Linux runner 没有浏览器，排除以免超时/抖动。
+          coverage run -m pytest tests -q -m "not png and not ui"
           coverage report -m
 
       # 20 条 FakeModel + 固定工具桩离线评测；显式加载仓库 baseline，
