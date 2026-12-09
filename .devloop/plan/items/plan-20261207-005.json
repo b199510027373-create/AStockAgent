@@ -44,17 +44,18 @@
       "tests/test_advisor_dom.py"
     ],
     "branch": "feat/plan-20261207-005-decision-room",
-    "commit": "e89302e",
+    "commit": "63b894d",
     "pr": "https://github.com/b199510027373-create/AStockAgent/pull/92",
-    "ci": "SUCCESS — run 48378046647, test 3m33s, png-export 1m4s（首次 apt 字体安装失败，重跑通过）",
+    "ci": "pending — rework commit 63b894d not pushed yet",
     "test": [
-      "Target: .venv\\Scripts\\python.exe -m pytest tests/test_advisor_decision.py -q -> 40 passed",
-      "Full: .venv\\Scripts\\python.exe -m pytest tests -q -> 1559 passed, 3 skipped, 80 subtests passed",
+      "Target: .venv\\Scripts\\python.exe -m pytest tests/test_advisor_decision.py -q -> 45 passed, 1 warning in 4.04s",
+      "Full: .venv\\Scripts\\python.exe -m pytest tests -q -> 1564 passed, 3 skipped, 107 warnings, 80 subtests passed in 328.88s",
       "Type: .venv\\Scripts\\python.exe -m mypy astock -> Success: no issues found in 56 source files",
-      "Lint: .venv\\Scripts\\python.exe -m ruff check astock/advisor/decision.py astock/advisor/memory.py astock/advisor/shell.py astock/ledger.py tests/test_advisor_decision.py tests/test_advisor_dom.py -> All checks passed!",
-      "UI DOM: tests/test_advisor_dom.py::test_decision_confirm_writes_ledger_and_memory -> 1 passed（确认写入 ledger、Memory 可见、无 order/trade 表）"
+      "Lint: .venv\\Scripts\\python.exe -m ruff check astock/advisor/memory.py astock/ledger.py tests/test_advisor_decision.py -> All checks passed!",
+      "Migration recovery: test_migration_rolls_back_when_rebuild_fails / test_migration_recovers_legacy_table_from_interrupted_rename / test_migration_refuses_conflicting_legacy_merge -> 3 passed",
+      "Outcome dates: test_ledger_outcome_rejects_future_as_of / test_ledger_outcome_rejects_malformed_as_of -> 2 passed"
     ]
   },
   "createdAt": "2026-12-07T17:02:23.000Z",
-  "updatedAt": "2026-12-09T18:52:25.500Z"
+  "updatedAt": "2026-12-09T19:23:48.464Z"
 }
