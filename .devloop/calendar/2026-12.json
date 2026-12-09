@@ -178,6 +178,78 @@
       "notes": "由计划项自动生成"
     },
     {
+      "id": "cal-rev-20261209-007-r5",
+      "type": "review",
+      "title": "评审：评审：研究区旧图表迁移 ADR-020 Plotly 主题与 Dark 模式验收",
+      "start": "2026-12-09T17:59:46.879Z",
+      "end": "2026-12-09T18:00:27.658Z",
+      "planItemId": "plan-20261209-001",
+      "source": "reviewer-agent",
+      "notes": "第 5 轮 · approve"
+    },
+    {
+      "id": "cal-rev-20261210-001-r2",
+      "type": "review",
+      "title": "评审：评审：main nightly check_citations 失败：引用链接渲染时序与等待/重试",
+      "start": "2026-12-09T18:00:18.506Z",
+      "end": "2026-12-09T18:01:44.860Z",
+      "planItemId": "plan-20261210-002",
+      "source": "reviewer-agent",
+      "notes": "第 2 轮 · approve"
+    },
+    {
+      "id": "cal-rev-20261210-002-r1",
+      "type": "review",
+      "title": "评审：评审：e2e 证据截图适配主分支布局 + tools 脚本纳入 CI lint 门禁",
+      "start": "2026-12-09T18:05:54.701Z",
+      "end": "2026-12-09T18:08:07.993Z",
+      "planItemId": "plan-20261210-003",
+      "source": "reviewer-agent",
+      "notes": "第 1 轮 · approve"
+    },
+    {
+      "id": "cal-rev-20261210-003-r1",
+      "type": "review",
+      "title": "评审：评审：Decision Room 与决策记忆",
+      "start": "2026-12-09T18:27:08.330Z",
+      "end": "2026-12-09T18:31:29.872Z",
+      "planItemId": "plan-20261207-005",
+      "source": "reviewer-agent",
+      "notes": "第 1 轮 · request_changes"
+    },
+    {
+      "id": "cal-rev-20261210-002-r2",
+      "type": "review",
+      "title": "评审：评审：e2e 证据截图适配主分支布局 + tools 脚本纳入 CI lint 门禁",
+      "start": "2026-12-09T18:38:09.554Z",
+      "end": "2026-12-09T18:40:31.021Z",
+      "planItemId": "plan-20261210-003",
+      "source": "reviewer-agent",
+      "notes": "第 2 轮 · approve"
+    },
+    {
+      "id": "cal-plan-20261210-002-planned",
+      "type": "planned",
+      "title": "main nightly check_citations 失败：引用链接渲染时序与等待/重试",
+      "start": "2026-12-10T00:00:00+08:00",
+      "end": "2026-12-12T23:59:00+08:00",
+      "allDay": true,
+      "planItemId": "plan-20261210-002",
+      "source": "devloop",
+      "notes": "由计划项自动生成"
+    },
+    {
+      "id": "cal-plan-20261210-003-planned",
+      "type": "planned",
+      "title": "e2e 证据截图适配主分支布局 + tools 脚本纳入 CI lint 门禁",
+      "start": "2026-12-10T00:00:00+08:00",
+      "end": "2026-12-24T23:59:00+08:00",
+      "allDay": true,
+      "planItemId": "plan-20261210-003",
+      "source": "devloop",
+      "notes": "由计划项自动生成"
+    },
+    {
       "id": "cal-plan-20261207-001-planned",
       "type": "planned",
       "title": "Advisor Shell 与专业私密设计系统",
@@ -222,17 +294,6 @@
       "notes": "由计划项自动生成"
     },
     {
-      "id": "cal-plan-20261207-003-planned",
-      "type": "planned",
-      "title": "Today 与 Portfolio 驾驶舱",
-      "start": "2026-12-18T00:00:00+08:00",
-      "end": "2026-12-27T23:59:00+08:00",
-      "allDay": true,
-      "planItemId": "plan-20261207-003",
-      "source": "devloop",
-      "notes": "由计划项自动生成"
-    },
-    {
       "id": "cal-plan-20261207-004-planned",
       "type": "planned",
       "title": "Research 工作区：13 Tab 能力收拢",
@@ -240,6 +301,17 @@
       "end": "2026-12-27T23:59:00+08:00",
       "allDay": true,
       "planItemId": "plan-20261207-004",
+      "source": "devloop",
+      "notes": "由计划项自动生成"
+    },
+    {
+      "id": "cal-plan-20261207-003-planned",
+      "type": "planned",
+      "title": "Today 与 Portfolio 驾驶舱",
+      "start": "2026-12-18T00:00:00+08:00",
+      "end": "2026-12-27T23:59:00+08:00",
+      "allDay": true,
+      "planItemId": "plan-20261207-003",
       "source": "devloop",
       "notes": "由计划项自动生成"
     },
@@ -262,6 +334,17 @@
       "end": "2026-12-30T23:59:00+08:00",
       "allDay": true,
       "planItemId": "plan-20261103-010",
+      "source": "devloop",
+      "notes": "由计划项自动生成"
+    },
+    {
+      "id": "cal-plan-20261209-001-planned",
+      "type": "planned",
+      "title": "研究区旧图表迁移 ADR-020 Plotly 主题与 Dark 模式验收",
+      "start": "2026-12-24T00:00:00+08:00",
+      "end": "2026-12-24T23:59:00+08:00",
+      "allDay": true,
+      "planItemId": "plan-20261209-001",
       "source": "devloop",
       "notes": "由计划项自动生成"
     },

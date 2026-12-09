@@ -1,9 +1,9 @@
 {
-  "status": "todo",
+  "status": "in_review",
   "priority": "P1",
   "milestone": "ms-advisor",
   "owner": "human",
-  "progress": 0,
+  "progress": 100,
   "id": "plan-20261207-005",
   "title": "Decision Room 与决策记忆",
   "description": "实现 Decision Room 与 Memory：3–5 个方案（含什么都不做）、证据/情景概率/IPS 与成本适配/Red Team/建议与认错条件；用户确认后写 ledger 与记忆，形成决策日志、结果复盘、预测台账。禁止自动下单，决策权归用户。",
@@ -38,10 +38,24 @@
     "files": [
       "astock/advisor/decision.py",
       "astock/advisor/memory.py",
+      "astock/advisor/shell.py",
       "astock/ledger.py",
-      "tests/test_advisor_decision.py"
+      "tests/test_advisor_decision.py",
+      "tests/test_advisor_dom.py"
+    ],
+    "branch": "feat/plan-20261207-005-decision-room",
+    "commit": "63b894d",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/92",
+    "ci": "SUCCESS — run 48385449735, test 4m22s, png-export 1m8s",
+    "test": [
+      "Target: .venv\\Scripts\\python.exe -m pytest tests/test_advisor_decision.py -q -> 45 passed, 1 warning in 4.04s",
+      "Full: .venv\\Scripts\\python.exe -m pytest tests -q -> 1564 passed, 3 skipped, 107 warnings, 80 subtests passed in 328.88s",
+      "Type: .venv\\Scripts\\python.exe -m mypy astock -> Success: no issues found in 56 source files",
+      "Lint: .venv\\Scripts\\python.exe -m ruff check astock/advisor/memory.py astock/ledger.py tests/test_advisor_decision.py -> All checks passed!",
+      "Migration recovery: test_migration_rolls_back_when_rebuild_fails / test_migration_recovers_legacy_table_from_interrupted_rename / test_migration_refuses_conflicting_legacy_merge -> 3 passed",
+      "Outcome dates: test_ledger_outcome_rejects_future_as_of / test_ledger_outcome_rejects_malformed_as_of -> 2 passed"
     ]
   },
   "createdAt": "2026-12-07T17:02:23.000Z",
-  "updatedAt": "2026-12-07T17:02:23.000Z"
+  "updatedAt": "2026-12-09T19:28:41.660Z"
 }

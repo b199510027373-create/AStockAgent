@@ -46,7 +46,7 @@ MYPY_UI_WHITELIST = {
         "recommend_ui",
     )
 }
-# astock 下共 63 个 .py，排除上述 9 个 → 54 个受检 + app.py = mypy 的 55 个文件。
+# astock 下共 65 个 .py，排除上述 9 个 → 56 个受检 + app.py = mypy 的 57 个文件。
 # plan-20261107-006 新增 astock/agent/tools/market_tools.py（非 UI，必须受 mypy 检查）。
 # plan-20261107-007 新增 astock/agent/chat.py 与 astock/agent_chat_ui.py：都不在 UI
 # 白名单里，因此同样受 mypy 检查（UI 白名单只豁免历史 Gradio 模块）。
@@ -59,7 +59,9 @@ MYPY_UI_WHITELIST = {
 # 四条分支合并后 advisor 共 8 个 .py，均在白名单外。
 # plan-20261207-003 新增 astock/advisor/today.py、astock/advisor/portfolio.py（驾驶舱，非 UI，受检）。
 # plan-20261207-004 新增 astock/advisor/research.py（研究能力收拢模型层，非 UI，受检）。
-EXPECTED_CHECKED_MODULES = 54
+# plan-20261207-005 新增 astock/advisor/decision.py、astock/advisor/memory.py（决策室与决策记忆，
+# 均为纯 Python 领域模块，不在 UI 白名单，必须受 mypy 检查）。
+EXPECTED_CHECKED_MODULES = 56
 
 
 def _ci() -> dict[str, Any]:

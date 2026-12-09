@@ -8,7 +8,7 @@
 
 - CI 已配置、已提交、已推送。
 - GitHub Actions 对应提交已运行完成，结果为 `success`。
-- 质量门禁已深化（plan-20261103-012，2026-11-17；plan-20261117-001 于 2026-11-27 复核；plan-20261207-001/002/003/004 新增 advisor 壳层、资产模型、驾驶舱与研究工作区后 2026-12-09 更新）：`ruff check astock tests` 全仓 0 条并 blocking、`mypy astock app.py` 覆盖全部非 UI 模块（55 个源文件 Success）、覆盖率门槛按实测重设为 80.56%（=CI Linux 实测显示值，本地 80.80%），依赖全部精确锁定。
+- 质量门禁已深化（plan-20261103-012，2026-11-17；plan-20261117-001 于 2026-11-27 复核；plan-20261207-001/002/003/004 新增 advisor 壳层、资产模型、驾驶舱与研究工作区后 2026-12-09 更新）：`ruff check astock tests` 全仓 0 条并 blocking、`mypy astock app.py` 覆盖全部非 UI 模块（57 个源文件 Success）、覆盖率门槛按实测重设为 80.56%（=CI Linux 实测显示值，本地 80.80%），依赖全部精确锁定。
 - 当前 `main` 与 `origin/main` 一致。
 - 没有提交 `.env`、密钥、虚拟环境、缓存、推荐产物或 Python 字节码。
 
@@ -143,7 +143,7 @@ __pycache__/
 ```text
 953 passed, 3 skipped, 6 deselected, 46 subtests passed
 All checks passed!
-Success: no issues found in 55 source files
+Success: no issues found in 57 source files
 ```
 
 ### 4.2 暂存区审计
@@ -186,7 +186,7 @@ https://github.com/b199510027373-create/AStockAgent/actions/runs/41402554097
 - `git ls-files` 未发现 `.env`、`env.env`、`.venv/`、`cache/`、`data/recommendations/`、`__pycache__/`、`*.pyc`；`.env.example` 已跟踪。
 - CI 覆盖「依赖安装（精确锁定）+ 敏感文件检查 + 语法编译 + 全仓 `ruff check astock tests` + `mypy astock app.py` + pytest + 覆盖率门槛（`.coveragerc`，当前 80.56%）」；UI/图表模块在 `.coveragerc` 中排除。
 - 历史基线（2026-11-03，已被取代）：`mypy` 覆盖 22 个源文件；覆盖率 57%（3492 statements / 1493 miss）。
-- 当前基线（2026-11-29 更新，main `0ff93aa` 合并后；2026-12-09 plan-20261207-001/002/003/004 壳层、资产模型、驾驶舱与研究工作区合并后复核）：`mypy astock app.py` = 55 source files Success；`pytest tests -q -m "not png"` 本地 1048 passed / 3 skipped / 6 deselected、CI Linux 1047 passed / 4 skipped；覆盖率本地 13773/2489 = 81.93%、CI Linux 13773/2493 = 81.90%（PR #55 run 46171968986，门禁 80.56%），`astock/scoring.py` 98.01%。
+- 当前基线（2026-11-29 更新，main `0ff93aa` 合并后；2026-12-09 plan-20261207-001/002/003/004 壳层、资产模型、驾驶舱与研究工作区合并后复核）：`mypy astock app.py` = 57 source files Success；`pytest tests -q -m "not png"` 本地 1048 passed / 3 skipped / 6 deselected、CI Linux 1047 passed / 4 skipped；覆盖率本地 13773/2489 = 81.93%、CI Linux 13773/2493 = 81.90%（PR #55 run 46171968986，门禁 80.56%），`astock/scoring.py` 98.01%。
 
 ## 5. 安全红线
 
