@@ -112,20 +112,27 @@ class AdvisorPage:
         return path
 
 
+def _browser_or_skip() -> str:
+    """环境缺 Chrome/Edge 时 skip；显式 ``AGENT_SMOKE_BROWSER`` 指错仍报错。"""
+    from tests.smoke.agent_ui import run_smoke
+
+    browser_path = run_smoke.find_browser_optional()
+    if not browser_path:
+        pytest.skip("未找到 Chrome/Edge，跳过 Advisor DOM 测试（nightly job 会跑）")
+    return browser_path
+
+
 @pytest.fixture(scope="module")
 def advisor_page() -> AdvisorPage:
     from tests.smoke.agent_ui.cdp import CDP, page_target
     from tests.smoke.agent_ui.run_smoke import (
         _start,
         _stop,
-        find_browser,
         pick_free_port,
         wait_debug_endpoint,
     )
 
-    browser_path = find_browser()
-    if not browser_path:
-        pytest.skip("未找到 Chrome/Edge，跳过 Advisor DOM 测试（nightly job 会跑）")
+    browser_path = _browser_or_skip()
 
     import app as app_module
 
@@ -221,6 +228,9 @@ def test_command_enter_prefills_single_code_and_opens_research(advisor_page: Adv
         "(document.querySelector('#ad-command-input textarea')"
         " || document.querySelector('#ad-command-input input'))"
     )
+    context_before = page.cdp.eval(
+        "document.querySelector('#ad-context-meta').innerHTML"
+    )
     page.click_until(command_input, "document.activeElement === " + command_input)
     page.cdp.call("Input.insertText", text="600519.SH")
     page.press_enter()
@@ -238,5 +248,20 @@ def test_command_enter_prefills_single_code_and_opens_research(advisor_page: Adv
         ".find((t) => t.placeholder === '例如: 600519.SH').value"
     ) == "600519.SH"
     assert _active_workspaces(page.cdp) == ["ad-workspace-research"]
+    # 程序化切换的唯一有效信号是 Context Bar 重渲染：这里把它钉住，
+    # 避免以后只 gr.update 单选、不刷新 Context Bar 的改动静默破坏互斥可见性。
+    page.cdp.wait_for(
+        "!!(document.querySelector('#ad-context-meta [data-workspace=\"research\"]'))",
+        timeout=10,
+    )
+    context = page.cdp.eval(
+        "(() => {"
+        "const el = document.querySelector('#ad-context-meta');"
+        "return {html: el.innerHTML, workspace: el.querySelector('[data-workspace]')"
+        "? el.querySelector('[data-workspace]').dataset.workspace : null};"
+        "})()"
+    )
+    assert context["workspace"] == "research", "Context Bar 未随命令跳转重渲染"
+    assert context["html"] != context_before, "Context Bar 内容应随工作区切换更新"
     shot = page.screenshot("command-prefill")
     print(f"evidence: {shot}")

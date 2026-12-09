@@ -879,6 +879,11 @@ def advisor_js() -> str:
   }, true);
 
   // Gradio 组件信号：顶栏单选与 Context Bar 都是回填工作区时必更新的节点。
+  // 注意：input.checked 是 property，程序化回填不会产生 attribute mutation，
+  // 所以 attributeFilter 只保留 class（Gradio 切换 on/off 会改它）。
+  // 程序化切换（命令面板/树按钮）的唯一有效信号是 #ad-context-meta 重渲染：
+  // 新增只 gr.update(value=...) 单选、不重渲染 Context Bar 的回调会静默失效，
+  // 必须同时更新 Context Bar（现有两条回填路径都走 render_context_bar_html）。
   const observer = new MutationObserver(scheduleSync);
   const observeGradio = () => {
     const radios = document.querySelector('#ad-workspaces');
@@ -886,7 +891,7 @@ def advisor_js() -> str:
     if (radios) {
       observer.observe(radios, {
         childList: true, subtree: true, attributes: true,
-        attributeFilter: ['checked', 'aria-checked', 'class'],
+        attributeFilter: ['class'],
       });
     }
     if (context) observer.observe(context, { childList: true, subtree: true, characterData: true });

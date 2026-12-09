@@ -314,6 +314,9 @@ def test_gradio_shell_wires_six_workspaces_into_one_exclusive_view():
     assert "setInterval" not in script
     assert "MutationObserver" in script
     assert "#ad-context-meta" in script
+    # checked/aria-checked 是 property，程序化回填不会产生 attribute mutation；
+    # 写进 attributeFilter 只会制造「已监视单选回填」的错觉。
+    assert "attributeFilter: ['checked'" not in script
     # 组件树里 6 个工作区列 + 证据栏 + 上下文栏都存在
     config = demo.get_config_file()
     elem_ids = {

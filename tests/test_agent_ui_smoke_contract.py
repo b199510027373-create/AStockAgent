@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import ast
+import importlib
 import importlib.util
 import json
 import re
@@ -33,6 +34,7 @@ WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 NIGHTLY = WORKFLOWS / "agent-ui-smoke.yml"
 CI = WORKFLOWS / "ci.yml"
 REQUIREMENTS_DEV = REPO_ROOT / "requirements-dev.txt"
+DOM_TEST = REPO_ROOT / "tests" / "test_advisor_dom.py"
 
 EXPECTED_CHECKS = ("upload", "stream", "steps", "figure", "citations", "interrupt")
 MAX_FIXTURE_BYTES = 64 * 1024
@@ -299,6 +301,32 @@ def test_runner_finds_a_free_port_and_reports_missing_browser() -> None:
     with pytest.raises(FileNotFoundError, match="指定的浏览器不存在"):
         runner.find_browser("definitely-not-a-browser-binary")
     assert runner.find_browser(sys.executable) == sys.executable, "显式路径应原样返回"
+
+
+def test_optional_browser_lookup_skips_missing_but_keeps_explicit_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = _load(RUNNER, "agent_smoke_optional_browser")
+    monkeypatch.delenv(runner.BROWSER_ENV, raising=False)
+    monkeypatch.setattr(runner, "browser_candidates", list)
+    assert runner.find_browser_optional() is None, "环境缺浏览器应返回 None 供用例 skip"
+    # 启动脚本仍应把缺件报清楚（不能静默返回空）。
+    with pytest.raises(FileNotFoundError, match="找不到 Chrome/Edge"):
+        runner.find_browser()
+    # 显式指错属于配置错误，不应被当成环境缺件跳过。
+    monkeypatch.setenv(runner.BROWSER_ENV, "definitely-not-a-browser-binary")
+    with pytest.raises(FileNotFoundError, match="指定的浏览器不存在"):
+        runner.find_browser_optional()
+
+
+def test_advisor_dom_helper_skips_when_browser_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = importlib.import_module("tests.smoke.agent_ui.run_smoke")
+    dom = _load(DOM_TEST, "advisor_dom_skip_helper")
+    monkeypatch.setattr(runner, "find_browser_optional", lambda: None)
+    with pytest.raises(pytest.skip.Exception):
+        dom._browser_or_skip()
 
 
 def test_runner_waits_for_log_and_closed_port() -> None:
