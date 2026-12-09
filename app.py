@@ -501,7 +501,7 @@ def build_research_tabs():
         with gr.Tab("🔍 单股"):
             c = gr.Textbox(label="代码", placeholder="例如: 600519.SH")
             view_mode = gr.Radio(["基础视图", "全指标视图"], value="基础视图", label="显示模式")
-            b = gr.Button("体检", variant="primary")
+            b = gr.Button("体检", variant="primary", elem_id="ad-run-single")
             t = gr.Markdown()
             p = gr.Plot(elem_classes=["ad-chart"])
             pat = gr.Markdown(label="📊 图形策略识别")
@@ -516,7 +516,7 @@ def build_research_tabs():
         with gr.Tab("📊 组合"):
             portfolio_in = gr.Textbox(label="持仓 代码:权重", placeholder="例如: 600519.SH:0.6,000001.SZ:0.4", lines=2)
             b1 = gr.Button("分析组合", variant="primary")
-            b2 = gr.Button("统计图表")
+            b2 = gr.Button("统计图表", elem_id="ad-run-stats")
             o = gr.Markdown()
             g1 = gr.Plot(elem_classes=["ad-chart"])
             g2 = gr.Plot(elem_classes=["ad-chart"])

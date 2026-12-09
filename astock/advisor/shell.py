@@ -865,9 +865,14 @@ def advisor_js() -> str:
     setter.call(ta, want);
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     // 切主题后已渲染图表不会自动重绘：先加 .ad-chart-stale 提示「请重新运行图表」，
-    // 用户点体检/统计图表按钮时清除提示（服务端按新探针重绘，见 ADR-020 §2.5）。
+    // 用户点体检/统计图表按钮或切工作区（Radio label）时清除提示（服务端按新探针重绘），
+    // 这些选择器对应 app.py 中真实存在的 elem_id（评审 iss-mxgcl3ep）。
     markChartsStale();
   };
+  // 清除提示必须绑到真实渲染元素：体检/统计图表按钮与工作区 Radio label
+  const staleClearSelectors = [
+    '#ad-run-single', '#ad-run-stats', '#ad-workspaces label',
+  ];
   document.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
       const root = document.querySelector('#ad-command-input');
@@ -881,7 +886,8 @@ def advisor_js() -> str:
   }, true);
   document.addEventListener('click', (event) => {
     const target = event.target;
-    if (target && target.closest && target.closest('#ad-workspaces button')) clearChartsStale();
+    if (!target || !target.closest) return;
+    if (staleClearSelectors.some((sel) => target.closest(sel))) clearChartsStale();
   }, true);
   document.addEventListener('DOMContentLoaded', () => { syncWorkspaces(); syncTheme(); });
   new MutationObserver(() => { syncWorkspaces(); syncTheme(); })

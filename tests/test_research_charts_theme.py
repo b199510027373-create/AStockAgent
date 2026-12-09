@@ -284,6 +284,8 @@ def test_theme_switch_shows_stale_hint():
     """切换主题后已渲染图表不重绘：容器提示重跑，而不是静默保留旧数据色。
 
     评审 iss-mxgbe8su 的处理口径：.ad-chart-stale 提示 + 用户重跑图表；
+    清除路径必须绑真实渲染元素（体检/统计图表按钮、工作区 Radio label），
+    不能绑不存在的 ``#ad-workspaces button``（评审 iss-mxgcl3ep）。
     CSS 提示文案由 design.advisor_css 提供，JS 由 shell.advisor_js 挂载/清除。
     """
     from astock.advisor.shell import advisor_js
@@ -291,6 +293,9 @@ def test_theme_switch_shows_stale_hint():
     js = advisor_js()
     assert "ad-chart-stale" in js
     assert "clearChartsStale" in js
+    for selector in ("#ad-run-single", "#ad-run-stats", "#ad-workspaces label"):
+        assert selector in js, f"stale 清除路径未绑定真实元素 {selector}"
+    assert "#ad-workspaces button" not in js, "Radio 无 button 元素，该选择器永不命中"
     css = design.advisor_css()
     assert ".ad-chart.ad-chart-stale::after" in css
     assert "主题已切换，请重新运行图表" in css
@@ -298,6 +303,18 @@ def test_theme_switch_shows_stale_hint():
     stale = css.split(".ad-chart.ad-chart-stale::after", 1)[1].split("}", 1)[0]
     assert "var(--ad-" in stale
     assert not re.search(r"#[0-9a-fA-F]{3,8}\b", stale)
+
+
+def test_stale_hint_clear_targets_render_controls(app_module):
+    """stale 清除选择器必须命中 app 中真实存在的按钮 elem_id（评审 iss-mxgcl3ep）。"""
+    import gradio as gr
+
+    ids = {
+        block.elem_id
+        for block in app_module.app.blocks.values()
+        if isinstance(block, gr.Button) and block.elem_id
+    }
+    assert {"ad-run-single", "ad-run-stats"} <= ids
 
 
 def test_p_charts_nav_heatmap_vol_use_tokens(app_module):
