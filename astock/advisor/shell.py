@@ -821,15 +821,30 @@ def build_advisor_shell(
 def advisor_js() -> str:
     """挂到 ``launch(head=...)`` 的前端脚本。
 
-    三件事：Ctrl+K / ⌘K 聚焦命令面板；按顶栏工作区单选的当前值切换画布可见性
+    四件事：Ctrl+K / ⌘K 聚焦命令面板；按顶栏工作区单选的当前值切换画布可见性
     （六块画布常驻挂载，只切 ``ad-workspace-on`` 类，避免 Gradio 的
     ``visible`` 更新在首次挂载研究区时偶发不生效）；把 Gradio 当前的
     ``.dark`` 主题同步到隐藏输入 ``#ad-theme-probe``，供研究区图表回调
-    选择 Light/Dark token（ADR-020 数据色对比度）。
+    选择 Light/Dark token（ADR-020 数据色对比度）；主题变化时给已渲染图表
+    加 ``.ad-chart-stale`` 提示（评审 iss-mxgcl3ep）。
+
+    可见性同步完全事件驱动，不再有定时器兜底：
+
+    - 用户点击顶栏：捕获阶段 ``change``/``click``（Gradio 改的是 ``checked``
+      property，不会冒泡出可观察的 attribute 变更）；
+    - 树按钮/命令面板跳转：Gradio 回填 ``workspace_switch`` 并重渲染 Context
+      Bar，``MutationObserver`` 以 ``#ad-workspaces`` 与 ``#ad-context-meta``
+      的 DOM 更新作为「回调已落地」的稳定信号；
+    - 首屏：Gradio 在 ``load`` 之后才挂载，观察根节点直到关键节点出现。
+
+    同步本身按帧合并（``requestAnimationFrame``），即使观察目标密集更新也只
+    重算一次类名，不引入轮询延迟。主题探针只在 ``<html>``/``<body>`` 的
+    ``class`` 变化时同步，数据回调读取探针即可，不需要额外轮询。
     """
     return """
 <script>
 (() => {
+  let scheduled = false;
   const syncWorkspaces = () => {
     const box = document.querySelector('#ad-workspaces');
     if (!box) return;
@@ -842,6 +857,16 @@ def advisor_js() -> str:
         column.classList.toggle('ad-workspace-on', want);
       }
     });
+  };
+  // 一帧内最多同步一次：首屏/流式输出时 MutationObserver 会密集回调。
+  const scheduleSync = () => {
+    if (scheduled) return;
+    scheduled = true;
+    requestAnimationFrame(() => { scheduled = false; syncWorkspaces(); });
+  };
+  const inWorkspaceSwitch = (event) => {
+    const target = event.target;
+    return !!(target && target.closest && target.closest('#ad-workspaces'));
   };
   const isDark = () => document.documentElement.classList.contains('dark')
     || document.body.classList.contains('dark');
@@ -881,20 +906,51 @@ def advisor_js() -> str:
     }
   });
   document.addEventListener('change', (event) => {
-    const target = event.target;
-    if (target && target.closest && target.closest('#ad-workspaces')) syncWorkspaces();
+    if (inWorkspaceSwitch(event)) scheduleSync();
   }, true);
   document.addEventListener('click', (event) => {
+    if (inWorkspaceSwitch(event)) scheduleSync();
     const target = event.target;
-    if (!target || !target.closest) return;
-    if (staleClearSelectors.some((sel) => target.closest(sel))) clearChartsStale();
+    if (target && target.closest && staleClearSelectors.some((sel) => target.closest(sel))) {
+      clearChartsStale();
+    }
   }, true);
+
+  // Gradio 组件信号：顶栏单选与 Context Bar 都是回填工作区时必更新的节点。
+  // 注意：input.checked 是 property，程序化回填不会产生 attribute mutation，
+  // 所以 attributeFilter 只保留 class（Gradio 切换 on/off 会改它）。
+  // 程序化切换（命令面板/树按钮）的唯一有效信号是 #ad-context-meta 重渲染：
+  // 新增只 gr.update(value=...) 单选、不重渲染 Context Bar 的回调会静默失效，
+  // 必须同时更新 Context Bar（现有两条回填路径都走 render_context_bar_html）。
+  const observer = new MutationObserver(scheduleSync);
+  const observeGradio = () => {
+    const radios = document.querySelector('#ad-workspaces');
+    const context = document.querySelector('#ad-context-meta');
+    if (radios) {
+      observer.observe(radios, {
+        childList: true, subtree: true, attributes: true,
+        attributeFilter: ['class'],
+      });
+    }
+    if (context) observer.observe(context, { childList: true, subtree: true, characterData: true });
+    return !!(radios && context);
+  };
+  if (!observeGradio()) {
+    const mountObserver = new MutationObserver(() => {
+      if (observeGradio()) {
+        mountObserver.disconnect();
+        syncWorkspaces();
+      }
+      syncTheme();
+    });
+    mountObserver.observe(document.documentElement, { childList: true, subtree: true });
+  }
+  // 主题切换只改 <html>/<body> 的 class：单独观察，避免和画布挂载信号混在一起。
+  const themeObserver = new MutationObserver(syncTheme);
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  themeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
   document.addEventListener('DOMContentLoaded', () => { syncWorkspaces(); syncTheme(); });
-  new MutationObserver(() => { syncWorkspaces(); syncTheme(); })
-    .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
-  new MutationObserver(syncTheme)
-    .observe(document.body, { attributes: true, attributeFilter: ['class'] });
-  setInterval(() => { syncWorkspaces(); syncTheme(); }, 500);
+  window.addEventListener('load', () => { observeGradio(); syncWorkspaces(); syncTheme(); });
 })();
 </script>
 """
