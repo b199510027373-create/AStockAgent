@@ -72,12 +72,13 @@ jobs:
       # 全仓静态检查：astock + tests 全量 blocking（规则清单见 ruff.toml 的显式 select）。
       # PR 与 main 都跑，规则集/工具版本任一变化都会在 CI 里暴露。
       # app.py 是仓库根历史原型脚本，已在 ruff.toml 里 exclude，见该文件注释（P3 单独清理）。
+      # tools 只纳入 e2e 回归脚本（其余历史脚本仍有未清理告警，见 plan-20261210-003）。
       - name: Lint and type-check (ruff + mypy, blocking)
         run: |
           ruff --version
           mypy --version
-          ruff check astock tests
-          mypy astock app.py
+          ruff check astock tests tools/e2e_object_jump.py
+          mypy astock app.py tools/e2e_object_jump.py
 
       # 覆盖率门槛来自 .coveragerc（fail_under），这里不再重复 --fail-under，避免两处数字打架。
       # 分阶段目标：P2（当前）80.56%（=CI Linux 实测显示值 / 本地 Windows 80.80%）→ P3 85%。

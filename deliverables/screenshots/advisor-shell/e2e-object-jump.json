@@ -3,8 +3,8 @@
   "assertion": "命令面板回车 → 研究区激活 + 单股代码框预填（真实鼠标/输入/键盘事件）",
   "app_url": "http://127.0.0.1:7861",
   "cdp_url": "http://127.0.0.1:9222",
-  "checked_at": "2026-12-10T01:15:17+08:00",
-  "prefill_elapsed_s": 0.216,
+  "checked_at": "2026-12-10T01:41:19+08:00",
+  "prefill_elapsed_s": 0.437,
   "before": {
     "active": [
       "ad-workspace-today"
@@ -22,6 +22,10 @@
     "command": "600519.SH",
     "command_focused": true,
     "hint": "600519.SH · 在研究区打开该对象\n对象"
+  },
+  "viewport": {
+    "width": 1600,
+    "height": 2648
   },
   "screenshot": "e2e-object-jump.png",
   "rerun": "python tools/e2e_object_jump.py"

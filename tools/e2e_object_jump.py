@@ -38,6 +38,7 @@ import base64
 import contextlib
 import datetime as _dt
 import json
+import math
 import os
 import shutil
 import sys
@@ -63,6 +64,15 @@ COMMAND_INPUT = "#ad-command-input textarea"
 RESEARCH_ROOT = "#ad-workspace-research"
 RESEARCH_CODE_INPUT = "#ad-research-single-code textarea"
 ACTIVE_WORKSPACE = ".ad-workspace-on"
+
+EVIDENCE_VIEWPORT_WIDTH = 1600
+EVIDENCE_VIEWPORT_MIN_HEIGHT = 1450
+EVIDENCE_VIEWPORT_MAX_HEIGHT = 3200
+
+# 研究页顶部 landing 的高度随版本变化；截图前按实际文档高度撑高视口，避免代码框落在视口外。
+_PAGE_HEIGHT_JS = (
+    "Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)"
+)
 
 # 选择器字面量只保留 RESEARCH_CODE_INPUT 一份，JS 侧从模板插值，避免两处各写一份而漂移。
 _STATE_TEMPLATE = """
@@ -132,6 +142,18 @@ def state_problems(state: dict[str, Any], expected_object: str) -> list[str]:
     if not isinstance(hint, str) or expected_object not in hint or "在研究区打开该对象" not in hint:
         problems.append(f"命令面板提示未显示对象跳转：{hint!r}")
     return problems
+
+
+def evidence_viewport_height(page_height: object) -> int:
+    """把页面实际高度夹成截图视口高度：不低于原 1600×1450，异常值回退到最小高度。"""
+    if (
+        isinstance(page_height, bool)
+        or not isinstance(page_height, (int, float))
+        or page_height <= 0
+        or not math.isfinite(page_height)
+    ):
+        return EVIDENCE_VIEWPORT_MIN_HEIGHT
+    return min(max(int(page_height), EVIDENCE_VIEWPORT_MIN_HEIGHT), EVIDENCE_VIEWPORT_MAX_HEIGHT)
 
 
 # ---------------------------------------------------------------------------
@@ -365,7 +387,12 @@ def run(args: argparse.Namespace) -> int:
         cdp.send("Runtime.enable")
         cdp.send(
             "Emulation.setDeviceMetricsOverride",
-            {"width": 1600, "height": 1450, "deviceScaleFactor": 1, "mobile": False},
+            {
+                "width": EVIDENCE_VIEWPORT_WIDTH,
+                "height": EVIDENCE_VIEWPORT_MIN_HEIGHT,
+                "deviceScaleFactor": 1,
+                "mobile": False,
+            },
         )
         cdp.send("Page.navigate", {"url": f"{app_url}/?t={int(time.time())}"})
 
@@ -415,6 +442,19 @@ def run(args: argparse.Namespace) -> int:
         if problems:
             raise AssertionFailed("；".join(problems))
 
+        viewport_height = evidence_viewport_height(cdp.eval_js(_PAGE_HEIGHT_JS))
+        cdp.send(
+            "Emulation.setDeviceMetricsOverride",
+            {
+                "width": EVIDENCE_VIEWPORT_WIDTH,
+                "height": viewport_height,
+                "deviceScaleFactor": 1,
+                "mobile": False,
+            },
+        )
+        cdp.eval_js("window.scrollTo(0, 0)")
+        cdp.pump(0.2)
+
         png_path = out_dir / "e2e-object-jump.png"
         manifest_path = out_dir / "e2e-object-jump.json"
         _capture(cdp, png_path)
@@ -428,6 +468,7 @@ def run(args: argparse.Namespace) -> int:
             "prefill_elapsed_s": round(elapsed, 3),
             "before": before,
             "after": state,
+            "viewport": {"width": EVIDENCE_VIEWPORT_WIDTH, "height": viewport_height},
             "screenshot": png_path.name,
             "rerun": "python tools/e2e_object_jump.py",
         }

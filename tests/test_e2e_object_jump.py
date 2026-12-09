@@ -42,6 +42,14 @@ def test_state_problems_reports_workspace_and_prefill_misses():
     assert any("命令面板提示" in item for item in problems)
 
 
+def test_evidence_viewport_height_clamps_page_height():
+    assert e2e.evidence_viewport_height(None) == e2e.EVIDENCE_VIEWPORT_MIN_HEIGHT
+    assert e2e.evidence_viewport_height(0) == e2e.EVIDENCE_VIEWPORT_MIN_HEIGHT
+    assert e2e.evidence_viewport_height(float("nan")) == e2e.EVIDENCE_VIEWPORT_MIN_HEIGHT
+    assert e2e.evidence_viewport_height(2000) == 2000
+    assert e2e.evidence_viewport_height(99999) == e2e.EVIDENCE_VIEWPORT_MAX_HEIGHT
+
+
 def test_code_selector_uses_stable_elem_id():
     assert e2e.RESEARCH_CODE_INPUT == "#ad-research-single-code textarea"
     # 断言完整选择器（不是子串）：JS 里少写 ` textarea` 时这里必须失败。
@@ -91,6 +99,8 @@ def test_committed_manifest_records_the_assertion():
     assert manifest["after"]["active"] == ["ad-workspace-research"]
     assert manifest["after"]["code"] == manifest["object"]
     assert manifest["screenshot"] == "e2e-object-jump.png"
+    assert manifest["viewport"]["width"] == e2e.EVIDENCE_VIEWPORT_WIDTH
+    assert manifest["viewport"]["height"] >= e2e.EVIDENCE_VIEWPORT_MIN_HEIGHT
     assert manifest["prefill_elapsed_s"] >= 0
 
 

@@ -365,7 +365,9 @@ python -m pytest tests -q -m "not png"
 ```
 
 断言读取稳定的 `#ad-research-single-code textarea`（不依赖研究区首个可见 textarea 的 DOM
-顺序），并额外要求命令面板提示包含「在研究区打开该对象」。
+顺序），并额外要求命令面板提示包含「在研究区打开该对象」。截图前会按页面实际高度撑高视口
+（1600×`scrollHeight`，限制在 1450–3200），让命令面板与代码框同屏；该脚本同时纳入 CI 的
+`ruff`/`mypy` 门禁。
 
 ## 已知待办
 
