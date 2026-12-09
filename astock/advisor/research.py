@@ -11,6 +11,7 @@ import ast
 import html
 import json
 import os
+import subprocess
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -19,6 +20,7 @@ from typing import Any
 
 from astock import __version__
 from astock.advisor.shell import LEGACY_TABS, WORKSPACES
+from astock.advisor.shell import resolve_legacy_tab as _shell_resolve_legacy_tab
 
 RESEARCH_ONLY_NOTICE = "研究结论仅用于研究，不构成投资建议，也不会自动写入 Decision。"
 CODE_VERSION_ENV = "ASTOCK_CODE_VERSION"
@@ -65,11 +67,40 @@ def _now_label() -> str:
     return datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
 
 
+_CODE_VERSION_CACHE: str | None = None
+
+
+def _git_code_version() -> str | None:
+    """取当前仓库短 commit；非 git 部署/命令不可用时返回 None。"""
+    root = Path(__file__).resolve().parents[2]
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    value = result.stdout.strip()
+    return value if result.returncode == 0 and value else None
+
+
 def current_code_version(environ: Mapping[str, str] | None = None) -> str:
-    """返回研究结论需要标注的代码版本，允许部署时用环境变量覆盖。"""
+    """返回研究结论需要标注的代码版本：环境变量 > git commit > 包版本。
+
+    git 版本在进程内缓存，避免每张研究卡片都 fork 一次 git。
+    """
     source = os.environ if environ is None else environ
     value = str(source.get(CODE_VERSION_ENV, "")).strip()
-    return value or f"astock-{__version__}"
+    if value:
+        return value
+    global _CODE_VERSION_CACHE
+    if _CODE_VERSION_CACHE is None:
+        _CODE_VERSION_CACHE = _git_code_version() or f"astock-{__version__}"
+    return _CODE_VERSION_CACHE
 
 
 CAPABILITY_GROUPS: tuple[tuple[str, str], ...] = (
@@ -660,7 +691,8 @@ class ResearchBoard:
         object.__setattr__(self, "cards", tuple(self.cards))
 
     def add(self, card: ResearchCard) -> ResearchBoard:
-        return replace(self, cards=(card, *self.cards))
+        cards = sorted((card, *self.cards), key=lambda item: item.created_at, reverse=True)
+        return replace(self, cards=tuple(cards))
 
     def for_instrument(self, code: str) -> tuple[ResearchCard, ...]:
         target = str(code).strip().casefold()
@@ -756,33 +788,15 @@ def _workspace_aliases() -> dict[str, str]:
     return aliases
 
 
-def _legacy_tab_aliases() -> dict[str, tuple[str, str]]:
-    aliases: dict[str, tuple[str, str]] = {}
-    for legacy_label, key in LEGACY_TABS:
-        clean_label = legacy_label.split(" ", 1)[1]
-        for candidate in (
-            legacy_label,
-            clean_label,
-            key,
-            legacy_label.replace(" ", ""),
-            clean_label.replace(" ", ""),
-        ):
-            alias = candidate.strip().casefold()
-            if alias:
-                aliases[alias] = (legacy_label, key)
-    return aliases
-
-
 _WORKSPACE_ALIASES = _workspace_aliases()
-_LEGACY_TAB_ALIASES = _legacy_tab_aliases()
 
 
 def resolve_legacy_tab(value: str) -> tuple[str, str] | None:
-    """解析旧 Tab 名称 / 去 emoji 名称 / 英文 key，返回 (旧标签, key)。"""
-    raw = str(value).strip()
-    if not raw:
-        return None
-    return _LEGACY_TAB_ALIASES.get(raw.casefold())
+    """解析旧 Tab 名称 / 去 emoji 名称 / 英文 key，返回 (旧标签, key)。
+
+    别名表只保留在 ``shell.py``，避免两处解析规则漂移（评审 iss-mxg9ntdv）。
+    """
+    return _shell_resolve_legacy_tab(str(value or ""))
 
 
 def _legacy_decision(tab: tuple[str, str], redirect: bool) -> RouteDecision:

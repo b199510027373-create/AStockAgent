@@ -349,7 +349,11 @@ def test_decision_candidate_is_explicitly_non_writing() -> None:
 
 
 def test_research_board_is_latest_first_and_filters_by_instrument() -> None:
-    board = ResearchBoard().add(_card(title="旧卡")).add(_card(title="新卡", instrument="000001"))
+    board = (
+        ResearchBoard()
+        .add(_card(title="旧卡", created_at="2026-12-08 09:00"))
+        .add(_card(title="新卡", instrument="000001", created_at="2026-12-09 09:00"))
+    )
     assert [card.title for card in board.cards] == ["新卡", "旧卡"]
     assert board.latest() is board.cards[0]
     assert [card.title for card in board.for_instrument("000001")] == ["新卡"]
@@ -378,10 +382,18 @@ def test_nav_lists_exactly_13_capabilities() -> None:
         assert f'data-research-tool="{capability.key}"' in markup
 
 
-def test_code_version_can_be_overridden_by_environment() -> None:
-    assert current_code_version({}) == "astock-0.1.0"
+def test_code_version_prefers_git_commit_and_can_be_overridden(monkeypatch) -> None:
+    monkeypatch.setattr(research, "_CODE_VERSION_CACHE", None)
+    monkeypatch.setattr(research, "_git_code_version", lambda: "abc1234")
+    assert current_code_version({}) == "abc1234"
     assert current_code_version({"ASTOCK_CODE_VERSION": "v9.9.9"}) == "v9.9.9"
     assert research.CODE_VERSION_ENV == "ASTOCK_CODE_VERSION"
+
+
+def test_code_version_falls_back_to_package_version_without_git(monkeypatch) -> None:
+    monkeypatch.setattr(research, "_CODE_VERSION_CACHE", None)
+    monkeypatch.setattr(research, "_git_code_version", lambda: None)
+    assert current_code_version({}) == f"astock-{research.__version__}"
 
 
 @pytest.mark.parametrize("alias", [label for label, _ in LEGACY_TABS])
@@ -491,3 +503,29 @@ def test_route_decision_serializes_reason_and_title() -> None:
     assert payload["tab"] == "backtest"
     assert payload["redirected"] is True
     assert "Research" in payload["reason"]
+
+
+def test_legacy_tab_aliases_are_single_sourced() -> None:
+    from astock.advisor.shell import resolve_legacy_tab as shell_resolve_legacy_tab
+
+    for label, key in LEGACY_TABS:
+        clean = label.split(" ", 1)[1]
+        for alias in (label, clean, key, label.replace(" ", ""), clean.replace(" ", "")):
+            assert resolve_legacy_tab(alias) == shell_resolve_legacy_tab(alias) == (label, key)
+    assert resolve_legacy_tab("组合(研究)") == ("📊 组合", "portfolio")
+    assert resolve_legacy_tab("组合（研究）") == ("📊 组合", "portfolio")
+    assert resolve_route("组合(研究)", environ={}).tab == "portfolio"
+
+
+def test_app_mounts_research_landing_before_legacy_tabs() -> None:
+    """首屏必须真实装配抽屉、卡片与 13 能力导航，而不只是模型层单测。"""
+    import app as app_module
+
+    markup = app_module._RESEARCH_LANDING["html"]
+    assert "ad-research-landing" in markup
+    assert "ad-instrument-drawer" in markup
+    assert "ad-research-card" in markup
+    assert markup.count('data-research-tool="') >= 26
+    config = app_module.app.get_config_file()
+    elem_ids = {component.get("props", {}).get("elem_id") for component in config["components"]}
+    assert "research-landing" in elem_ids

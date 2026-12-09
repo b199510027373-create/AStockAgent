@@ -16,6 +16,7 @@ from astock.advisor.shell import (
     DISCLAIMER,
     LEGACY_TAB_LABELS,
     LEGACY_TABS,
+    LEGACY_WORKSPACE,
     MODES,
     WORKSPACE_IDS,
     WORKSPACES,
@@ -84,6 +85,41 @@ def test_workspace_visibility_is_exclusive():
         assert visibility[workspace_id] is True
     # 旧路由切过去也高亮研究区
     assert workspace_visibility("🔍 单股")["research"] is True
+
+
+def test_legacy_redirect_switch_changes_real_navigation(monkeypatch):
+    """ASTOCK_LEGACY_REDIRECT=0 必须真的改变工作区/命令跳转，而不只是模型层参数。"""
+    monkeypatch.setenv("ASTOCK_LEGACY_REDIRECT", "0")
+    assert normalize_workspace("回测") == LEGACY_WORKSPACE
+    assert state_for_workspace("回测").workspace == LEGACY_WORKSPACE
+    assert workspace_visibility("回测")[LEGACY_WORKSPACE] is True
+    assert handle_command("回测")[0] == LEGACY_WORKSPACE
+    assert handle_command("组合(研究)")[0] == LEGACY_WORKSPACE
+
+    monkeypatch.delenv("ASTOCK_LEGACY_REDIRECT")
+    assert normalize_workspace("回测") == "research"
+    assert handle_command("回测")[0] == "research"
+    assert handle_command("组合(研究)")[0] == "research"
+
+
+def test_gradio_shell_mounts_legacy_workspace_only_in_rollback_mode(monkeypatch):
+    gr = pytest.importorskip("gradio")
+    from astock.advisor.shell import build_advisor_shell
+
+    monkeypatch.setenv("ASTOCK_LEGACY_REDIRECT", "0")
+    with gr.Blocks() as demo:
+        shell = build_advisor_shell(
+            research_builder=lambda: gr.Markdown("legacy tabs", elem_id="legacy-tabs"),
+        )
+
+    assert LEGACY_WORKSPACE in shell.workspace_columns
+    assert shell.workspace_columns[LEGACY_WORKSPACE].elem_id == f"ad-workspace-{LEGACY_WORKSPACE}"
+    assert any(value == LEGACY_WORKSPACE for _, value in shell.workspace_switch.choices)
+    assert shell.research_banner.elem_id == "legacy-tabs"
+    config = demo.get_config_file()
+    elem_ids = {component.get("props", {}).get("elem_id") for component in config["components"]}
+    assert "ad-workspace-legacy" in elem_ids
+    assert "legacy-tabs" in elem_ids
 
 
 # ---------------------------------------------------------------------------
