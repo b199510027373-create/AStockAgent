@@ -670,6 +670,175 @@ def test_migration_rebuilds_legacy_forecast_primary_key(ledger_db: Path) -> None
         rows = list(conn.execute("SELECT decision_id, forecast_id FROM decision_forecasts"))
     assert primary_key == ["decision_id", "forecast_id"]
     assert rows == [("dec-old", "fc-1")]
+    backup = ledger_db.with_name(ledger_db.name + ".pre-forecast-migration.bak")
+    assert backup.exists()
+
+
+def test_migration_rolls_back_when_rebuild_fails(ledger_db: Path) -> None:
+    with sqlite3.connect(ledger_db) as conn:
+        conn.execute("DROP TABLE IF EXISTS decision_forecasts")
+        conn.execute(
+            """
+            CREATE TABLE decision_forecasts (
+                forecast_id TEXT PRIMARY KEY,
+                decision_id TEXT NOT NULL,
+                statement TEXT,
+                probability REAL NOT NULL,
+                due_date TEXT NOT NULL,
+                status TEXT NOT NULL,
+                resolution TEXT,
+                resolved_at TEXT,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO decision_forecasts VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                "fc-1",
+                "dec-old",
+                None,
+                0.6,
+                "2027-01-01",
+                "open",
+                None,
+                None,
+                "2026-12-09T00:00:00+00:00",
+            ),
+        )
+
+    with pytest.raises(sqlite3.IntegrityError), ledger.transaction():
+        pass
+
+    with sqlite3.connect(ledger_db) as conn:
+        columns = list(conn.execute("PRAGMA table_info(decision_forecasts)"))
+        primary_key = [row[1] for row in sorted(columns, key=lambda row: row[5]) if row[5]]
+        rows = list(
+            conn.execute(
+                "SELECT decision_id, forecast_id, statement FROM decision_forecasts"
+            )
+        )
+        legacy = list(
+            conn.execute("SELECT name FROM sqlite_master WHERE name='decision_forecasts_v1'")
+        )
+    assert primary_key == ["forecast_id"]
+    assert rows == [("dec-old", "fc-1", None)]
+    assert legacy == []
+
+
+def test_migration_recovers_legacy_table_from_interrupted_rename(ledger_db: Path) -> None:
+    with ledger.transaction():
+        pass
+    with sqlite3.connect(ledger_db) as conn:
+        conn.execute("ALTER TABLE decision_forecasts RENAME TO decision_forecasts_v1")
+        conn.execute(
+            """
+            CREATE TABLE decision_forecasts (
+                forecast_id TEXT NOT NULL,
+                decision_id TEXT NOT NULL,
+                statement TEXT NOT NULL,
+                probability REAL NOT NULL,
+                due_date TEXT NOT NULL,
+                status TEXT NOT NULL,
+                resolution TEXT,
+                resolved_at TEXT,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (decision_id, forecast_id)
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO decision_forecasts_v1 VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                "fc-1",
+                "dec-old",
+                "旧预测",
+                0.6,
+                "2027-01-01",
+                "open",
+                None,
+                None,
+                "2026-12-09T00:00:00+00:00",
+            ),
+        )
+
+    with pytest.warns(RuntimeWarning, match="恢复 1 条预测"), ledger.transaction():
+        pass
+
+    with sqlite3.connect(ledger_db) as conn:
+        rows = list(conn.execute("SELECT decision_id, forecast_id FROM decision_forecasts"))
+        legacy = list(
+            conn.execute("SELECT name FROM sqlite_master WHERE name='decision_forecasts_v1'")
+        )
+        indexes = list(
+            conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='index' "
+                "AND name='idx_decision_forecasts_decision'"
+            )
+        )
+    assert rows == [("dec-old", "fc-1")]
+    assert legacy == []
+    assert indexes == [("idx_decision_forecasts_decision",)]
+
+
+def test_migration_refuses_conflicting_legacy_merge(ledger_db: Path) -> None:
+    with ledger.transaction():
+        pass
+    with sqlite3.connect(ledger_db) as conn:
+        conn.execute("ALTER TABLE decision_forecasts RENAME TO decision_forecasts_v1")
+        conn.execute(
+            """
+            CREATE TABLE decision_forecasts (
+                forecast_id TEXT NOT NULL,
+                decision_id TEXT NOT NULL,
+                statement TEXT NOT NULL,
+                probability REAL NOT NULL,
+                due_date TEXT NOT NULL,
+                status TEXT NOT NULL,
+                resolution TEXT,
+                resolved_at TEXT,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (decision_id, forecast_id)
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO decision_forecasts_v1 VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                "fc-1",
+                "dec-old",
+                "旧预测",
+                0.6,
+                "2027-01-01",
+                "open",
+                None,
+                None,
+                "2026-12-09T00:00:00+00:00",
+            ),
+        )
+        conn.execute(
+            "INSERT INTO decision_forecasts VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                "fc-1",
+                "dec-old",
+                "新预测",
+                0.6,
+                "2027-01-01",
+                "open",
+                None,
+                None,
+                "2026-12-09T00:00:00+00:00",
+            ),
+        )
+
+    with pytest.raises(RuntimeError, match="内容不一致"), ledger.transaction():
+        pass
+
+    with sqlite3.connect(ledger_db) as conn:
+        legacy_rows = list(conn.execute("SELECT statement FROM decision_forecasts_v1"))
+        current_rows = list(conn.execute("SELECT statement FROM decision_forecasts"))
+    assert legacy_rows == [("旧预测",)]
+    assert current_rows == [("新预测",)]
 
 
 def test_outcome_rejects_inconsistent_excess_return(ledger_db: Path) -> None:
@@ -679,13 +848,50 @@ def test_outcome_rejects_inconsistent_excess_return(ledger_db: Path) -> None:
         ledger.save_decision_outcome(
             {
                 "decision_id": brief.decision_id,
-                "as_of": "2027-01-09",
+                "as_of": "2026-12-09",
                 "verdict": "as_expected",
                 "realized_return": 0.10,
                 "benchmark_return": 0.05,
                 "excess_return": 0.50,
                 "attribution": "配置贡献",
                 "lessons": "继续按计划",
+            }
+        )
+    assert ledger.list_decision_outcomes() == []
+
+
+def test_ledger_outcome_rejects_future_as_of(ledger_db: Path) -> None:
+    brief = _brief()
+    confirm_decision(brief, confirmed_by="user", confirm=True)
+    with pytest.raises(ValueError, match="晚于今天"):
+        ledger.save_decision_outcome(
+            {
+                "decision_id": brief.decision_id,
+                "as_of": "2027-01-09",
+                "verdict": "mixed",
+                "realized_return": 0.04,
+                "benchmark_return": 0.02,
+                "attribution": "测试",
+                "lessons": "测试",
+            },
+            today=date(2026, 12, 10),
+        )
+    assert ledger.list_decision_outcomes() == []
+
+
+def test_ledger_outcome_rejects_malformed_as_of(ledger_db: Path) -> None:
+    brief = _brief()
+    confirm_decision(brief, confirmed_by="user", confirm=True)
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        ledger.save_decision_outcome(
+            {
+                "decision_id": brief.decision_id,
+                "as_of": "2026/12/09",
+                "verdict": "mixed",
+                "realized_return": 0.04,
+                "benchmark_return": 0.02,
+                "attribution": "测试",
+                "lessons": "测试",
             }
         )
     assert ledger.list_decision_outcomes() == []

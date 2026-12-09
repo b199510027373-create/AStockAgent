@@ -6,8 +6,9 @@ import json
 import logging
 import os
 import sqlite3
+import warnings
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -184,6 +185,107 @@ _JOB_FIELDS = (
 )
 
 
+_FORECAST_COLUMNS = (
+    "forecast_id",
+    "decision_id",
+    "statement",
+    "probability",
+    "due_date",
+    "status",
+    "resolution",
+    "resolved_at",
+    "created_at",
+)
+
+_FORECAST_TABLE_DDL = """
+CREATE TABLE decision_forecasts (
+    forecast_id TEXT NOT NULL,
+    decision_id TEXT NOT NULL,
+    statement TEXT NOT NULL,
+    probability REAL NOT NULL,
+    due_date TEXT NOT NULL,
+    status TEXT NOT NULL,
+    resolution TEXT,
+    resolved_at TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (decision_id, forecast_id)
+)
+"""
+
+
+def _table_names(conn: sqlite3.Connection) -> set[str]:
+    rows = conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    return {str(row[0]) for row in rows}
+
+
+def _primary_key_columns(conn: sqlite3.Connection, table: str) -> list[str]:
+    info = list(conn.execute(f"PRAGMA table_info({table})"))
+    return [
+        str(row["name"])
+        for row in sorted(info, key=lambda item: item["pk"])
+        if row["pk"]
+    ]
+
+
+def _backup_before_forecast_migration(conn: sqlite3.Connection) -> Path:
+    source = _db_path()
+    backup = source.with_name(source.name + ".pre-forecast-migration.bak")
+    target = sqlite3.connect(backup)
+    try:
+        conn.backup(target)
+    finally:
+        target.close()
+    return backup
+
+
+def _insert_forecast_rows(conn: sqlite3.Connection, rows: list[dict]) -> int:
+    columns = ", ".join(_FORECAST_COLUMNS)
+    placeholders = ", ".join("?" for _ in _FORECAST_COLUMNS)
+    conn.executemany(
+        f"INSERT INTO decision_forecasts ({columns}) VALUES ({placeholders})",
+        [tuple(row[column] for column in _FORECAST_COLUMNS) for row in rows],
+    )
+    return len(rows)
+
+
+def _recover_legacy_forecasts(conn: sqlite3.Connection, backup: Path) -> None:
+    """合并非原子迁移留下的 _v1 表；内容冲突时拒绝静默覆盖。"""
+    columns = ", ".join(_FORECAST_COLUMNS)
+    legacy_rows = [
+        dict(row)
+        for row in conn.execute(f"SELECT {columns} FROM decision_forecasts_v1")
+    ]
+    existing = {
+        (str(row["decision_id"]), str(row["forecast_id"])): row
+        for row in conn.execute(f"SELECT {columns} FROM decision_forecasts")
+    }
+    missing: list[dict] = []
+    for row in legacy_rows:
+        key = (str(row["decision_id"]), str(row["forecast_id"]))
+        current = existing.get(key)
+        if current is None:
+            missing.append(row)
+            continue
+        if any(current[column] != row[column] for column in _FORECAST_COLUMNS):
+            raise RuntimeError(
+                "检测到未完成的决策预测迁移：decision_forecasts_v1 与 "
+                f"decision_forecasts 在 {key} 上内容不一致。数据库与迁移前备份保留在 "
+                f"{backup}；请先备份，人工比对/合并冲突行后重试，不会自动丢弃旧预测。"
+            )
+    restored = _insert_forecast_rows(conn, missing)
+    conn.execute("DROP TABLE decision_forecasts_v1")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_decision_forecasts_decision "
+        "ON decision_forecasts(decision_id)"
+    )
+    warnings.warn(
+        f"已从未完成的迁移中恢复 {restored} 条预测并移除 decision_forecasts_v1；"
+        f"迁移前备份：{backup}",
+        RuntimeWarning,
+        stacklevel=2,
+    )
+
+
 def _migrate(conn: sqlite3.Connection) -> None:
     """旧库就地补列（CREATE TABLE IF NOT EXISTS 不会改旧表）。"""
     run_columns = {row["name"] for row in conn.execute("PRAGMA table_info(runs)")}
@@ -209,39 +311,60 @@ def _migrate(conn: sqlite3.Connection) -> None:
     job_columns = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
     if job_columns and "as_of" not in job_columns:
         conn.execute("ALTER TABLE jobs ADD COLUMN as_of TEXT")
-    forecast_info = list(conn.execute("PRAGMA table_info(decision_forecasts)"))
-    pk_columns = [
-        row["name"] for row in sorted(forecast_info, key=lambda item: item["pk"]) if row["pk"]
-    ]
-    if pk_columns != ["decision_id", "forecast_id"]:
-        # v1 把 forecast_id 当全局主键；Brief 只保证单份内唯一。重建为复合主键。
-        conn.executescript(
-            """
-            DROP INDEX IF EXISTS idx_decision_forecasts_decision;
-            ALTER TABLE decision_forecasts RENAME TO decision_forecasts_v1;
-            CREATE TABLE decision_forecasts (
-                forecast_id TEXT NOT NULL,
-                decision_id TEXT NOT NULL,
-                statement TEXT NOT NULL,
-                probability REAL NOT NULL,
-                due_date TEXT NOT NULL,
-                status TEXT NOT NULL,
-                resolution TEXT,
-                resolved_at TEXT,
-                created_at TEXT NOT NULL,
-                PRIMARY KEY (decision_id, forecast_id)
-            );
-            INSERT INTO decision_forecasts
-                (forecast_id, decision_id, statement, probability, due_date, status,
-                 resolution, resolved_at, created_at)
-            SELECT forecast_id, decision_id, statement, probability, due_date, status,
-                   resolution, resolved_at, created_at
-            FROM decision_forecasts_v1;
-            DROP TABLE decision_forecasts_v1;
-            CREATE INDEX IF NOT EXISTS idx_decision_forecasts_decision
-                ON decision_forecasts(decision_id);
-            """
+
+    tables = _table_names(conn)
+    has_legacy = "decision_forecasts_v1" in tables
+    if "decision_forecasts" not in tables:
+        if has_legacy:
+            raise RuntimeError(
+                "检测到 decision_forecasts 缺失但 decision_forecasts_v1 存在；"
+                f"数据库：{_db_path()}。请先备份并人工恢复，不会自动删除旧预测。"
+            )
+        return
+    pk_columns = _primary_key_columns(conn, "decision_forecasts")
+    if pk_columns == ["decision_id", "forecast_id"]:
+        if not has_legacy:
+            return
+        conn.commit()
+        backup = _backup_before_forecast_migration(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            _recover_legacy_forecasts(conn, backup)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        return
+    if has_legacy:
+        raise RuntimeError(
+            "检测到冲突的决策预测迁移状态：旧主键 decision_forecasts 与 "
+            f"decision_forecasts_v1 同时存在。数据库：{_db_path()}；"
+            "请先备份并人工核对，不会自动删除任何表。"
         )
+
+    # v1 把 forecast_id 当全局主键；Brief 只保证单份内唯一。重建为复合主键。
+    conn.commit()
+    backup = _backup_before_forecast_migration(conn)
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute("DROP INDEX IF EXISTS idx_decision_forecasts_decision")
+        conn.execute("ALTER TABLE decision_forecasts RENAME TO decision_forecasts_v1")
+        conn.execute(_FORECAST_TABLE_DDL)
+        columns = ", ".join(_FORECAST_COLUMNS)
+        conn.execute(
+            f"INSERT INTO decision_forecasts ({columns}) "
+            f"SELECT {columns} FROM decision_forecasts_v1"
+        )
+        conn.execute("DROP TABLE decision_forecasts_v1")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_decision_forecasts_decision "
+            "ON decision_forecasts(decision_id)"
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        logger.error("decision_forecasts 主键迁移失败，已回滚；迁移前备份：%s", backup)
+        raise
 
 
 def _connect() -> sqlite3.Connection:
@@ -1028,8 +1151,12 @@ def list_decisions(limit: int = 50) -> list[dict]:
     return rows
 
 
-def save_decision_outcome(payload: dict) -> str:
-    """追加一次结果复盘；只有已确认决策可复盘，记录不可覆盖。"""
+def save_decision_outcome(payload: dict, *, today: date | None = None) -> str:
+    """追加一次结果复盘；只有已确认决策可复盘，记录不可覆盖。
+
+    ``today`` 仅用于测试注入，默认取系统日期；``as_of`` 必须是不晚于今天的
+    ``YYYY-MM-DD`` 日期，避免未来结果提前进入 Memory。
+    """
     if not isinstance(payload, dict):
         raise TypeError("outcome payload 必须是 dict")
     decision_id = str(payload.get("decision_id") or "").strip()
@@ -1041,6 +1168,14 @@ def save_decision_outcome(payload: dict) -> str:
     as_of = str(payload.get("as_of") or "").strip()
     if not as_of:
         raise ValueError("outcome as_of is required")
+    try:
+        as_of_day = date.fromisoformat(as_of)
+    except ValueError as exc:
+        raise ValueError(f"outcome as_of 必须是 YYYY-MM-DD：{as_of!r}") from exc
+    if as_of_day.isoformat() != as_of:
+        raise ValueError(f"outcome as_of 必须是 YYYY-MM-DD：{as_of!r}")
+    if as_of_day > (today or date.today()):
+        raise ValueError("outcome as_of 不能晚于今天")
     realized = _opt_float(payload.get("realized_return"))
     benchmark = _opt_float(payload.get("benchmark_return"))
     if realized is None or benchmark is None:

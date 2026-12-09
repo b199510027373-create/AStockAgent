@@ -432,7 +432,7 @@ def record_outcome(
     }
     if outcome_id:
         payload["outcome_id"] = _text(outcome_id, "outcome_id")
-    saved_id = ledger.save_decision_outcome(payload)
+    saved_id = ledger.save_decision_outcome(payload, today=today)
     return OutcomeReview.from_row({**payload, "outcome_id": saved_id})
 
 
