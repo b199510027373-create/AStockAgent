@@ -91,9 +91,74 @@ CREATE TABLE IF NOT EXISTS tracking (
     computed_at TEXT,
     PRIMARY KEY (run_id, code, horizon)
 );
+CREATE TABLE IF NOT EXISTS decisions (
+    decision_id TEXT PRIMARY KEY,
+    schema_version INTEGER,
+    title TEXT NOT NULL,
+    question TEXT NOT NULL,
+    as_of TEXT NOT NULL,
+    data_as_of TEXT NOT NULL,
+    horizon TEXT NOT NULL,
+    status TEXT NOT NULL,
+    recommendation TEXT,
+    confirmed_by TEXT,
+    confirmed_at TEXT,
+    created_at TEXT NOT NULL,
+    created_by TEXT,
+    no_auto_trade INTEGER NOT NULL DEFAULT 1,
+    brief_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS decision_options (
+    decision_id TEXT NOT NULL,
+    option_id TEXT NOT NULL,
+    title TEXT,
+    action TEXT,
+    is_do_nothing INTEGER NOT NULL DEFAULT 0,
+    summary TEXT,
+    ips_status TEXT,
+    cost_total_bps REAL,
+    cost_amount REAL,
+    expected_return REAL,
+    option_json TEXT,
+    PRIMARY KEY (decision_id, option_id)
+);
+CREATE TABLE IF NOT EXISTS decision_outcomes (
+    outcome_id TEXT PRIMARY KEY,
+    decision_id TEXT NOT NULL,
+    as_of TEXT NOT NULL,
+    verdict TEXT NOT NULL,
+    realized_return REAL,
+    benchmark_return REAL,
+    excess_return REAL,
+    attribution TEXT,
+    lessons TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS decision_forecasts (
+    forecast_id TEXT PRIMARY KEY,
+    decision_id TEXT NOT NULL,
+    statement TEXT NOT NULL,
+    probability REAL NOT NULL,
+    due_date TEXT NOT NULL,
+    status TEXT NOT NULL,
+    resolution TEXT,
+    resolved_at TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS decision_events (
+    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    decision_id TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    actor TEXT,
+    payload_json TEXT,
+    created_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_runs_asof ON runs(data_as_of);
 CREATE INDEX IF NOT EXISTS idx_items_code ON items(code);
 CREATE INDEX IF NOT EXISTS idx_evidence_code ON evidence(code);
+CREATE INDEX IF NOT EXISTS idx_decisions_asof ON decisions(as_of);
+CREATE INDEX IF NOT EXISTS idx_decision_outcomes_decision ON decision_outcomes(decision_id);
+CREATE INDEX IF NOT EXISTS idx_decision_forecasts_decision ON decision_forecasts(decision_id);
 """
 
 
@@ -646,6 +711,450 @@ def stats() -> dict:
             "jobs": conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0],
             "tracking": conn.execute("SELECT COUNT(*) FROM tracking").fetchone()[0],
         }
+
+
+# --- Decision Room / Memory -------------------------------------------------
+#
+# Decision Brief、方案、预测、复盘与审计事件都落在同一个 ledger 里。这里只负责
+# 持久化与查询，不提供任何下单接口；`save_decision` 还会拒绝带下单字段的 payload。
+
+DECISION_STATUSES = ("draft", "confirmed", "rejected")
+OUTCOME_VERDICTS = ("as_expected", "mixed", "against")
+FORECAST_STATUSES = ("open", "hit", "miss", "void")
+_EXECUTION_KEYS = frozenset(
+    {"orders", "order", "executions", "execution", "fills", "trades", "trade_instructions"}
+)
+
+
+def _assert_no_execution_keys(value: Any) -> None:
+    """决策记录只允许研究/审计字段，任何下单字段都直接拒绝。"""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if str(key).strip().lower() in _EXECUTION_KEYS:
+                raise ValueError(f"decision payload 不得包含下单字段：{key!r}")
+            _assert_no_execution_keys(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _assert_no_execution_keys(item)
+
+
+def _timestamp(value: Any = None) -> str:
+    if value is None:
+        return datetime.now().isoformat(timespec="seconds")
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return str(value)
+
+
+def _append_decision_event(
+    conn: sqlite3.Connection,
+    decision_id: str,
+    event_type: str,
+    actor: str,
+    payload: dict | None = None,
+) -> None:
+    conn.execute(
+        """INSERT INTO decision_events
+           (decision_id, event_type, actor, payload_json, created_at)
+           VALUES (?,?,?,?,?)""",
+        (
+            decision_id,
+            event_type,
+            actor,
+            _json(payload or {}),
+            datetime.now().isoformat(timespec="seconds"),
+        ),
+    )
+
+
+def save_decision(
+    payload: dict,
+    *,
+    confirmed_by: str | None = None,
+    confirmed_at: str | None = None,
+) -> str:
+    """写入一份 Decision Brief（draft 或用户确认后的 confirmed）。
+
+    * 同一 ``decision_id`` 不可重复写入，已确认决策不可改写；
+    * ``confirmed`` 必须带确认人；``no_auto_trade`` 必须为 True；
+    * 预测自动以 ``open`` 状态进入预测台账。
+    """
+    if not isinstance(payload, dict):
+        raise TypeError("decision payload 必须是 dict")
+    _assert_no_execution_keys(payload)
+    decision_id = str(payload.get("decision_id") or "").strip()
+    if not decision_id:
+        raise ValueError("decision_id is required")
+    status = str(payload.get("status") or "draft")
+    if status not in DECISION_STATUSES:
+        raise ValueError(f"unknown decision status: {status!r}")
+    if payload.get("no_auto_trade") is not True:
+        raise ValueError("no_auto_trade 必须为 True：系统不得自动下单")
+    actor = str(confirmed_by or payload.get("confirmed_by") or "").strip()
+    stamp = _timestamp(confirmed_at or payload.get("confirmed_at"))
+    if status == "confirmed" and not actor:
+        raise ValueError("confirmed decision 必须记录 confirmed_by")
+    for field in ("title", "question", "as_of", "data_as_of", "horizon", "created_at"):
+        if not str(payload.get(field) or "").strip():
+            raise ValueError(f"decision payload 缺少 {field}")
+    options = payload.get("options") or []
+    forecasts = payload.get("forecasts") or []
+    if not isinstance(options, list) or not isinstance(forecasts, list):
+        raise TypeError("options/forecasts 必须是 list")
+    brief_json = json.dumps(payload, ensure_ascii=False, default=str)
+    with transaction() as conn:
+        existing = conn.execute(
+            "SELECT status FROM decisions WHERE decision_id=?", (decision_id,)
+        ).fetchone()
+        if existing:
+            raise ValueError(f"decision 已存在于 ledger，不可改写：{decision_id}")
+        conn.execute(
+            """INSERT INTO decisions
+               (decision_id, schema_version, title, question, as_of, data_as_of, horizon,
+                status, recommendation, confirmed_by, confirmed_at, created_at, created_by,
+                no_auto_trade, brief_json)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                decision_id,
+                payload.get("schema_version"),
+                str(payload.get("title") or ""),
+                str(payload.get("question") or ""),
+                str(payload.get("as_of") or ""),
+                str(payload.get("data_as_of") or ""),
+                str(payload.get("horizon") or ""),
+                status,
+                str(payload.get("recommendation_id") or ""),
+                actor or None,
+                stamp if status == "confirmed" else None,
+                _timestamp(payload.get("created_at")),
+                str(payload.get("created_by") or ""),
+                1,
+                brief_json,
+            ),
+        )
+        for option in options:
+            if not isinstance(option, dict):
+                raise TypeError("每个 option 必须是 dict")
+            option_id = str(option.get("option_id") or "").strip()
+            if not option_id:
+                raise ValueError("option_id is required")
+            cost = option.get("cost") or {}
+            if not isinstance(cost, dict):
+                raise TypeError("option.cost 必须是 dict")
+            total_bps = _opt_float(cost.get("total_bps"))
+            if total_bps is None:
+                total_bps = sum(
+                    _opt_float(cost.get(name)) or 0.0
+                    for name in ("fee_bps", "tax_bps", "slippage_bps", "impact_bps", "opportunity_bps")
+                )
+            expected = _opt_float(option.get("expected_return"))
+            if expected is None:
+                scenarios = option.get("scenarios") or []
+                expected = sum(
+                    (_opt_float(item.get("probability")) or 0.0)
+                    * (_opt_float(item.get("expected_return")) or 0.0)
+                    for item in scenarios
+                    if isinstance(item, dict)
+                )
+            ips_fit = option.get("ips_fit") or {}
+            conn.execute(
+                """INSERT INTO decision_options
+                   (decision_id, option_id, title, action, is_do_nothing, summary,
+                    ips_status, cost_total_bps, cost_amount, expected_return, option_json)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    decision_id,
+                    option_id,
+                    str(option.get("title") or ""),
+                    str(option.get("action") or ""),
+                    1 if option.get("action") == "do_nothing" else 0,
+                    str(option.get("summary") or ""),
+                    str(ips_fit.get("status") or "") if isinstance(ips_fit, dict) else "",
+                    total_bps,
+                    _opt_float(cost.get("absolute_amount")),
+                    expected,
+                    json.dumps(option, ensure_ascii=False, default=str),
+                ),
+            )
+        for forecast in forecasts:
+            if not isinstance(forecast, dict):
+                raise TypeError("每个 forecast 必须是 dict")
+            forecast_id = str(forecast.get("forecast_id") or "").strip()
+            if not forecast_id:
+                raise ValueError("forecast_id is required")
+            probability = _opt_float(forecast.get("probability"))
+            if probability is None:
+                raise ValueError(f"forecast {forecast_id} 缺少 probability")
+            conn.execute(
+                """INSERT INTO decision_forecasts
+                   (forecast_id, decision_id, statement, probability, due_date, status,
+                    resolution, resolved_at, created_at)
+                   VALUES (?,?,?,?,?,?,?,?,?)""",
+                (
+                    forecast_id,
+                    decision_id,
+                    str(forecast.get("statement") or ""),
+                    probability,
+                    str(forecast.get("due_date") or ""),
+                    "open",
+                    None,
+                    None,
+                    _timestamp(payload.get("created_at")),
+                ),
+            )
+        _append_decision_event(
+            conn,
+            decision_id,
+            status,
+            actor,
+            {"status": status, "options": len(options), "forecasts": len(forecasts)},
+        )
+    return decision_id
+
+
+def get_decision(decision_id: str) -> dict | None:
+    """读取一份决策及其方案、预测、复盘与审计事件。"""
+    with _read() as conn:
+        row = conn.execute(
+            "SELECT * FROM decisions WHERE decision_id=?", (decision_id,)
+        ).fetchone()
+        if not row:
+            return None
+        out = dict(row)
+        out["brief"] = json.loads(out.pop("brief_json") or "{}")
+        out["options"] = [
+            json.loads(item["option_json"] or "{}")
+            for item in conn.execute(
+                "SELECT option_json FROM decision_options WHERE decision_id=? ORDER BY rowid",
+                (decision_id,),
+            )
+        ]
+        out["forecasts"] = [
+            dict(item)
+            for item in conn.execute(
+                "SELECT * FROM decision_forecasts WHERE decision_id=? ORDER BY due_date, forecast_id",
+                (decision_id,),
+            )
+        ]
+        out["outcomes"] = [
+            dict(item)
+            for item in conn.execute(
+                "SELECT * FROM decision_outcomes WHERE decision_id=? ORDER BY as_of, created_at",
+                (decision_id,),
+            )
+        ]
+        out["events"] = [
+            dict(item)
+            for item in conn.execute(
+                "SELECT * FROM decision_events WHERE decision_id=? ORDER BY event_id",
+                (decision_id,),
+            )
+        ]
+        return out
+
+
+def list_decisions(limit: int = 50) -> list[dict]:
+    with _read() as conn:
+        rows = [
+            dict(item)
+            for item in conn.execute(
+                """SELECT decision_id, title, question, status, as_of, data_as_of, horizon,
+                          recommendation, confirmed_by, confirmed_at, created_at
+                   FROM decisions ORDER BY as_of DESC, created_at DESC LIMIT ?""",
+                (max(1, int(limit)),),
+            ).fetchall()
+        ]
+        option_rows = [
+            dict(item)
+            for item in conn.execute(
+                "SELECT decision_id, option_id, title, action, is_do_nothing, ips_status, "
+                "cost_total_bps, cost_amount, expected_return FROM decision_options"
+            ).fetchall()
+        ]
+    grouped: dict[str, list[dict]] = {}
+    for option in option_rows:
+        grouped.setdefault(str(option.pop("decision_id")), []).append(option)
+    for row in rows:
+        row["options"] = grouped.get(str(row["decision_id"]), [])
+    return rows
+
+
+def save_decision_outcome(payload: dict) -> str:
+    """追加一次结果复盘；只有已确认决策可复盘，记录不可覆盖。"""
+    if not isinstance(payload, dict):
+        raise TypeError("outcome payload 必须是 dict")
+    decision_id = str(payload.get("decision_id") or "").strip()
+    if not decision_id:
+        raise ValueError("decision_id is required")
+    verdict = str(payload.get("verdict") or "")
+    if verdict not in OUTCOME_VERDICTS:
+        raise ValueError(f"unknown outcome verdict: {verdict!r}")
+    as_of = str(payload.get("as_of") or "").strip()
+    if not as_of:
+        raise ValueError("outcome as_of is required")
+    realized = _opt_float(payload.get("realized_return"))
+    benchmark = _opt_float(payload.get("benchmark_return"))
+    if realized is None or benchmark is None:
+        raise ValueError("outcome 需要 realized_return 与 benchmark_return")
+    attribution = str(payload.get("attribution") or "").strip()
+    lessons = str(payload.get("lessons") or "").strip()
+    if not attribution or not lessons:
+        raise ValueError("outcome 必须写归因与教训")
+    created_at = _timestamp(payload.get("created_at"))
+    excess = _opt_float(payload.get("excess_return"))
+    if excess is None:
+        excess = realized - benchmark
+    outcome_id = str(payload.get("outcome_id") or "").strip()
+    if not outcome_id:
+        raw = f"{decision_id}|{as_of}|{created_at}|{realized}|{benchmark}"
+        outcome_id = "out_" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
+    with transaction() as conn:
+        decision = conn.execute(
+            "SELECT status FROM decisions WHERE decision_id=?", (decision_id,)
+        ).fetchone()
+        if not decision:
+            raise ValueError(f"decision 不存在：{decision_id}")
+        if decision["status"] != "confirmed":
+            raise ValueError("只有已确认决策可以写复盘")
+        try:
+            conn.execute(
+                """INSERT INTO decision_outcomes
+                   (outcome_id, decision_id, as_of, verdict, realized_return, benchmark_return,
+                    excess_return, attribution, lessons, created_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    outcome_id,
+                    decision_id,
+                    as_of,
+                    verdict,
+                    realized,
+                    benchmark,
+                    excess,
+                    attribution,
+                    lessons,
+                    created_at,
+                ),
+            )
+        except sqlite3.IntegrityError as exc:
+            raise ValueError(f"outcome 已存在：{outcome_id}") from exc
+        _append_decision_event(
+            conn,
+            decision_id,
+            "outcome_recorded",
+            str(payload.get("recorded_by") or ""),
+            {"outcome_id": outcome_id, "verdict": verdict, "excess_return": excess},
+        )
+    return outcome_id
+
+
+def list_decision_outcomes(
+    decision_id: str | None = None,
+    limit: int = 200,
+) -> list[dict]:
+    sql = "SELECT * FROM decision_outcomes"
+    params: list[Any] = []
+    if decision_id is not None:
+        sql += " WHERE decision_id=?"
+        params.append(decision_id)
+    sql += " ORDER BY as_of DESC, created_at DESC LIMIT ?"
+    params.append(max(1, int(limit)))
+    with _read() as conn:
+        return [dict(item) for item in conn.execute(sql, params).fetchall()]
+
+
+def get_decision_forecast(forecast_id: str) -> dict | None:
+    with _read() as conn:
+        row = conn.execute(
+            "SELECT * FROM decision_forecasts WHERE forecast_id=?", (forecast_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def list_decision_forecasts(
+    decision_id: str | None = None,
+    status: str | None = None,
+    limit: int = 200,
+) -> list[dict]:
+    if status is not None and status not in FORECAST_STATUSES:
+        raise ValueError(f"unknown forecast status: {status!r}")
+    sql = "SELECT * FROM decision_forecasts"
+    clauses: list[str] = []
+    params: list[Any] = []
+    if decision_id is not None:
+        clauses.append("decision_id=?")
+        params.append(decision_id)
+    if status is not None:
+        clauses.append("status=?")
+        params.append(status)
+    if clauses:
+        sql += " WHERE " + " AND ".join(clauses)
+    sql += " ORDER BY due_date, forecast_id LIMIT ?"
+    params.append(max(1, int(limit)))
+    with _read() as conn:
+        return [dict(item) for item in conn.execute(sql, params).fetchall()]
+
+
+def resolve_decision_forecast(
+    forecast_id: str,
+    *,
+    status: str,
+    resolution: str,
+    resolved_at: str | None = None,
+) -> bool:
+    """结算一条 open 预测；已结算的不能再次结算。"""
+    if status not in ("hit", "miss", "void"):
+        raise ValueError(f"unknown forecast resolution: {status!r}")
+    text = str(resolution or "").strip()
+    if not text:
+        raise ValueError("预测结算必须写依据")
+    stamp = _timestamp(resolved_at)
+    with transaction() as conn:
+        row = conn.execute(
+            "SELECT decision_id, status FROM decision_forecasts WHERE forecast_id=?",
+            (forecast_id,),
+        ).fetchone()
+        if not row:
+            raise ValueError(f"forecast 不存在：{forecast_id}")
+        if row["status"] != "open":
+            raise ValueError(f"forecast 已结算：{forecast_id}")
+        cur = conn.execute(
+            """UPDATE decision_forecasts
+               SET status=?, resolution=?, resolved_at=?
+               WHERE forecast_id=? AND status='open'""",
+            (status, text, stamp, forecast_id),
+        )
+        if cur.rowcount == 0:
+            raise ValueError(f"forecast 已结算：{forecast_id}")
+        _append_decision_event(
+            conn,
+            str(row["decision_id"]),
+            "forecast_resolved",
+            "",
+            {"forecast_id": forecast_id, "status": status},
+        )
+    return True
+
+
+def decision_stats() -> dict:
+    with _read() as conn:
+        by_status = {
+            str(row["status"]): row["n"]
+            for row in conn.execute(
+                "SELECT status, COUNT(*) AS n FROM decisions GROUP BY status"
+            )
+        }
+        return {
+            "decisions": conn.execute("SELECT COUNT(*) FROM decisions").fetchone()[0],
+            "by_status": by_status,
+            "options": conn.execute("SELECT COUNT(*) FROM decision_options").fetchone()[0],
+            "outcomes": conn.execute("SELECT COUNT(*) FROM decision_outcomes").fetchone()[0],
+            "forecasts": conn.execute("SELECT COUNT(*) FROM decision_forecasts").fetchone()[0],
+            "forecasts_open": conn.execute(
+                "SELECT COUNT(*) FROM decision_forecasts WHERE status='open'"
+            ).fetchone()[0],
+            "events": conn.execute("SELECT COUNT(*) FROM decision_events").fetchone()[0],
+        }
+
 
 
 def main() -> None:
