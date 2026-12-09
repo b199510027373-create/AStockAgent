@@ -95,7 +95,7 @@ export PYTHONPATH=$PWD     # Linux / macOS
 | 2 | `stream` | 提问后用 MutationObserver 记录状态与 `.message-content` 长度 | 出现 `正在输出回答`，且回答文本长度至少有 3 个不同值（证明是增量流而非一次性） |
 | 3 | `steps` | 生成结束 | `ol.astock-steps li` ≥ 3 且 `data-status` 全为 `ok`，每步有参数与耗时；正文含 `read_file`、`已读取工具结果`、`✅ 已完成` |
 | 4 | `figure` | 检查图表区 | `iframe.astock-figure-frame` 的 `srcdoc` 含 `smoke-chart`；图注为 `营收趋势｜数据截至 2025-12-31｜数据时间 2026-03-20`；正文含 `查看图表 spec / 来源` |
-| 5 | `citations` | 点击首个引用链接 | `a[href^="#cite-"]` ≥ 2；点击后 `location.hash === "#cite-1"`，卡片含 `文件：年报.pdf` 与 `定位：` |
+| 5 | `citations` | 等待并点击首个引用链接 | `a[href^="#cite-"]` ≥ 2 且目标详情卡已渲染（多轮锚点是 `#cite-1-1` 这类命名空间 id）；有限等待（默认 30s）后点击**实际 DOM 里的锚点**，`location.hash` 等于该锚点，卡片含 `文件：年报.pdf` 与 `定位：`；超时错误里带 hrefs/cards/hash/完成数与正文尾部 |
 | 6 | `interrupt` | 流式开始后点 `⏹ 中断`，再问一轮 | 状态含 `已停止输出` 或 `已中断`，半截回答非空且含 `保留`；随后一轮必须**新增**一次 `✅ 已完成`（数量比发送前多），且末条不再含 `正在输出回答` / `正在分析问题`（只看全页存在会被上一轮完成标记或本轮流式中间态提前满足） |
 | + | `audit` | 查夹具 sqlite | `agent_runs` ≥ 2 且 `agent_steps` ≥ 4（AGENT-02 每次工具调用落库） |
 | + | `degraded` | 打开未配置模型的实例 | 横幅含 `模型未就绪` |
@@ -103,6 +103,8 @@ export PYTHONPATH=$PWD     # Linux / macOS
 ## 失败判据
 
 - 任一检查抛 `AssertionError` → 打印 `FAIL <id> :: <detail>` 与上下文，写 `report.json`，退出码 **1**。
+- `citations` 的锚点按轮次命名空间化（首轮是 `#cite-1-1`，不是 `#cite-1`）；驱动在 30s 预算内轮询
+  「锚点 ≥2 且目标详情卡已渲染」，超时错误里保留 hrefs/cards/hash/完成数与正文尾部，不静默放过。
 - 启动失败：夹具 180s 内没有 `READY url=`、降级夹具 180s 内没有就绪（未传 `--no-degraded` 时）、
   浏览器 60s 内没有 `/json/version`、或驱动超时 → `FAIL ...` 并打印对应日志尾部，退出码 **1**。
 - **`run.json` 在每条失败路径上都会写**，`stage` 字段指出失败停在 `fixture` / `degraded` /
@@ -139,6 +141,8 @@ export PYTHONPATH=$PWD     # Linux / macOS
 
 - 断言绑定 Gradio 前端 DOM 与中文文案（`.message-content`、`iframe.astock-figure-frame`、
   `button` 文案、`ol.astock-steps`）；升级 Gradio 或改文案时要同步 `smoke_drive.py` 与 `fixture_app.py`。
+- 引用锚点 id 由 `link_answer_citations(turn=...)` 按轮次命名空间化成 `#cite-<轮次>-<序号>`
+  （`astock/agent_chat_ui.py`）；驱动只按实际 DOM 取锚点并等待对应详情卡，改命名规则时要同步本驱动。
 - 图表只校验 `srcdoc` 与图注，不做像素比对，避免 headless 字体/缩放差异造成假失败。
 - 上传走 `DOM.setFileInputFiles`，没有经过系统文件选择框；真实浏览器点击流程不覆盖。
 - 只覆盖夹具中的确定性假模型，不评估真实模型质量、网络与限流。
@@ -166,7 +170,7 @@ PASS upload :: 2/2 成功；年报.pdf（PDF 3 页）、利润表.xlsx（1 张�
 PASS stream :: 状态序列 ['正在分析问题', '已调用 read_file', '正在输出回答']；回答长度出现 168 个不同值
 PASS steps :: 3 个步骤全 ok，参数 3 条、耗时 3 条
 PASS figure :: 3 个内嵌 iframe（srcdoc 含 smoke-chart），caption 匹配
-PASS citations :: 3 条引用，点击 #cite-1 后 hash 生效并显示文件/定位
+PASS citations :: 2 条引用，点击 #cite-1-1 后 hash 生效并显示文件/定位
 PASS interrupt :: 中断保留 32 字，随后再问一轮已完成
 PASS audit :: agent_runs=6 agent_steps=24（AGENT-02）
 PASS degraded :: 无模型时页面可打开，横幅显示「模型未就绪」

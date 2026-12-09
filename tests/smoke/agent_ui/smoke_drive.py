@@ -8,8 +8,9 @@
 ``steps``    步骤时间线 ``ol.astock-steps`` ≥3 项且全为 ``data-status=ok``
 ``figure``   内嵌 ``iframe.astock-figure-frame`` 的 srcdoc 含图表标记，
              caption 带「数据截至/数据时间」，正文有「查看图表 spec / 来源」
-``citations`` 锚点 ``a[href^="#cite-"]`` ≥2，点击 ``#cite-1`` 后 URL 带 hash、
-             详情卡显示文件名与定位
+``citations`` 引用锚点 ``a[href^="#cite-"]`` ≥2（兼容 ``#cite-1`` 与多轮
+             ``#cite-1-1``），有限等待后点击实际锚点，URL 带 hash、详情卡显示
+             文件名与定位
 ``interrupt`` 流式阶段点「⏹ 中断」保留半截回答，且随后再问能正常完成
 ===========  ==========================================================
 
@@ -21,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sqlite3
 import sys
 import time
@@ -39,6 +41,28 @@ CHECKS = ("upload", "stream", "steps", "figure", "citations", "interrupt")
 #: 与 fixture_app.py 的夹具常量对齐：改了夹具必须同步改这里（契约测试会看）。
 CHART_MARKER = "smoke-chart"
 FIGURE_CAPTION = "营收趋势｜数据截至 2025-12-31｜数据时间 2026-03-20"
+
+#: 引用锚点：单轮是 ``#cite-1``，多轮按轮次命名空间化成 ``#cite-1-1``
+#: （plan-20261128-005 / 评审 iss-mx3hm0he）。驱动只认实际渲染出的锚点，
+#: 不写死轮次前缀；有限等待 + 重试，超时把 DOM 现场写进错误信息。
+_CITATION_HREF_RE = re.compile(r"^#cite-\d+(?:-\d+)?$")
+_CITATION_MIN_LINKS = 2
+_CITATION_STATE_JS = """(() => {
+  const anchors = [...document.querySelectorAll('a[href^="#cite-"]')]
+    .map((a) => a.getAttribute('href'));
+  const cards = [...document.querySelectorAll('[id^="cite-"]')].map((el) => el.id);
+  const nodes = [...document.querySelectorAll('.message-content')];
+  const last = nodes.length ? nodes[nodes.length - 1] : null;
+  return {
+    anchors,
+    cards,
+    hash: location.hash,
+    messages: nodes.length,
+    completed: (document.body.innerText.match(/✅ 已完成/g) || []).length,
+    last_len: last ? last.innerText.length : 0,
+    body_tail: document.body.innerText.slice(-400),
+  };
+})()"""
 
 _OBSERVER_JS = """(() => {
   window.__smokeSeen = [];
@@ -247,23 +271,122 @@ def check_figure(cdp: CDP, shots_dir: Path | None) -> str:
     )
 
 
+def _citation_state(cdp: CDP) -> dict[str, Any]:
+    """读一次引用区现场：锚点、详情卡 id、hash 与正文尾部（失败时当证据）。"""
+    state = cdp.eval(_CITATION_STATE_JS)
+    return state if isinstance(state, dict) else {}
+
+
+def _citation_hrefs(state: dict[str, Any]) -> list[str]:
+    """按实际 DOM 收集命名空间锚点；忽略非 ``#cite-<n>[-<n>]`` 的链接。"""
+    return [
+        href
+        for href in state.get("anchors") or []
+        if isinstance(href, str) and _CITATION_HREF_RE.match(href)
+    ]
+
+
+def _citation_evidence(state: dict[str, Any], note: str) -> str:
+    """把引用区现场压成一行，超时时必须带出去，不能静默失败。"""
+    hrefs = _citation_hrefs(state)
+    cards = [str(card) for card in state.get("cards") or []]
+    tail = str(state.get("body_tail") or "")[-200:]
+    return (
+        f"{note}；hrefs={hrefs[:8]}（共 {len(hrefs)} 条） cards={cards[:8]}"
+        f"（共 {len(cards)} 个） hash={state.get('hash')!r}"
+        f" messages={state.get('messages')} completed={state.get('completed')}"
+        f" last_answer_chars={state.get('last_len')} body_tail={tail!r}"
+    )
+
+
+def _wait_citation_target(
+    cdp: CDP, *, minimum: int, timeout: float
+) -> tuple[str, dict[str, Any]]:
+    """有限等待 ≥min 条锚点，并返回一条指向已渲染详情卡的锚点。
+
+    只看「链接出现」不够：多轮命名空间下链接和卡片 id 必须对得上，
+    所以要求目标卡片的 id 也在 DOM 里，否则点击后 hash 不会落到卡片上。
+    """
+    deadline = time.monotonic() + timeout
+    state: dict[str, Any] = {}
+    while time.monotonic() < deadline:
+        state = _citation_state(cdp)
+        hrefs = _citation_hrefs(state)
+        cards = {str(card) for card in state.get("cards") or []}
+        if len(hrefs) >= minimum:
+            for href in hrefs:
+                if href[1:] in cards:
+                    return href, state
+        time.sleep(0.1)
+    raise AssertionError(
+        _citation_evidence(
+            state,
+            f"引用锚点在 {timeout:.1f}s 内没有就绪（期望 ≥{minimum} 条且详情卡存在）",
+        )
+    )
+
+
+def _click_citation_anchor(cdp: CDP, href: str, *, timeout: float) -> None:
+    """点击锚点；流式/重渲染可能替换节点，所以按 href 重新定位并重试。
+
+    直接 ``querySelector(...).click()`` 在节点缺失时会抛 TypeError，
+    既掩盖了真实原因也拿不到 DOM 证据；这里用 JS 返回布尔值。
+    """
+    selector = f'a[href="{href}"]'
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        clicked = cdp.eval(
+            "(() => { const link = document.querySelector("
+            f"{json.dumps(selector)}); if (!link) return false;"
+            " link.click(); return true; })()"
+        )
+        if clicked:
+            return
+        time.sleep(0.1)
+    raise AssertionError(
+        _citation_evidence(
+            _citation_state(cdp),
+            f"引用锚点 {href} 在 {timeout:.1f}s 内无法点击（节点被重新渲染或未挂载）",
+        )
+    )
+
+
 def check_citations(cdp: CDP, shots_dir: Path | None) -> str:
-    links = int(cdp.eval("document.querySelectorAll('a[href^=\"#cite-\"]').length") or 0)
-    if links < 2:
-        raise AssertionError(f"引用锚点只有 {links} 条（期望 ≥2）")
-    cdp.eval("document.querySelector('a[href=\"#cite-1\"]').click()")
-    cdp.wait_for("location.hash === '#cite-1'", timeout=_timeout(15))
-    if not cdp.eval("document.querySelector('#cite-1') !== null"):
-        raise AssertionError("#cite-1 详情卡不存在")
+    href, state = _wait_citation_target(
+        cdp, minimum=_CITATION_MIN_LINKS, timeout=_timeout(30)
+    )
+    _click_citation_anchor(cdp, href, timeout=_timeout(15))
+    hash_timeout = _timeout(15)
+    try:
+        cdp.wait_for(f"location.hash === {json.dumps(href)}", timeout=hash_timeout)
+    except TimeoutError as exc:
+        raise AssertionError(
+            _citation_evidence(
+                _citation_state(cdp),
+                f"点击 {href} 后 {hash_timeout:.1f}s 内 location.hash 未生效",
+            )
+        ) from exc
+    card_id = json.dumps(href[1:])
+    if not cdp.eval(f"document.getElementById({card_id}) !== null"):
+        raise AssertionError(
+            _citation_evidence(
+                _citation_state(cdp), f"锚点 {href} 指向的详情卡 {href[1:]} 不存在"
+            )
+        )
     text = _body(cdp)
     if "文件：年报.pdf" not in text:
-        raise AssertionError("引用详情卡没有显示「文件：年报.pdf」")
+        raise AssertionError(
+            _citation_evidence(_citation_state(cdp), "引用详情卡没有显示「文件：年报.pdf」")
+        )
     if "定位：" not in text:
-        raise AssertionError("引用详情卡没有显示定位信息")
+        raise AssertionError(
+            _citation_evidence(_citation_state(cdp), "引用详情卡没有显示定位信息")
+        )
     shot = ""
     if shots_dir is not None:
-        shot = _scroll_shot(cdp, "#cite-1", shots_dir / "2-citations.png")
-    return f"{links} 条引用，点击 #cite-1 后 hash 生效并显示文件/定位" + (
+        shot = _scroll_shot(cdp, href, shots_dir / "2-citations.png")
+    links = len(_citation_hrefs(state))
+    return f"{links} 条引用，点击 {href} 后 hash 生效并显示文件/定位" + (
         f"，截图 {shot}" if shot else ""
     )
 
