@@ -493,6 +493,9 @@ def build_research_tabs():
     # 图表回调据此在 Light/Dark token 之间切换（ADR-020 §2.5 数据色对比度）。
     theme_probe = gr.Textbox(value="light", show_label=False, elem_id="ad-theme-probe",
                              elem_classes=["ad-theme-probe"])
+    # 登记给外壳：命令面板「跳转对象」也走 single()，必须复用同一主题探针
+    # （评审 iss-mxgbdz92）。
+    _RESEARCH_SINGLE["theme_probe"] = theme_probe
     with gr.Tabs():
         # — 单股
         with gr.Tab("🔍 单股"):
@@ -655,15 +658,19 @@ def _prefill_command_object(query):
     return gr.update(value=target) if target else gr.update()
 
 
-def _open_command_object(query):
-    """对象命中时触发体检结果（md/plot/pattern）；代码框由预填监听负责。"""
+def _open_command_object(query, theme="light"):
+    """对象命中时触发体检结果（md/plot/pattern）；代码框由预填监听负责。
+
+    ``theme`` 由命令面板 submit 绑定 ``_RESEARCH_SINGLE["theme_probe"]``，
+    保证 Dark 壳层下跳转对象生成的 K 线也走 Dark token（评审 iss-mxgbdz92）。
+    """
     shell = _SHELL.get("shell")
     if shell is None or not _RESEARCH_SINGLE:
         return [gr.update()] * 3
     target = resolve_object_target(query, shell.catalog)
     if not target:
         return [gr.update()] * 3
-    md, plot, pattern = single(target, "basic")
+    md, plot, pattern = single(target, "basic", theme)
     return [md, plot, pattern]
 
 
@@ -699,7 +706,7 @@ with gr.Blocks(title="AStockAgent 私人证券研究台") as app:
         )
         shell.command_box.submit(
             _open_command_object,
-            shell.command_box,
+            [shell.command_box, _RESEARCH_SINGLE["theme_probe"]],
             [_RESEARCH_SINGLE[key] for key in ("md", "plot", "pattern")],
         )
     # Context Bar 的时点随页面加载刷新

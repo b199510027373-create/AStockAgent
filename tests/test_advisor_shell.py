@@ -375,10 +375,10 @@ def test_open_command_object_prefills_target_and_runs_lookup(monkeypatch):
     pytest.importorskip("gradio")
     import app as app_module
 
-    calls: list[tuple[str, str]] = []
+    calls: list[tuple[str, str, str]] = []
 
-    def fake_single(code, view_mode="basic"):
-        calls.append((code, view_mode))
+    def fake_single(code, view_mode="basic", theme="light"):
+        calls.append((code, view_mode, theme))
         return "md", "plot", "pattern"
 
     monkeypatch.setattr(app_module, "single", fake_single)
@@ -396,13 +396,17 @@ def test_open_command_object_prefills_target_and_runs_lookup(monkeypatch):
     result = app_module._open_command_object("600519.SH")
     assert len(result) == 3
     assert tuple(result) == ("md", "plot", "pattern")
-    assert calls == [("600519.SH", "basic")]
+    assert calls == [("600519.SH", "basic", "light")]
+
+    # 显式传 dark 时主题必须透传给 single()（评审 iss-mxgbdz92）
+    app_module._open_command_object("600519.SH", "dark")
+    assert calls[-1] == ("600519.SH", "basic", "dark")
 
     noop = app_module._open_command_object("决策")
     assert len(noop) == 3
     assert all(item.get("__type__") == "update" for item in noop)
     assert app_module._prefill_command_object("决策").get("__type__") == "update"
-    assert len(calls) == 1
+    assert len(calls) == 2
 
 
 def test_app_registers_prefill_and_lookup_on_command_submit():
@@ -426,7 +430,7 @@ def test_app_registers_prefill_and_lookup_on_command_submit():
     assert list(prefill.outputs) == [app_module._RESEARCH_SINGLE["code"]]
     assert "submit" in {trigger for _block_id, trigger in prefill.targets}
 
-    assert list(lookup.inputs) == [shell.command_box]
+    assert list(lookup.inputs) == [shell.command_box, app_module._RESEARCH_SINGLE["theme_probe"]]
     assert list(lookup.outputs) == [app_module._RESEARCH_SINGLE[key] for key in ("md", "plot", "pattern")]
     assert "submit" in {trigger for _block_id, trigger in lookup.targets}
 

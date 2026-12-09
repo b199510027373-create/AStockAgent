@@ -431,6 +431,23 @@ button.secondary { background: transparent !important; border: 1px solid var(--a
 .ad-chart .js-plotly-plot .plotly .modebar-btn path { fill: var(--ad-text-muted) !important; }
 /* 主题探针：隐藏的输入组件，只负责把 Gradio 的 .dark 类带进回调参数。 */
 .ad-theme-probe { display: none !important; }
+/* 主题切换提示：已渲染图表不会自动重绘，syncTheme 给容器加 .ad-chart-stale，
+   用户重跑体检/统计图表后移除（评审 iss-mxgbe8su；ADR-020 §2.5）。 */
+.ad-chart { position: relative; }
+.ad-chart.ad-chart-stale::after {
+  content: "主题已切换，请重新运行图表";
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 6;
+  padding: 2px 8px;
+  border: 1px solid var(--ad-border-hairline);
+  border-radius: 6px;
+  background: var(--ad-bg-elevated);
+  color: var(--ad-text-secondary);
+  font-size: 12px;
+  pointer-events: none;
+}
 
 /* ---------- 响应式：桌面优先 1440，最小 1280 ---------- */
 @media (max-width: 1280px) {

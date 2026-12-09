@@ -845,6 +845,16 @@ def advisor_js() -> str:
   };
   const isDark = () => document.documentElement.classList.contains('dark')
     || document.body.classList.contains('dark');
+  const markChartsStale = () => {
+    document.querySelectorAll('.ad-chart').forEach((box) => {
+      if (box.querySelector('.js-plotly-plot')) box.classList.add('ad-chart-stale');
+    });
+  };
+  const clearChartsStale = () => {
+    document.querySelectorAll('.ad-chart.ad-chart-stale').forEach((box) => {
+      box.classList.remove('ad-chart-stale');
+    });
+  };
   const syncTheme = () => {
     const ta = document.querySelector('#ad-theme-probe textarea');
     if (!ta) return;
@@ -854,6 +864,9 @@ def advisor_js() -> str:
       window.HTMLTextAreaElement.prototype, 'value').set;
     setter.call(ta, want);
     ta.dispatchEvent(new Event('input', { bubbles: true }));
+    // 切主题后已渲染图表不会自动重绘：先加 .ad-chart-stale 提示「请重新运行图表」，
+    // 用户点体检/统计图表按钮时清除提示（服务端按新探针重绘，见 ADR-020 §2.5）。
+    markChartsStale();
   };
   document.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
@@ -865,6 +878,10 @@ def advisor_js() -> str:
   document.addEventListener('change', (event) => {
     const target = event.target;
     if (target && target.closest && target.closest('#ad-workspaces')) syncWorkspaces();
+  }, true);
+  document.addEventListener('click', (event) => {
+    const target = event.target;
+    if (target && target.closest && target.closest('#ad-workspaces button')) clearChartsStale();
   }, true);
   document.addEventListener('DOMContentLoaded', () => { syncWorkspaces(); syncTheme(); });
   new MutationObserver(() => { syncWorkspaces(); syncTheme(); })

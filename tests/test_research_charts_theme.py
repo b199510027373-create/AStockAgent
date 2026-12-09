@@ -9,8 +9,10 @@
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
@@ -235,6 +237,67 @@ def test_theme_probe_wired_into_chart_callbacks(app_module):
     js = advisor_js()
     assert "#ad-theme-probe textarea" in js
     assert "MutationObserver" in js
+
+
+def test_all_single_call_sites_pass_theme():
+    """结构断言：app.py 里每个 ``single(...)`` 调用都必须显式传主题。
+
+    评审 iss-mxgbdz92 的漏点就是命令面板只传了两参，文本包含断言防不住；
+    这里用 AST 逐个调用点检查，避免再漏第四个入口。
+    """
+    tree = ast.parse(APP_SOURCE)
+    calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "single"
+    ]
+    assert len(calls) >= 2, "应至少有单股按钮与命令面板两处 single() 调用"
+    for call in calls:
+        has_theme = len(call.args) >= 3 or any(kw.arg == "theme" for kw in call.keywords)
+        assert has_theme, f"single() 调用缺少主题参数（app.py:{call.lineno}）"
+
+
+def test_command_panel_path_carries_theme(app_module, monkeypatch, ohlcv):
+    """命令面板「跳转对象」必须复用主题探针（评审 iss-mxgbdz92）。"""
+    captured: dict[str, str] = {}
+
+    def fake_single(code, mode="basic", theme="light"):
+        captured.update(code=code, mode=mode, theme=theme)
+        return "md", app_module._plot(ohlcv, code, theme), "pattern"
+
+    monkeypatch.setattr(app_module, "single", fake_single)
+    monkeypatch.setattr(app_module, "resolve_object_target", lambda query, catalog: "600519.SH")
+    monkeypatch.setitem(app_module._SHELL, "shell", SimpleNamespace(catalog=[]))
+    monkeypatch.setitem(app_module._RESEARCH_SINGLE, "md", object())
+
+    _, plot, _ = app_module._open_command_object("茅台", "dark")
+    assert captured == {"code": "600519.SH", "mode": "basic", "theme": "dark"}
+    dark = design.TOKENS["dark"]
+    assert plot.data[0].increasing.line.color == dark["positive"]
+    assert plot.data[0].decreasing.line.color == dark["negative"]
+    assert plot.data[0].increasing.line.color != design.TOKENS["light"]["positive"]
+
+
+def test_theme_switch_shows_stale_hint():
+    """切换主题后已渲染图表不重绘：容器提示重跑，而不是静默保留旧数据色。
+
+    评审 iss-mxgbe8su 的处理口径：.ad-chart-stale 提示 + 用户重跑图表；
+    CSS 提示文案由 design.advisor_css 提供，JS 由 shell.advisor_js 挂载/清除。
+    """
+    from astock.advisor.shell import advisor_js
+
+    js = advisor_js()
+    assert "ad-chart-stale" in js
+    assert "clearChartsStale" in js
+    css = design.advisor_css()
+    assert ".ad-chart.ad-chart-stale::after" in css
+    assert "主题已切换，请重新运行图表" in css
+    # 提示层只能用 CSS 变量（不能把 Light/Dark 的 K 线色写死进 CSS 兜底）
+    stale = css.split(".ad-chart.ad-chart-stale::after", 1)[1].split("}", 1)[0]
+    assert "var(--ad-" in stale
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", stale)
 
 
 def test_p_charts_nav_heatmap_vol_use_tokens(app_module):
