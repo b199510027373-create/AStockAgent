@@ -70,7 +70,9 @@ def _day(value: Any, label: str) -> date:
 def _utc(value: datetime) -> datetime:
     if not isinstance(value, datetime):
         raise MemoryError(f"时间戳必须是 datetime：{value!r}")
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise MemoryError("时间戳必须带时区")
+    return value.astimezone(UTC)
 
 
 def _enum[E: StrEnum](value: Any, enum_type: type[E], label: str) -> E:
@@ -399,6 +401,7 @@ def record_outcome(
     attribution: str,
     lessons: str,
     outcome_id: str | None = None,
+    today: date | None = None,
 ) -> OutcomeReview:
     """为已确认决策追加一次结果复盘，并返回可回读的记录。"""
     detail = ledger.get_decision(decision_id)
@@ -410,6 +413,8 @@ def record_outcome(
     decision_day = date.fromisoformat(str(detail["as_of"]))
     if review_day < decision_day:
         raise MemoryError("复盘日期不能早于决策日")
+    if review_day > (today or date.today()):
+        raise MemoryError("复盘日期不能晚于今天")
     verdict_enum = _enum(verdict, OutcomeVerdict, "复盘结论")
     realized = _num(realized_return, "实现收益")
     benchmark = _num(benchmark_return, "基准收益")
@@ -434,16 +439,17 @@ def record_outcome(
 def resolve_forecast(
     forecast_id: str,
     *,
+    decision_id: str,
     status: ForecastStatus | str,
     resolution: str,
     resolved_at: datetime | None = None,
 ) -> ForecastRecord:
     """结算一条预测：hit / miss / void；已结算的不能重复结算。"""
-    row = ledger.get_decision_forecast(forecast_id)
+    row = ledger.get_decision_forecast(forecast_id, decision_id=decision_id)
     if row is None:
-        raise MemoryError(f"预测不存在：{forecast_id!r}")
+        raise MemoryError(f"预测不存在：{decision_id}/{forecast_id}")
     if row["status"] != ForecastStatus.OPEN.value:
-        raise MemoryError(f"预测已结算：{forecast_id!r}")
+        raise MemoryError(f"预测已结算：{decision_id}/{forecast_id}")
     status_enum = _enum(status, ForecastStatus, "预测结算状态")
     if status_enum is ForecastStatus.OPEN:
         raise MemoryError("结算状态不能是 open")
@@ -451,6 +457,7 @@ def resolve_forecast(
     stamp = _utc(resolved_at or datetime.now(UTC))
     ledger.resolve_decision_forecast(
         forecast_id,
+        decision_id=decision_id,
         status=status_enum.value,
         resolution=text,
         resolved_at=stamp.isoformat(),
@@ -478,8 +485,8 @@ def forecast_ledger(limit: int = 500) -> tuple[ForecastRecord, ...]:
 def memory_snapshot(limit: int = 50) -> MemorySnapshot:
     """聚合决策日志、结果复盘与预测台账；空库返回空视图而不是报错。"""
     summaries = ledger.list_decisions(limit=limit)
-    forecast_rows = ledger.list_decision_forecasts(limit=1000)
-    outcome_rows = ledger.list_decision_outcomes(limit=1000)
+    forecast_rows = ledger.list_decision_forecasts(limit=None)
+    outcome_rows = ledger.list_decision_outcomes(limit=None)
     forecasts = [ForecastRecord.from_row(row) for row in forecast_rows]
     outcomes = [OutcomeReview.from_row(row) for row in outcome_rows]
     by_decision_forecasts: dict[str, list[ForecastRecord]] = {}

@@ -159,6 +159,10 @@ def advisor_page() -> AdvisorPage:
     port = pick_free_port()
     debug_port = pick_free_port()
     workdir = Path(tempfile.mkdtemp(prefix="advisor-dom-"))
+    from astock import ledger as ledger_module
+
+    original_db = ledger_module.DB_PATH
+    ledger_module.DB_PATH = workdir / "ledger.db"
     browser = None
     cdp = None
     try:
@@ -198,6 +202,7 @@ def advisor_page() -> AdvisorPage:
             _stop(browser, name="advisor-dom-browser")
         app_module.app.close()
         app_module.single = original_single
+        ledger_module.DB_PATH = original_db
 
 
 def _active_workspaces(cdp) -> list[str]:
@@ -232,6 +237,68 @@ def test_decision_click_switches_only_decision_canvas(advisor_page: AdvisorPage)
         "[...document.querySelectorAll('#ad-workspaces input:checked')].map((i) => i.value)"
     ) == ["decision"]
     shot = page.screenshot("decision-only")
+    print(f"evidence: {shot}")
+
+
+def test_decision_confirm_writes_ledger_and_memory(advisor_page: AdvisorPage):
+    """决策工作台确认示例方案 → ledger 有记录、Memory 工作台可见，且不产生下单表。"""
+    page = advisor_page
+    page.open()
+    page.click_and_wait(
+        "[...document.querySelectorAll('#ad-workspaces label')]"
+        ".find((label) => label.textContent.includes('决策'))",
+        "document.querySelector('#ad-workspace-decision').classList.contains('ad-workspace-on')",
+    )
+    page.cdp.wait_for("!!document.querySelector('#ad-decision-brief textarea')", timeout=30)
+    assert "do_nothing" in page.cdp.eval(
+        "document.querySelector('#ad-decision-brief textarea').value"
+    )
+    confirmed_by_selector = "#ad-decision-confirmed-by textarea"
+    page.cdp.eval(f"document.querySelector('{confirmed_by_selector}').focus(); 'ok'")
+    page.cdp.wait_for(
+        f"document.activeElement === document.querySelector('{confirmed_by_selector}')",
+        timeout=10,
+    )
+    page.cdp.call("Input.insertText", text="DOM 测试用户")
+
+    page.cdp.eval(
+        "(document.querySelector('#ad-decision-confirm button')"
+        " || document.querySelector('#ad-decision-confirm')).click(); 'ok'"
+    )
+    page.cdp.wait_for(
+        "document.querySelector('#ad-decision-status').innerText.includes('已确认')",
+        timeout=30,
+    )
+
+    page.cdp.eval(
+        "(document.querySelector('#ad-workspaces input[value=\"memory\"]')"
+        " || [...document.querySelectorAll('#ad-workspaces label')]"
+        ".find((label) => label.textContent.includes('记忆'))).click(); 'ok'"
+    )
+    page.cdp.wait_for(
+        "document.querySelector('#ad-workspace-memory').classList.contains('ad-workspace-on')",
+        timeout=20,
+    )
+    page.cdp.wait_for(
+        "document.querySelector('#ad-memory-md').innerText.includes('决策日志')",
+        timeout=30,
+    )
+
+    from astock import ledger
+
+    rows = ledger.list_decisions()
+    assert len(rows) == 1
+    detail = ledger.get_decision(rows[0]["decision_id"])
+    assert detail is not None
+    assert detail["status"] == "confirmed"
+    assert detail["brief"]["no_auto_trade"] is True
+    with __import__("sqlite3").connect(ledger.DB_PATH) as conn:
+        tables = {
+            str(row[0])
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+    assert not any("order" in name or "trade" in name for name in tables)
+    shot = page.screenshot("decision-confirm-memory")
     print(f"evidence: {shot}")
 
 

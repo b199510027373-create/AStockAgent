@@ -11,9 +11,20 @@ from __future__ import annotations
 
 import datetime
 import html
+import json
+import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import date, timedelta
 from typing import Any
+
+from astock.advisor.decision import (
+    BriefValidationError,
+    DecisionBrief,
+    DecisionError,
+    confirm_decision,
+)
+from astock.advisor.memory import memory_markdown
 
 # ---------------------------------------------------------------------------
 # 工作区与模式（ADR-019 §2.2）
@@ -382,6 +393,151 @@ _MEMORY_HTML = (
     + "</div>"
 )
 
+def decision_sample_json(
+    decision_id: str | None = None,
+    as_of: date | None = None,
+) -> str:
+    """返回一份可直接载入决策区的合法 Brief 示例（只读模板，不写 ledger）。"""
+    day = as_of or date.today()
+    due = day + timedelta(days=90)
+    decision_id = decision_id or f"dec-ui-{day:%Y%m%d}-{uuid.uuid4().hex[:6]}"
+
+    def evidence(evidence_id: str, title: str, kind: str) -> dict[str, Any]:
+        return {
+            "evidence_id": evidence_id,
+            "title": title,
+            "kind": kind,
+            "source": "本地研究台示例数据",
+            "as_of": day.isoformat(),
+            "url": "",
+            "note": "示例：确认前请替换为真实证据",
+        }
+
+    def option(
+        option_id: str,
+        title: str,
+        action: str,
+        summary: str,
+        *,
+        opportunity_bps: float = 0.0,
+        fee_bps: float = 0.0,
+    ) -> dict[str, Any]:
+        return {
+            "option_id": option_id,
+            "title": title,
+            "action": action,
+            "summary": summary,
+            "evidence": [evidence(f"ev-{option_id}", f"{title} 的依据", "fact")],
+            "scenarios": [
+                {
+                    "scenario_id": f"sc-{option_id}",
+                    "name": "基准情景",
+                    "probability": 1.0,
+                    "description": "按当前信息推演，不构成收益承诺",
+                    "expected_return": 0.02 if action != "do_nothing" else 0.0,
+                }
+            ],
+            "cost": {
+                "fee_bps": fee_bps,
+                "tax_bps": 0.0,
+                "slippage_bps": 4.0 if action != "do_nothing" else 0.0,
+                "impact_bps": 2.0 if action != "do_nothing" else 0.0,
+                "opportunity_bps": opportunity_bps,
+                "absolute_amount": 0.0,
+                "currency": "CNY",
+                "note": "示例成本，确认前按真实规模重算",
+            },
+            "ips_fit": {
+                "status": "pass",
+                "summary": "示例：未触发 IPS 限制",
+                "checks": ["配置区间", "单一标的集中度", "成本纪律"],
+            },
+            "pros": ["保留决策权", "可复核"],
+            "cons": ["示例数据不代表真实结论"],
+        }
+
+    payload = {
+        "schema_version": 1,
+        "decision_id": decision_id,
+        "title": "示例：是否调整核心仓位",
+        "question": "在数据截止日前，是否把核心仓位降低 5 个百分点？",
+        "as_of": day.isoformat(),
+        "data_as_of": day.isoformat(),
+        "horizon": "未来 3 个月",
+        "options": [
+            option("hold", "什么都不做", "do_nothing", "保持现状，等待更好的证据。", opportunity_bps=15.0),
+            option("trim", "减仓 5%", "sell", "降低集中度，保留现金。", fee_bps=8.0),
+            option("add", "加仓 5%", "buy", "在估值回落时提高暴露。", fee_bps=8.0),
+        ],
+        "recommendation_id": "hold",
+        "recommendation_rationale": "示例建议：证据不足时先不行动，等待可证伪的信号。",
+        "disconfirming_conditions": [
+            "若下季度盈利增速低于预期 10%，则本建议失效。",
+            "若政策出现超预期收紧，则重新评估。",
+        ],
+        "red_team": {
+            "strongest_objection": "等待可能错过估值修复。",
+            "failure_modes": ["证据更新滞后", "机会成本累积"],
+            "hidden_assumptions": ["当前仓位风险可控", "流动性充足"],
+            "contrary_evidence": [
+                evidence("ev-counter", "反方证据示例", "counter"),
+            ],
+        },
+        "forecasts": [
+            {
+                "forecast_id": "fc-1",
+                "statement": "未来 90 天核心仓位波动率不高于 20%。",
+                "probability": 0.6,
+                "due_date": due.isoformat(),
+                "resolution_criteria": "以本地日线计算 90 日年化波动率。",
+            }
+        ],
+        "status": "draft",
+        "created_at": datetime.datetime.now(datetime.UTC).isoformat(),
+        "created_by": "advisor-shell",
+        "source_refs": ["demo:decision-room"],
+        "no_auto_trade": True,
+    }
+    return json.dumps(payload, ensure_ascii=False, indent=2)
+
+
+def parse_decision_brief(text: str) -> DecisionBrief:
+    """把决策区 JSON 解析成 Brief；结构非法时抛 DecisionError。"""
+    try:
+        payload = json.loads(text or "")
+    except json.JSONDecodeError as exc:
+        raise BriefValidationError(f"Decision Brief 不是合法 JSON：{exc}") from exc
+    if not isinstance(payload, dict):
+        raise BriefValidationError("Decision Brief 顶层必须是 JSON 对象")
+    try:
+        return DecisionBrief.from_dict(payload)
+    except KeyError as exc:
+        raise BriefValidationError(f"Decision Brief 缺少字段：{exc}") from exc
+
+
+def preview_decision_brief(text: str) -> str:
+    """预览 Brief；只读，不写 ledger。"""
+    try:
+        return parse_decision_brief(text).to_markdown()
+    except (DecisionError, TypeError, ValueError) as exc:
+        return f"**无法预览**：{exc}"
+
+
+def confirm_brief_text(text: str, confirmed_by: str) -> tuple[str, str]:
+    """用户显式确认后写 ledger，并返回 Memory 的最新 Markdown。"""
+    try:
+        brief = parse_decision_brief(text)
+        record = confirm_decision(brief, confirmed_by=confirmed_by, confirm=True)
+    except (DecisionError, TypeError, ValueError) as exc:
+        return f"**确认失败**：{exc}", memory_markdown()
+    status = (
+        f"**已确认并写入 ledger**：`{record.decision_id}`；"
+        f"确认人 {record.confirmed_by}；executed={record.executed}。"
+        "系统只记录决策，不自动下单。"
+    )
+    return status, memory_markdown()
+
+
 _REPORTS_HTML = (
     _page_head("报告", "季报/月报、事实清单、归因与决策记录；可导出 PDF/HTML/PNG。", "复盘")
     + _card(
@@ -706,6 +862,9 @@ class AdvisorShell:
     research_banner: Any
     catalog: tuple[Command, ...]
     base_state: ContextState
+    decision_brief: Any = None
+    decision_status: Any = None
+    memory_output: Any = None
 
 
 _TREE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -817,6 +976,14 @@ def build_advisor_shell(
             with gr.Column(scale=8, elem_classes=["ad-canvas"]):
                 columns: dict[str, Any] = {}
                 research_banner: Any = None
+                decision_brief_box: Any = None
+                decision_confirmed_by: Any = None
+                decision_status: Any = None
+                decision_confirm_button: Any = None
+                decision_load_button: Any = None
+                decision_preview_button: Any = None
+                memory_output: Any = None
+                memory_refresh_button: Any = None
                 for workspace in WORKSPACES:
                     active = "ad-workspace-on" if workspace.id == base.workspace else ""
                     with gr.Column(
@@ -824,7 +991,63 @@ def build_advisor_shell(
                         elem_classes=["ad-workspace", active] if active else ["ad-workspace"],
                     ) as column:
                         markdown = markdown_by_workspace.get(workspace.id)
-                        if markdown:
+                        if workspace.id == "decision":
+                            gr.HTML(
+                                _page_head(
+                                    "决策",
+                                    "3–5 个方案（含「什么都不做」）、证据/概率/成本、"
+                                    "Red Team，最后由你确认。",
+                                    "决策",
+                                )
+                            )
+                            gr.Markdown(
+                                "### Decision Room\n"
+                                "编辑下面的 Brief JSON，先预览，再显式确认。"
+                                "确认只写 ledger 与记忆，**不会自动下单**。",
+                                elem_classes=["ad-workspace-md"],
+                            )
+                            decision_brief_box = gr.Textbox(
+                                label="Decision Brief JSON",
+                                value=decision_sample_json(),
+                                lines=18,
+                                max_lines=30,
+                                elem_id="ad-decision-brief",
+                            )
+                            with gr.Row():
+                                decision_load_button = gr.Button("加载示例", size="sm")
+                                decision_preview_button = gr.Button("预览 Brief", size="sm")
+                                decision_confirm_button = gr.Button(
+                                    "确认并写入 Ledger",
+                                    variant="primary",
+                                    size="sm",
+                                    elem_id="ad-decision-confirm",
+                                )
+                            decision_confirmed_by = gr.Textbox(
+                                label="确认人（必填）",
+                                placeholder="例如：用户本人",
+                                elem_id="ad-decision-confirmed-by",
+                            )
+                            decision_status = gr.Markdown(
+                                "尚未确认。确认前请核对证据、概率、成本与认错条件。",
+                                elem_id="ad-decision-status",
+                            )
+                        elif workspace.id == "memory":
+                            gr.HTML(
+                                _page_head(
+                                    "记忆",
+                                    "决策日志、结果复盘、预测台账与经验教训；历史不可篡改。",
+                                    "复盘",
+                                )
+                            )
+                            memory_output = gr.Markdown(
+                                memory_markdown(),
+                                elem_classes=["ad-workspace-md"],
+                                elem_id="ad-memory-md",
+                            )
+                            memory_refresh_button = gr.Button(
+                                "刷新记忆", size="sm", elem_id="ad-memory-refresh"
+                            )
+                        elif markdown:
                             gr.Markdown(
                                 markdown,
                                 elem_classes=["ad-workspace-md"],
@@ -924,6 +1147,29 @@ def build_advisor_shell(
     command_box.submit(_on_command_submit, command_box, command_outputs)
     command_box.input(_on_command_hint, command_box, [command_hint])
 
+    if (
+        decision_brief_box is not None
+        and decision_confirmed_by is not None
+        and decision_status is not None
+        and decision_confirm_button is not None
+        and decision_load_button is not None
+        and decision_preview_button is not None
+        and memory_output is not None
+        and memory_refresh_button is not None
+    ):
+        decision_load_button.click(
+            lambda: decision_sample_json(), None, decision_brief_box
+        )
+        decision_preview_button.click(
+            preview_decision_brief, decision_brief_box, decision_status
+        )
+        decision_confirm_button.click(
+            confirm_brief_text,
+            [decision_brief_box, decision_confirmed_by],
+            [decision_status, memory_output],
+        )
+        memory_refresh_button.click(lambda: memory_markdown(), None, memory_output)
+
     return AdvisorShell(
         workspace_switch=workspace_switch,
         mode_switch=mode_switch,
@@ -936,6 +1182,9 @@ def build_advisor_shell(
         research_banner=research_banner,
         catalog=catalog,
         base_state=base,
+        decision_brief=decision_brief_box,
+        decision_status=decision_status,
+        memory_output=memory_output,
     )
 
 

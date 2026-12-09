@@ -42,6 +42,11 @@ from astock.advisor.memory import (
     record_outcome,
     resolve_forecast,
 )
+from astock.advisor.shell import (
+    confirm_brief_text,
+    decision_sample_json,
+    preview_decision_brief,
+)
 
 
 @pytest.fixture
@@ -104,6 +109,7 @@ def _forecast(forecast_id: str = "fc-1", probability: float = 0.7) -> Forecast:
 
 def _brief(
     *,
+    decision_id: str = "dec-20261209-001",
     options: tuple[DecisionOption, ...] | None = None,
     recommendation_id: str = "buy",
     forecasts: tuple[Forecast, ...] | None = None,
@@ -113,7 +119,7 @@ def _brief(
     status: DecisionStatus = DecisionStatus.DRAFT,
 ) -> DecisionBrief:
     return DecisionBrief(
-        decision_id="dec-20261209-001",
+        decision_id=decision_id,
         title="是否加仓权益",
         question="在 IPS 上限内是否把权益从 60% 提到 63%？",
         as_of=date(2026, 12, 9),
@@ -414,6 +420,7 @@ def test_outcome_requires_confirmed_decision(ledger_db: Path) -> None:
         record_outcome(
             _brief().decision_id,
             as_of=date(2027, 1, 9),
+            today=date(2027, 1, 10),
             verdict=OutcomeVerdict.MIXED,
             realized_return=0.05,
             benchmark_return=0.02,
@@ -443,6 +450,7 @@ def test_record_outcome_updates_memory(ledger_db: Path) -> None:
     review = record_outcome(
         brief.decision_id,
         as_of=date(2027, 1, 9),
+        today=date(2027, 1, 10),
         verdict=OutcomeVerdict.MIXED,
         realized_return=0.05,
         benchmark_return=0.02,
@@ -468,8 +476,8 @@ def test_record_outcome_updates_memory(ledger_db: Path) -> None:
 def test_resolve_forecast_updates_ledger_and_calibration(ledger_db: Path) -> None:
     brief = _brief()
     confirm_decision(brief, confirmed_by="user", confirm=True)
-    hit = resolve_forecast("fc-1", status=ForecastStatus.HIT, resolution="实际 2.6%")
-    miss = resolve_forecast("fc-2", status=ForecastStatus.MISS, resolution="实际 4.1%")
+    hit = resolve_forecast("fc-1", decision_id=brief.decision_id, status=ForecastStatus.HIT, resolution="实际 2.6%")
+    miss = resolve_forecast("fc-2", decision_id=brief.decision_id, status=ForecastStatus.MISS, resolution="实际 4.1%")
     assert hit.status is ForecastStatus.HIT
     assert miss.status is ForecastStatus.MISS
 
@@ -487,7 +495,7 @@ def test_resolve_forecast_updates_ledger_and_calibration(ledger_db: Path) -> Non
 def test_void_forecast_excluded_from_brier(ledger_db: Path) -> None:
     brief = _brief()
     confirm_decision(brief, confirmed_by="user", confirm=True)
-    resolve_forecast("fc-1", status=ForecastStatus.VOID, resolution="数据源停更")
+    resolve_forecast("fc-1", decision_id=brief.decision_id, status=ForecastStatus.VOID, resolution="数据源停更")
     calibration = memory_snapshot().calibration
     assert calibration.voids == 1
     assert calibration.resolved == 0
@@ -498,16 +506,16 @@ def test_void_forecast_excluded_from_brier(ledger_db: Path) -> None:
 def test_forecast_cannot_be_resolved_twice(ledger_db: Path) -> None:
     brief = _brief()
     confirm_decision(brief, confirmed_by="user", confirm=True)
-    resolve_forecast("fc-1", status=ForecastStatus.HIT, resolution="命中")
+    resolve_forecast("fc-1", decision_id=brief.decision_id, status=ForecastStatus.HIT, resolution="命中")
     with pytest.raises(MemoryError, match="已结算"):
-        resolve_forecast("fc-1", status=ForecastStatus.MISS, resolution="改口")
+        resolve_forecast("fc-1", decision_id=brief.decision_id, status=ForecastStatus.MISS, resolution="改口")
 
 
 def test_forecast_requires_resolution_text(ledger_db: Path) -> None:
     brief = _brief()
     confirm_decision(brief, confirmed_by="user", confirm=True)
     with pytest.raises(MemoryError, match="结算依据"):
-        resolve_forecast("fc-1", status=ForecastStatus.HIT, resolution="  ")
+        resolve_forecast("fc-1", decision_id=brief.decision_id, status=ForecastStatus.HIT, resolution="  ")
 
 
 def test_calibration_on_empty_ledger(ledger_db: Path) -> None:
@@ -559,10 +567,11 @@ def test_combine_fits_uses_worst_status() -> None:
 def test_decision_stats_counts_records(ledger_db: Path) -> None:
     brief = _brief()
     confirm_decision(brief, confirmed_by="user", confirm=True)
-    resolve_forecast("fc-1", status=ForecastStatus.HIT, resolution="命中")
+    resolve_forecast("fc-1", decision_id=brief.decision_id, status=ForecastStatus.HIT, resolution="命中")
     record_outcome(
         brief.decision_id,
         as_of=date(2027, 1, 9),
+        today=date(2027, 1, 10),
         verdict=OutcomeVerdict.AS_EXPECTED,
         realized_return=0.06,
         benchmark_return=0.02,
@@ -577,3 +586,167 @@ def test_decision_stats_counts_records(ledger_db: Path) -> None:
     assert stats["forecasts"] == 2
     assert stats["forecasts_open"] == 1
     assert stats["events"] == 3
+
+
+# --- 复审回归：复合预测键 / 时间戳 / 复盘一致性 -----------------------------
+
+
+def test_forecast_ids_are_scoped_per_decision(ledger_db: Path) -> None:
+    first = _brief(decision_id="dec-20261209-a")
+    second = _brief(decision_id="dec-20261209-b")
+    confirm_decision(first, confirmed_by="user", confirm=True)
+    confirm_decision(second, confirmed_by="user", confirm=True)
+
+    resolve_forecast(
+        "fc-1",
+        decision_id=first.decision_id,
+        status=ForecastStatus.HIT,
+        resolution="A 决策命中",
+    )
+    resolve_forecast(
+        "fc-1",
+        decision_id=second.decision_id,
+        status=ForecastStatus.MISS,
+        resolution="B 决策未命中",
+    )
+
+    snapshot = memory_snapshot()
+    by_key = {(item.decision_id, item.forecast_id): item for item in snapshot.forecasts}
+    assert by_key[(first.decision_id, "fc-1")].status is ForecastStatus.HIT
+    assert by_key[(second.decision_id, "fc-1")].status is ForecastStatus.MISS
+
+
+def test_resolve_forecast_requires_decision_when_ambiguous(ledger_db: Path) -> None:
+    first = _brief(decision_id="dec-20261209-a")
+    second = _brief(decision_id="dec-20261209-b")
+    confirm_decision(first, confirmed_by="user", confirm=True)
+    confirm_decision(second, confirmed_by="user", confirm=True)
+    with pytest.raises(ValueError, match="指定 decision_id"):
+        ledger.get_decision_forecast("fc-1")
+
+
+def test_decision_timestamps_default_to_utc_and_reject_naive(ledger_db: Path) -> None:
+    brief = _brief()
+    confirm_decision(brief, confirmed_by="user", confirm=True)
+    detail = ledger.get_decision(brief.decision_id)
+    assert detail is not None
+    assert detail["confirmed_at"].endswith("+00:00")
+    assert detail["events"][0]["created_at"].endswith("+00:00")
+
+    with pytest.raises(ValueError, match="带时区"):
+        ledger.save_decision(_brief(decision_id="dec-naive").to_dict(), confirmed_at=datetime(2026, 12, 9, 16, 0))
+    assert ledger.get_decision("dec-naive") is None
+
+
+def test_migration_rebuilds_legacy_forecast_primary_key(ledger_db: Path) -> None:
+    with sqlite3.connect(ledger_db) as conn:
+        conn.execute("DROP TABLE IF EXISTS decision_forecasts")
+        conn.execute(
+            """
+            CREATE TABLE decision_forecasts (
+                forecast_id TEXT PRIMARY KEY,
+                decision_id TEXT NOT NULL,
+                statement TEXT NOT NULL,
+                probability REAL NOT NULL,
+                due_date TEXT NOT NULL,
+                status TEXT NOT NULL,
+                resolution TEXT,
+                resolved_at TEXT,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO decision_forecasts VALUES (?,?,?,?,?,?,?,?,?)",
+            ("fc-1", "dec-old", "旧预测", 0.6, "2027-01-01", "open", None, None, "2026-12-09T00:00:00+00:00"),
+        )
+
+    with ledger.transaction():
+        pass  # 连接时触发 _migrate
+
+    with sqlite3.connect(ledger_db) as conn:
+        columns = list(conn.execute("PRAGMA table_info(decision_forecasts)"))
+        primary_key = [row[1] for row in sorted(columns, key=lambda row: row[5]) if row[5]]
+        rows = list(conn.execute("SELECT decision_id, forecast_id FROM decision_forecasts"))
+    assert primary_key == ["decision_id", "forecast_id"]
+    assert rows == [("dec-old", "fc-1")]
+
+
+def test_outcome_rejects_inconsistent_excess_return(ledger_db: Path) -> None:
+    brief = _brief()
+    confirm_decision(brief, confirmed_by="user", confirm=True)
+    with pytest.raises(ValueError, match="excess_return"):
+        ledger.save_decision_outcome(
+            {
+                "decision_id": brief.decision_id,
+                "as_of": "2027-01-09",
+                "verdict": "as_expected",
+                "realized_return": 0.10,
+                "benchmark_return": 0.05,
+                "excess_return": 0.50,
+                "attribution": "配置贡献",
+                "lessons": "继续按计划",
+            }
+        )
+    assert ledger.list_decision_outcomes() == []
+
+
+def test_calibration_counts_more_than_one_thousand_forecasts(ledger_db: Path) -> None:
+    forecasts = tuple(_forecast(f"fc-{index:04d}", 0.5) for index in range(1001))
+    brief = _brief(forecasts=forecasts)
+    confirm_decision(brief, confirmed_by="user", confirm=True)
+    with sqlite3.connect(ledger_db) as conn:
+        conn.execute(
+            "UPDATE decision_forecasts SET status='hit', resolution='全量校准测试', "
+            "resolved_at='2026-12-10T00:00:00+00:00' WHERE decision_id=?",
+            (brief.decision_id,),
+        )
+    calibration = memory_snapshot().calibration
+    assert calibration.resolved == 1001
+    assert calibration.hits == 1001
+
+
+def test_outcome_cannot_be_dated_in_future(ledger_db: Path) -> None:
+    brief = _brief()
+    confirm_decision(brief, confirmed_by="user", confirm=True)
+    with pytest.raises(MemoryError, match="晚于今天"):
+        record_outcome(
+            brief.decision_id,
+            as_of=date(2027, 1, 9),
+            today=date(2026, 12, 10),
+            verdict=OutcomeVerdict.MIXED,
+            realized_return=0.05,
+            benchmark_return=0.02,
+            attribution="选股贡献",
+            lessons="仓位偏轻",
+        )
+    assert ledger.list_decision_outcomes() == []
+
+
+# --- 复审回归：Decision / Memory 工作台 UI ----------------------------------
+
+
+def test_shell_decision_confirm_writes_ledger_and_memory(ledger_db: Path) -> None:
+    text = decision_sample_json(decision_id="dec-ui-test", as_of=date(2026, 12, 9))
+    assert "do_nothing" in text
+    assert "认错条件" in preview_decision_brief(text)
+
+    status, memory_text = confirm_brief_text(text, "user")
+    assert "已确认" in status
+    assert "dec-ui-test" in preview_decision_brief(text)
+    assert "## 1. 决策日志" in memory_text
+    assert "dec-ui-test" in memory_text
+
+    detail = ledger.get_decision("dec-ui-test")
+    assert detail is not None
+    assert detail["status"] == "confirmed"
+    assert detail["brief"]["no_auto_trade"] is True
+    assert ledger.decision_stats()["by_status"] == {"confirmed": 1}
+
+
+def test_shell_rejects_invalid_brief_without_writing(ledger_db: Path) -> None:
+    status, memory_text = confirm_brief_text("{bad json", "user")
+    assert "确认失败" in status
+    assert "（暂无决策）" in memory_text
+    assert ledger.decision_stats()["decisions"] == 0
+

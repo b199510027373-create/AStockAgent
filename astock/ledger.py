@@ -7,7 +7,7 @@ import logging
 import os
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -135,7 +135,7 @@ CREATE TABLE IF NOT EXISTS decision_outcomes (
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS decision_forecasts (
-    forecast_id TEXT PRIMARY KEY,
+    forecast_id TEXT NOT NULL,
     decision_id TEXT NOT NULL,
     statement TEXT NOT NULL,
     probability REAL NOT NULL,
@@ -143,7 +143,8 @@ CREATE TABLE IF NOT EXISTS decision_forecasts (
     status TEXT NOT NULL,
     resolution TEXT,
     resolved_at TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (decision_id, forecast_id)
 );
 CREATE TABLE IF NOT EXISTS decision_events (
     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -208,6 +209,39 @@ def _migrate(conn: sqlite3.Connection) -> None:
     job_columns = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
     if job_columns and "as_of" not in job_columns:
         conn.execute("ALTER TABLE jobs ADD COLUMN as_of TEXT")
+    forecast_info = list(conn.execute("PRAGMA table_info(decision_forecasts)"))
+    pk_columns = [
+        row["name"] for row in sorted(forecast_info, key=lambda item: item["pk"]) if row["pk"]
+    ]
+    if pk_columns != ["decision_id", "forecast_id"]:
+        # v1 把 forecast_id 当全局主键；Brief 只保证单份内唯一。重建为复合主键。
+        conn.executescript(
+            """
+            DROP INDEX IF EXISTS idx_decision_forecasts_decision;
+            ALTER TABLE decision_forecasts RENAME TO decision_forecasts_v1;
+            CREATE TABLE decision_forecasts (
+                forecast_id TEXT NOT NULL,
+                decision_id TEXT NOT NULL,
+                statement TEXT NOT NULL,
+                probability REAL NOT NULL,
+                due_date TEXT NOT NULL,
+                status TEXT NOT NULL,
+                resolution TEXT,
+                resolved_at TEXT,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (decision_id, forecast_id)
+            );
+            INSERT INTO decision_forecasts
+                (forecast_id, decision_id, statement, probability, due_date, status,
+                 resolution, resolved_at, created_at)
+            SELECT forecast_id, decision_id, statement, probability, due_date, status,
+                   resolution, resolved_at, created_at
+            FROM decision_forecasts_v1;
+            DROP TABLE decision_forecasts_v1;
+            CREATE INDEX IF NOT EXISTS idx_decision_forecasts_decision
+                ON decision_forecasts(decision_id);
+            """
+        )
 
 
 def _connect() -> sqlite3.Connection:
@@ -739,11 +773,21 @@ def _assert_no_execution_keys(value: Any) -> None:
 
 
 def _timestamp(value: Any = None) -> str:
+    """Return an ISO-8601 timestamp normalized to aware UTC."""
     if value is None:
-        return datetime.now().isoformat(timespec="seconds")
-    if isinstance(value, datetime):
-        return value.isoformat()
-    return str(value)
+        return datetime.now(UTC).isoformat(timespec="seconds")
+    if isinstance(value, str):
+        text = value.strip()
+        try:
+            parsed = datetime.fromisoformat(text)
+        except ValueError as exc:
+            raise ValueError(f"时间必须是带时区的 ISO-8601：{value!r}") from exc
+        value = parsed
+    if not isinstance(value, datetime):
+        raise TypeError("时间必须是 datetime 或 ISO-8601 字符串")
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("时间必须带时区，naive datetime 会被拒绝")
+    return value.astimezone(UTC).isoformat(timespec="seconds")
 
 
 def _append_decision_event(
@@ -762,7 +806,7 @@ def _append_decision_event(
             event_type,
             actor,
             _json(payload or {}),
-            datetime.now().isoformat(timespec="seconds"),
+            _timestamp(),
         ),
     )
 
@@ -885,23 +929,28 @@ def save_decision(
             probability = _opt_float(forecast.get("probability"))
             if probability is None:
                 raise ValueError(f"forecast {forecast_id} 缺少 probability")
-            conn.execute(
-                """INSERT INTO decision_forecasts
-                   (forecast_id, decision_id, statement, probability, due_date, status,
-                    resolution, resolved_at, created_at)
-                   VALUES (?,?,?,?,?,?,?,?,?)""",
-                (
-                    forecast_id,
-                    decision_id,
-                    str(forecast.get("statement") or ""),
-                    probability,
-                    str(forecast.get("due_date") or ""),
-                    "open",
-                    None,
-                    None,
-                    _timestamp(payload.get("created_at")),
-                ),
-            )
+            try:
+                conn.execute(
+                    """INSERT INTO decision_forecasts
+                       (forecast_id, decision_id, statement, probability, due_date, status,
+                        resolution, resolved_at, created_at)
+                       VALUES (?,?,?,?,?,?,?,?,?)""",
+                    (
+                        forecast_id,
+                        decision_id,
+                        str(forecast.get("statement") or ""),
+                        probability,
+                        str(forecast.get("due_date") or ""),
+                        "open",
+                        None,
+                        None,
+                        _timestamp(payload.get("created_at")),
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise ValueError(
+                    f"forecast 重复：{decision_id}/{forecast_id}"
+                ) from exc
         _append_decision_event(
             conn,
             decision_id,
@@ -1001,9 +1050,11 @@ def save_decision_outcome(payload: dict) -> str:
     if not attribution or not lessons:
         raise ValueError("outcome 必须写归因与教训")
     created_at = _timestamp(payload.get("created_at"))
-    excess = _opt_float(payload.get("excess_return"))
-    if excess is None:
-        excess = realized - benchmark
+    computed_excess = realized - benchmark
+    supplied_excess = _opt_float(payload.get("excess_return"))
+    if supplied_excess is not None and abs(supplied_excess - computed_excess) > 1e-9:
+        raise ValueError("excess_return 与 realized_return - benchmark_return 不一致")
+    excess = computed_excess
     outcome_id = str(payload.get("outcome_id") or "").strip()
     if not outcome_id:
         raw = f"{decision_id}|{as_of}|{created_at}|{realized}|{benchmark}"
@@ -1049,31 +1100,43 @@ def save_decision_outcome(payload: dict) -> str:
 
 def list_decision_outcomes(
     decision_id: str | None = None,
-    limit: int = 200,
+    limit: int | None = 200,
 ) -> list[dict]:
     sql = "SELECT * FROM decision_outcomes"
     params: list[Any] = []
     if decision_id is not None:
         sql += " WHERE decision_id=?"
         params.append(decision_id)
-    sql += " ORDER BY as_of DESC, created_at DESC LIMIT ?"
-    params.append(max(1, int(limit)))
+    sql += " ORDER BY as_of DESC, created_at DESC"
+    if limit is not None:
+        sql += " LIMIT ?"
+        params.append(max(1, int(limit)))
     with _read() as conn:
         return [dict(item) for item in conn.execute(sql, params).fetchall()]
 
 
-def get_decision_forecast(forecast_id: str) -> dict | None:
+def get_decision_forecast(
+    forecast_id: str,
+    decision_id: str | None = None,
+) -> dict | None:
+    sql = "SELECT * FROM decision_forecasts WHERE forecast_id=?"
+    params: list[Any] = [forecast_id]
+    if decision_id is not None:
+        sql += " AND decision_id=?"
+        params.append(decision_id)
     with _read() as conn:
-        row = conn.execute(
-            "SELECT * FROM decision_forecasts WHERE forecast_id=?", (forecast_id,)
-        ).fetchone()
-        return dict(row) if row else None
+        rows = conn.execute(sql, params).fetchall()
+    if not rows:
+        return None
+    if len(rows) > 1:
+        raise ValueError(f"forecast_id 在多个决策中重复，需指定 decision_id：{forecast_id}")
+    return dict(rows[0])
 
 
 def list_decision_forecasts(
     decision_id: str | None = None,
     status: str | None = None,
-    limit: int = 200,
+    limit: int | None = 200,
 ) -> list[dict]:
     if status is not None and status not in FORECAST_STATUSES:
         raise ValueError(f"unknown forecast status: {status!r}")
@@ -1088,8 +1151,10 @@ def list_decision_forecasts(
         params.append(status)
     if clauses:
         sql += " WHERE " + " AND ".join(clauses)
-    sql += " ORDER BY due_date, forecast_id LIMIT ?"
-    params.append(max(1, int(limit)))
+    sql += " ORDER BY due_date, forecast_id"
+    if limit is not None:
+        sql += " LIMIT ?"
+        params.append(max(1, int(limit)))
     with _read() as conn:
         return [dict(item) for item in conn.execute(sql, params).fetchall()]
 
@@ -1097,6 +1162,7 @@ def list_decision_forecasts(
 def resolve_decision_forecast(
     forecast_id: str,
     *,
+    decision_id: str,
     status: str,
     resolution: str,
     resolved_at: str | None = None,
@@ -1110,24 +1176,25 @@ def resolve_decision_forecast(
     stamp = _timestamp(resolved_at)
     with transaction() as conn:
         row = conn.execute(
-            "SELECT decision_id, status FROM decision_forecasts WHERE forecast_id=?",
-            (forecast_id,),
+            """SELECT status FROM decision_forecasts
+               WHERE decision_id=? AND forecast_id=?""",
+            (decision_id, forecast_id),
         ).fetchone()
         if not row:
-            raise ValueError(f"forecast 不存在：{forecast_id}")
+            raise ValueError(f"forecast 不存在：{decision_id}/{forecast_id}")
         if row["status"] != "open":
-            raise ValueError(f"forecast 已结算：{forecast_id}")
+            raise ValueError(f"forecast 已结算：{decision_id}/{forecast_id}")
         cur = conn.execute(
             """UPDATE decision_forecasts
                SET status=?, resolution=?, resolved_at=?
-               WHERE forecast_id=? AND status='open'""",
-            (status, text, stamp, forecast_id),
+               WHERE decision_id=? AND forecast_id=? AND status='open'""",
+            (status, text, stamp, decision_id, forecast_id),
         )
         if cur.rowcount == 0:
-            raise ValueError(f"forecast 已结算：{forecast_id}")
+            raise ValueError(f"forecast 已结算：{decision_id}/{forecast_id}")
         _append_decision_event(
             conn,
-            str(row["decision_id"]),
+            decision_id,
             "forecast_resolved",
             "",
             {"forecast_id": forecast_id, "status": status},
