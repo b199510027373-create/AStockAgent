@@ -17,6 +17,7 @@ import json
 import re
 import socket
 import sys
+import time
 from pathlib import Path
 from types import ModuleType
 
@@ -469,3 +470,230 @@ def test_driver_timeout_keeps_driver_log(tmp_path: Path) -> None:
     assert runner._driver_error(tmp_path / "missing.json", 2) == "driver exited with code 2"
     readme = README.read_text(encoding="utf-8")
     assert "可能缺失" in readme, "README 要写清强杀时 report.json 可能缺失、driver.log 仍会写"
+
+
+# ---------------------------------------------------------------------------
+# 回归（plan-20261210-002）：引用锚点已按轮次命名空间化（#cite-1-1），
+# 驱动不能再写死 #cite-1；引用区渲染有先后，必须有限等待 + 重试，超时带 DOM 证据。
+# ---------------------------------------------------------------------------
+def _citation_driver() -> ModuleType:
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from tests.smoke.agent_ui import smoke_drive
+
+    return smoke_drive
+
+
+class _FakeCitationCDP:
+    """只实现 check_citations 用到的 JS 求值，模拟流式后的引用 DOM。
+
+    anchors_after / cards_after 分开控制「锚点先就绪、详情卡后挂载」的真实时序；
+    click_misses 模拟点击瞬间节点被流式重渲染替换、querySelector 落空。
+    """
+
+    def __init__(
+        self,
+        *,
+        anchors: list[str],
+        cards: list[str],
+        card_text: str = "文件：年报.pdf\n定位：第 2 页",
+        anchors_after: int = 0,
+        cards_after: int = 0,
+        click_misses: int = 0,
+        hash_on_click: bool = True,
+        body: str = "文件：年报.pdf\n定位：第 2 页\n✅ 已完成",
+    ) -> None:
+        self.anchors = anchors
+        self.cards = cards
+        self.card_text = card_text
+        self.anchors_after = anchors_after
+        self.cards_after = cards_after
+        self.click_misses = click_misses
+        self.hash_on_click = hash_on_click
+        self.body = body
+        self.hash = ""
+        self.state_reads = 0
+        self.click_attempts = 0
+        self.clicks: list[str] = []
+        self.hash_waits: list[str] = []
+
+    def eval(self, expression: str) -> object:
+        if "querySelectorAll" in expression:  # _CITATION_STATE_JS
+            self.state_reads += 1
+            return {
+                "anchors": (
+                    list(self.anchors) if self.state_reads > self.anchors_after else []
+                ),
+                "cards": list(self.cards) if self.state_reads > self.cards_after else [],
+                "hash": self.hash,
+                "messages": 2,
+                "completed": 1,
+                "last_len": 1200,
+                "body_tail": "…✅ 已完成",
+            }
+        if "link.click" in expression:
+            self.click_attempts += 1
+            if self.click_attempts <= self.click_misses:
+                return False  # 节点被替换，querySelector 落空
+            href = re.search(r'a\[href=\\?"([^"\\]+)\\?"\]', expression)
+            if href is None:
+                raise AssertionError(f"点击表达式没有带 href：{expression}")
+            self.clicks.append(expression)
+            if self.hash_on_click:
+                self.hash = href.group(1)
+            return True
+        if expression == "document.body.innerText":
+            return self.body
+        if "innerText" in expression and "getElementById" in expression:
+            card_id = re.search(r'getElementById\("([^"]+)"\)', expression)
+            if card_id is None:
+                raise AssertionError(f"文本读取表达式没有带卡片 id：{expression}")
+            if card_id.group(1) not in self.cards:
+                return None
+            return self.card_text
+        raise AssertionError(f"未预期的 JS：{expression}")
+
+    def wait_for(self, expression: str, *, timeout: float, interval: float = 0.2) -> bool:
+        assert "location.hash === " in expression, expression
+        expected = json.loads(expression.split("=== ", 1)[1])
+        self.hash_waits.append(expected)
+        if self.hash != expected:
+            raise TimeoutError(f"等待超时：{expression}")
+        return True
+
+
+def test_citations_waits_for_namespaced_anchor_and_clicks_live_href() -> None:
+    drv = _citation_driver()
+    cdp = _FakeCitationCDP(
+        anchors=["#cite-1-1", "#cite-1-2"],
+        cards=["cite-1-1", "cite-1-2"],
+        anchors_after=2,  # 前两次采样锚点还没挂载，模拟渲染时序
+    )
+    result = drv.check_citations(cdp, None)
+    assert "2 条引用" in result
+    assert "#cite-1-1" in result
+    assert cdp.state_reads >= 3, "必须先等到锚点就绪再点击"
+    assert len(cdp.clicks) == 1
+    assert '#cite-1-1' in cdp.clicks[0]
+    assert cdp.hash == "#cite-1-1"
+    assert cdp.hash_waits == ["#cite-1-1"]
+
+
+def test_citations_waits_until_detail_card_mounts_after_anchors() -> None:
+    # 真实 nightly 时序：锚点 1.137s 就先出现，详情卡 6.0s 才挂载；
+    # 只等锚点会点到尚未挂卡的 href。去掉卡片等待条件时，本用例会因
+    # 「详情卡不存在」失败。
+    drv = _citation_driver()
+    cdp = _FakeCitationCDP(
+        anchors=["#cite-1-1", "#cite-1-2"],
+        cards=["cite-1-1", "cite-1-2"],
+        anchors_after=0,
+        cards_after=5,  # 前 5 次采样只有锚点、没有卡片
+    )
+    result = drv.check_citations(cdp, None)
+    assert "文件/定位" in result
+    assert cdp.state_reads >= 6, "必须等详情卡挂载后才点击"
+    assert cdp.click_attempts == 1
+    assert cdp.hash == "#cite-1-1"
+
+
+def test_citations_picks_anchor_whose_detail_card_is_rendered() -> None:
+    drv = _citation_driver()
+    cdp = _FakeCitationCDP(
+        anchors=["#cite-1-1", "#cite-1-2"],
+        cards=["cite-1-2"],  # 第一张卡片仍在渲染，点击它会白等
+    )
+    result = drv.check_citations(cdp, None)
+    assert "#cite-1-2" in result
+    assert cdp.hash == "#cite-1-2"
+
+
+def test_citations_retries_click_when_anchor_node_missing() -> None:
+    # 流式重渲染会替换锚点节点，首次 querySelector 可能落空；去掉重试循环时，
+    # 点击失败后 hash 等不到，本用例会失败。
+    drv = _citation_driver()
+    cdp = _FakeCitationCDP(
+        anchors=["#cite-1-1", "#cite-1-2"],
+        cards=["cite-1-1", "cite-1-2"],
+        click_misses=2,
+    )
+    result = drv.check_citations(cdp, None)
+    assert cdp.click_attempts == 3, "节点落空后应重新定位并重试点击"
+    assert len(cdp.clicks) == 1, "只有最终命中节点的点击才算成功"
+    assert "#cite-1-1" in result
+    assert cdp.hash == "#cite-1-1"
+
+
+def test_citations_timeout_reports_dom_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
+    drv = _citation_driver()
+    monkeypatch.setattr(drv, "_DEADLINE", time.monotonic() + 0.05)
+    cdp = _FakeCitationCDP(anchors=[], cards=[])
+    with pytest.raises(AssertionError) as excinfo:
+        drv.check_citations(cdp, None)
+    message = str(excinfo.value)
+    assert "引用锚点在" in message
+    assert "hrefs=[]" in message and "cards=[]" in message
+    assert "completed=1" in message and "body_tail=" in message
+    assert cdp.clicks == [], "锚点没就绪时不应尝试点击"
+
+
+def test_citations_timeout_when_cards_never_mount(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 锚点够 2 条但详情卡一直没挂载：必须超时报 DOM 证据，不能点空锚点。
+    drv = _citation_driver()
+    monkeypatch.setattr(drv, "_DEADLINE", time.monotonic() + 0.3)
+    cdp = _FakeCitationCDP(anchors=["#cite-1-1", "#cite-1-2"], cards=[])
+    with pytest.raises(AssertionError) as excinfo:
+        drv.check_citations(cdp, None)
+    message = str(excinfo.value)
+    assert "详情卡存在" in message
+    assert "hrefs=['#cite-1-1', '#cite-1-2']" in message
+    assert cdp.click_attempts == 0
+
+
+@pytest.mark.parametrize(
+    ("card_text", "missing"),
+    [
+        ("文件：年报.pdf", "没有显示定位信息"),
+        ("定位：第 3 页", "没有显示「文件：年报.pdf」"),
+    ],
+)
+def test_citations_requires_card_text_not_page_text(card_text: str, missing: str) -> None:
+    # 两张卡都含文件名/定位；只看整页 innerText 会放过内容错误的卡片。
+    drv = _citation_driver()
+    cdp = _FakeCitationCDP(
+        anchors=["#cite-1-1", "#cite-1-2"],
+        cards=["cite-1-1", "cite-1-2"],
+        card_text=card_text,
+    )
+    with pytest.raises(AssertionError) as excinfo:
+        drv.check_citations(cdp, None)
+    message = str(excinfo.value)
+    assert missing in message
+    assert "card_text=" in message, "失败证据要带被点击卡片的文本片段"
+
+
+def test_citations_hash_timeout_reports_dom_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
+    drv = _citation_driver()
+    monkeypatch.setattr(drv, "_DEADLINE", time.monotonic() + 1.0)
+    cdp = _FakeCitationCDP(
+        anchors=["#cite-1-1", "#cite-1-2"],
+        cards=["cite-1-1", "cite-1-2"],
+        hash_on_click=False,
+    )
+    with pytest.raises(AssertionError) as excinfo:
+        drv.check_citations(cdp, None)
+    message = str(excinfo.value)
+    assert "location.hash 未生效" in message
+    assert '#cite-1-1' in message and "hrefs=" in message
+    assert cdp.clicks, "已经点击过锚点才失败"
+
+
+def test_driver_does_not_hardcode_single_turn_citation_selector() -> None:
+    driver = DRIVER.read_text(encoding="utf-8")
+    assert 'a[href="#cite-1"]' not in driver, "首个轮次已命名空间化为 #cite-1-1"
+    for needle in ("_CITATION_HREF_RE", "_wait_citation_target", "_click_citation_anchor", "_citation_evidence"):
+        assert needle in driver, f"缺少引用等待/证据辅助函数 {needle}"
+    assert "getElementById(" in driver
+    assert "card_text=" in driver, "详情卡文本断言要带卡片文本证据"
+    readme = README.read_text(encoding="utf-8")
+    assert "#cite-1-1" in readme, "README 的引用判据要写清多轮命名空间锚点"
