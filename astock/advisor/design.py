@@ -177,6 +177,12 @@ def contrast_ratio(foreground: str, background: str) -> float:
     return (lighter + 0.05) / (darker + 0.05)
 
 
+def rgba(hex_color: str, alpha: float) -> str:
+    """把 token 的十六进制色转成 Plotly 可用的 rgba()，避免图表里再写死颜色。"""
+    red, green, blue = (round(channel * 255) for channel in _channels(hex_color))
+    return f"rgba({red},{green},{blue},{alpha:g})"
+
+
 # ---------------------------------------------------------------------------
 # CSS
 # ---------------------------------------------------------------------------
@@ -388,6 +394,61 @@ button.secondary { background: transparent !important; border: 1px solid var(--a
 .ad-tray-item { border-top: 1px solid var(--ad-border-hairline); padding-top: var(--ad-space-xs); }
 .ad-tray-item .ad-kicker { letter-spacing: 0.06em; }
 
+/* ---------- Plotly 图表主题桥接（仅研究区 .ad-chart） ----------
+   研究区图表由服务端按「当前主题」生成：advisor_js 把 Gradio 的 .dark 类
+   同步到隐藏的 #ad-theme-probe，single()/p_charts() 据此选择 Light/Dark token，
+   数据色（K 线/成交量/均线/热力图）随之切换，而不是只改壳层。
+   下面这层只接管研究区图表的背景/文字/网格/悬停框/工具栏（CSS 变量跟随
+   Gradio 主题），选择器一律带 .ad-chart 前缀，避免改写其它区域仍按各自
+   template 渲染的 Plotly 图。 */
+.ad-chart .js-plotly-plot .plotly .bg,
+.ad-chart .js-plotly-plot .plotly .plotbg { fill: var(--ad-bg-surface) !important; }
+.ad-chart .js-plotly-plot .plotly .gtitle { fill: var(--ad-text-primary) !important; }
+.ad-chart .js-plotly-plot .plotly .xtitle,
+.ad-chart .js-plotly-plot .plotly .ytitle { fill: var(--ad-text-muted) !important; }
+.ad-chart .js-plotly-plot .plotly .xtick text,
+.ad-chart .js-plotly-plot .plotly .ytick text,
+.ad-chart .js-plotly-plot .plotly .colorbar .ytick text { fill: var(--ad-text-muted) !important; }
+.ad-chart .js-plotly-plot .plotly .legendtext { fill: var(--ad-text-secondary) !important; }
+/* 热力图格底已降到 0.55 透明度（p_charts），Light/Dark 下 text.primary 对端点
+   合成色的对比度 ≥4.5:1；这条规则让格内数字跟随主题而不是钉死某一色。 */
+.ad-chart .js-plotly-plot .plotly .heatmaplayer text { fill: var(--ad-text-primary) !important; }
+.ad-chart .js-plotly-plot .plotly .gridlayer .grid,
+.ad-chart .js-plotly-plot .plotly .zerolinelayer .zeroline,
+.ad-chart .js-plotly-plot .plotly .axis .domain,
+.ad-chart .js-plotly-plot .plotly .axis .tick line { stroke: var(--ad-border-hairline) !important; }
+.ad-chart .js-plotly-plot .plotly .hoverlayer .hovertext path {
+  fill: var(--ad-bg-elevated) !important;
+  stroke: var(--ad-border-hairline) !important;
+}
+.ad-chart .js-plotly-plot .plotly .hoverlayer .hovertext text { fill: var(--ad-text-primary) !important; }
+.ad-chart .js-plotly-plot .plotly .rangeslider-bg {
+  fill: var(--ad-bg-surface) !important;
+  stroke: var(--ad-border-hairline) !important;
+}
+.ad-chart .js-plotly-plot .plotly .rangeslider-mask-min,
+.ad-chart .js-plotly-plot .plotly .rangeslider-mask-max { fill: var(--ad-bg-surface) !important; opacity: 0.35 !important; }
+.ad-chart .js-plotly-plot .plotly .modebar-btn path { fill: var(--ad-text-muted) !important; }
+/* 主题探针：隐藏的输入组件，只负责把 Gradio 的 .dark 类带进回调参数。 */
+.ad-theme-probe { display: none !important; }
+/* 主题切换提示：已渲染图表不会自动重绘，syncTheme 给容器加 .ad-chart-stale，
+   用户重跑体检/统计图表后移除（评审 iss-mxgbe8su；ADR-020 §2.5）。 */
+.ad-chart { position: relative; }
+.ad-chart.ad-chart-stale::after {
+  content: "主题已切换，请重新运行图表";
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 6;
+  padding: 2px 8px;
+  border: 1px solid var(--ad-border-hairline);
+  border-radius: 6px;
+  background: var(--ad-bg-elevated);
+  color: var(--ad-text-secondary);
+  font-size: 12px;
+  pointer-events: none;
+}
+
 /* ---------- 响应式：桌面优先 1440，最小 1280 ---------- */
 @media (max-width: 1280px) {
   .ad-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -456,6 +517,7 @@ def plotly_layout(theme: str = "light") -> dict[str, object]:
     """图表统一布局：透明底、hairline 网格、低饱和色序，不用 Plotly 默认蓝。"""
     tokens = TOKENS[theme]
     return {
+        "template": "none",
         "paper_bgcolor": "rgba(0,0,0,0)",
         "plot_bgcolor": "rgba(0,0,0,0)",
         "font": {
@@ -523,6 +585,7 @@ __all__ = [
     "plotly_colorway",
     "plotly_layout",
     "relative_luminance",
+    "rgba",
     "token",
     "validate_tokens",
 ]

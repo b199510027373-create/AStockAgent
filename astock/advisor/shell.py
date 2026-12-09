@@ -942,9 +942,14 @@ def build_advisor_shell(
 def advisor_js() -> str:
     """挂到 ``launch(head=...)`` 的前端脚本。
 
-    两件事：Ctrl+K / ⌘K 聚焦命令面板；按顶栏工作区单选的当前值切换画布可见性
+    四件事：Ctrl+K / ⌘K 聚焦命令面板；按顶栏工作区单选的当前值切换画布可见性
     （六块画布常驻挂载，只切 ``ad-workspace-on`` 类，避免 Gradio 的
-    ``visible`` 更新在首次挂载研究区时偶发不生效）。
+    ``visible`` 更新在首次挂载研究区时偶发不生效）；把 Gradio 当前的
+    ``.dark`` 主题同步到隐藏输入 ``#ad-theme-probe``，供研究区图表回调
+    选择 Light/Dark token（ADR-020 数据色对比度）；主题变化时给已渲染图表
+    加 ``.ad-chart-stale`` 提示，只有对应图表真的重跑后才清除（体检/命令面板
+    → 单股图，统计图表 → 组合三图；切工作区不重绘，不清提示，评审
+    iss-mxgcl3ep / iss-mxgeivm7）。
 
     可见性同步完全事件驱动，不再有定时器兜底：
 
@@ -956,7 +961,8 @@ def advisor_js() -> str:
     - 首屏：Gradio 在 ``load`` 之后才挂载，观察根节点直到关键节点出现。
 
     同步本身按帧合并（``requestAnimationFrame``），即使观察目标密集更新也只
-    重算一次类名，不引入轮询延迟。
+    重算一次类名，不引入轮询延迟。主题探针只在 ``<html>``/``<body>`` 的
+    ``class`` 变化时同步，数据回调读取探针即可，不需要额外轮询。
     """
     return """
 <script>
@@ -985,11 +991,50 @@ def advisor_js() -> str:
     const target = event.target;
     return !!(target && target.closest && target.closest('#ad-workspaces'));
   };
+  const isDark = () => document.documentElement.classList.contains('dark')
+    || document.body.classList.contains('dark');
+  const markChartsStale = () => {
+    document.querySelectorAll('.ad-chart').forEach((box) => {
+      if (box.querySelector('.js-plotly-plot')) box.classList.add('ad-chart-stale');
+    });
+  };
+  // 只清「确实被重绘」的图表：切主题后没重跑的图表必须保留提示（评审
+  // iss-mxgeivm7）。scope 是图表容器的额外类名（.ad-chart-single/.ad-chart-stats）。
+  const clearChartsStale = (scope) => {
+    if (!scope) return;
+    document.querySelectorAll(scope + '.ad-chart-stale').forEach((box) => {
+      box.classList.remove('ad-chart-stale');
+    });
+  };
+  const syncTheme = () => {
+    const ta = document.querySelector('#ad-theme-probe textarea');
+    if (!ta) return;
+    const want = isDark() ? 'dark' : 'light';
+    if (ta.value === want) return;
+    const setter = Object.getOwnPropertyDescriptor(
+      window.HTMLTextAreaElement.prototype, 'value').set;
+    setter.call(ta, want);
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    // 切主题后已渲染图表不会自动重绘：先加 .ad-chart-stale 提示「请重新运行图表」，
+    // 只有对应图表真的重跑后才清除（服务端按新探针重绘）；切工作区不重绘，不清提示。
+    markChartsStale();
+  };
+  // 清除路径与重绘范围一一对应：体检/命令面板跳转 → 单股图；统计图表 → 组合三图。
+  // 这些选择器对应 app.py 中真实存在的 elem_id / elem_classes（评审 iss-mxgcl3ep）。
+  const staleClearTargets = [
+    { trigger: '#ad-run-single', chart: '.ad-chart-single' },
+    { trigger: '#ad-run-stats', chart: '.ad-chart-stats' },
+  ];
   document.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
       const root = document.querySelector('#ad-command-input');
       const input = root && (root.querySelector('textarea') || root.querySelector('input'));
       if (input) { event.preventDefault(); input.focus(); }
+    }
+    // 命令面板回车跳转对象会重绘单股图：Enter 提交时只清单股提示。
+    if (event.key === 'Enter' && event.target && event.target.closest
+        && event.target.closest('#ad-command-input')) {
+      clearChartsStale('.ad-chart-single');
     }
   });
   document.addEventListener('change', (event) => {
@@ -997,6 +1042,11 @@ def advisor_js() -> str:
   }, true);
   document.addEventListener('click', (event) => {
     if (inWorkspaceSwitch(event)) scheduleSync();
+    const target = event.target;
+    if (!target || !target.closest) return;
+    for (const { trigger, chart } of staleClearTargets) {
+      if (target.closest(trigger)) { clearChartsStale(chart); break; }
+    }
   }, true);
 
   // Gradio 组件信号：顶栏单选与 Context Bar 都是回填工作区时必更新的节点。
@@ -1024,11 +1074,16 @@ def advisor_js() -> str:
         mountObserver.disconnect();
         syncWorkspaces();
       }
+      syncTheme();
     });
     mountObserver.observe(document.documentElement, { childList: true, subtree: true });
   }
-  document.addEventListener('DOMContentLoaded', syncWorkspaces);
-  window.addEventListener('load', () => { observeGradio(); syncWorkspaces(); });
+  // 主题切换只改 <html>/<body> 的 class：单独观察，避免和画布挂载信号混在一起。
+  const themeObserver = new MutationObserver(syncTheme);
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  themeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  document.addEventListener('DOMContentLoaded', () => { syncWorkspaces(); syncTheme(); });
+  window.addEventListener('load', () => { observeGradio(); syncWorkspaces(); syncTheme(); });
 })();
 </script>
 """

@@ -11,7 +11,7 @@
 | 仓库可见性 | Public（2026-12-07 前已公开） | `gh repo view --json visibility` |
 | 描述（About） | 已填，与 README「GitHub 仓库描述」一致 | `gh repo view` |
 | LICENSE | MIT（`LICENSE`，© 2026 AStockAgent contributors） | `git ls-files LICENSE` |
-| 截图 | 24 张真实运行截图在 `deliverables/screenshots/`，README 表格逐张链接 | `git ls-files deliverables/screenshots` |
+| 截图 | 26 张真实运行截图在 `deliverables/screenshots/`，README 表格逐张链接 | `git ls-files deliverables/screenshots` |
 | 工作区密钥 | 无 | `python tools/check_public_release.py` |
 | 工作区个人路径 | 已替换为 `<repo>` / `<home>` / `<private>` | `python tools/sanitize_local_paths.py --check` |
 | 历史敏感路径 | 本地 branches/tags **0 条**；GitHub 远端（heads/tags/PR refs）核对 **0 条**；本地 stash **0 条**（2026-12-09 `git stash drop stash@{0}`，f05a5d8） | `python tools/clean_git_history.py --verify`（三处均 0 条，退出 0） |

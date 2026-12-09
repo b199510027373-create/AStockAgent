@@ -150,7 +150,11 @@ def advisor_page() -> AdvisorPage:
 
     original_single = app_module.single
     # 真实取数/模型调用不属于本用例的关注点；返回确定性假值，让回调链路快速落地。
-    app_module.single = lambda code, mode="basic": (f"**{code}** 的确定性假数据", None, "假形态")
+    # 图表返回真实 go.Figure，主题切换后的 .ad-chart-stale 提示才有图可挂。
+    def fake_single(code, mode="basic", theme="light"):
+        return f"**{code}** 的确定性假数据", app_module._blank_figure("测试图", theme), "假形态"
+
+    app_module.single = fake_single
 
     port = pick_free_port()
     debug_port = pick_free_port()
@@ -277,4 +281,54 @@ def test_command_enter_prefills_single_code_and_opens_research(advisor_page: Adv
     assert context["workspace"] == "research", "Context Bar 未随命令跳转重渲染"
     assert context["html"] != context_before, "Context Bar 内容应随工作区切换更新"
     shot = page.screenshot("command-prefill")
+    print(f"evidence: {shot}")
+
+
+def test_theme_toggle_stale_hint_clears_only_rerun_chart(advisor_page: AdvisorPage):
+    """主题切换 → 单股图挂 .ad-chart-stale；切工作区不清，重跑体检只清单股（iss-mxgeivm7）。"""
+    page = advisor_page
+    page.open()
+    page.click_and_wait(
+        "[...document.querySelectorAll('#ad-workspaces label')]"
+        ".find((label) => label.textContent.includes('研究'))",
+        "document.querySelector('#ad-workspace-research').classList.contains('ad-workspace-on')",
+    )
+    # 先跑一次体检，让单股 Plot 真正渲染出 .js-plotly-plot，stale 才有挂载对象。
+    # 用 JS click：Gradio 队列遮罩会吃掉按坐标的 CDP 点击，脚本点击不依赖遮罩位置。
+    page.cdp.eval(
+        "(document.querySelector('#ad-run-single button')"
+        " || document.querySelector('#ad-run-single')).click(); 'ok'"
+    )
+    page.cdp.wait_for(
+        "!!document.querySelector('.ad-chart-single .js-plotly-plot')", timeout=30
+    )
+
+    # 与产品主题按钮等价的路径：html 加 .dark，advisor_js 的 themeObserver 同步探针并挂提示。
+    page.cdp.eval("document.documentElement.classList.add('dark'); 'ok'")
+    page.cdp.wait_for(
+        "!!document.querySelector('.ad-chart-single.ad-chart-stale')", timeout=10
+    )
+    # 切工作区不会重绘图表：提示必须保留（旧实现会在点 label 时清空全部提示）。
+    page.click_and_wait(
+        "[...document.querySelectorAll('#ad-workspaces label')]"
+        ".find((label) => label.textContent.includes('今日'))",
+        "document.querySelector('#ad-workspace-today').classList.contains('ad-workspace-on')",
+    )
+    assert page.cdp.eval(
+        "!!document.querySelector('.ad-chart-single.ad-chart-stale')"
+    ), "切工作区不应清除 stale 提示"
+    page.click_and_wait(
+        "[...document.querySelectorAll('#ad-workspaces label')]"
+        ".find((label) => label.textContent.includes('研究'))",
+        "document.querySelector('#ad-workspace-research').classList.contains('ad-workspace-on')",
+    )
+    # 重跑体检：只清单股图的提示（组合图未重跑则提示保留）。
+    page.cdp.eval(
+        "(document.querySelector('#ad-run-single button')"
+        " || document.querySelector('#ad-run-single')).click(); 'ok'"
+    )
+    page.cdp.wait_for(
+        "!document.querySelector('.ad-chart-single.ad-chart-stale')", timeout=30
+    )
+    shot = page.screenshot("theme-stale-scope")
     print(f"evidence: {shot}")

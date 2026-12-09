@@ -756,7 +756,7 @@ class ReleaseArtifactTests(unittest.TestCase):
     def test_checklist_reflects_current_facts(self):
         text = (ROOT / "docs" / "AStockAgent_public_release_checklist.md").read_text(encoding="utf-8")
         self.assertIn("314 条", text)
-        self.assertIn("24 张", text)
+        self.assertIn("26 张", text)
         self.assertIn("#78", text)
         self.assertIn("0 条", text)
         self.assertIn("stash", text)
