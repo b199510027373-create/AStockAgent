@@ -821,9 +821,11 @@ def build_advisor_shell(
 def advisor_js() -> str:
     """挂到 ``launch(head=...)`` 的前端脚本。
 
-    两件事：Ctrl+K / ⌘K 聚焦命令面板；按顶栏工作区单选的当前值切换画布可见性
+    三件事：Ctrl+K / ⌘K 聚焦命令面板；按顶栏工作区单选的当前值切换画布可见性
     （六块画布常驻挂载，只切 ``ad-workspace-on`` 类，避免 Gradio 的
-    ``visible`` 更新在首次挂载研究区时偶发不生效）。
+    ``visible`` 更新在首次挂载研究区时偶发不生效）；把 Gradio 当前的
+    ``.dark`` 主题同步到隐藏输入 ``#ad-theme-probe``，供研究区图表回调
+    选择 Light/Dark token（ADR-020 数据色对比度）。
     """
     return """
 <script>
@@ -841,6 +843,18 @@ def advisor_js() -> str:
       }
     });
   };
+  const isDark = () => document.documentElement.classList.contains('dark')
+    || document.body.classList.contains('dark');
+  const syncTheme = () => {
+    const ta = document.querySelector('#ad-theme-probe textarea');
+    if (!ta) return;
+    const want = isDark() ? 'dark' : 'light';
+    if (ta.value === want) return;
+    const setter = Object.getOwnPropertyDescriptor(
+      window.HTMLTextAreaElement.prototype, 'value').set;
+    setter.call(ta, want);
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+  };
   document.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
       const root = document.querySelector('#ad-command-input');
@@ -852,9 +866,12 @@ def advisor_js() -> str:
     const target = event.target;
     if (target && target.closest && target.closest('#ad-workspaces')) syncWorkspaces();
   }, true);
-  document.addEventListener('DOMContentLoaded', syncWorkspaces);
-  new MutationObserver(syncWorkspaces).observe(document.documentElement, { childList: true, subtree: true });
-  setInterval(syncWorkspaces, 250);
+  document.addEventListener('DOMContentLoaded', () => { syncWorkspaces(); syncTheme(); });
+  new MutationObserver(() => { syncWorkspaces(); syncTheme(); })
+    .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+  new MutationObserver(syncTheme)
+    .observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  setInterval(() => { syncWorkspaces(); syncTheme(); }, 500);
 })();
 </script>
 """

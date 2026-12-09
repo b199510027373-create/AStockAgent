@@ -104,6 +104,14 @@ def _all_colors(fig) -> set[str]:
     return colors
 
 
+def _blend(hex_color: str, alpha: float, bg_hex: str) -> str:
+    """把 rgba(hex, alpha) 合成到背景 hex 上，用于计算文字对比度。"""
+    fg = [int(hex_color.lstrip("#")[i : i + 2], 16) for i in (0, 2, 4)]
+    bg = [int(bg_hex.lstrip("#")[i : i + 2], 16) for i in (0, 2, 4)]
+    rgb = [round(alpha * f + (1 - alpha) * b) for f, b in zip(fg, bg)]
+    return "#{:02X}{:02X}{:02X}".format(*rgb)
+
+
 def test_app_py_has_no_legacy_chart_palette():
     """验收 1：图表代码不再写死旧蓝白/旧色板与 plotly_white 模板。"""
     for legacy in LEGACY_CHART_COLORS:
@@ -144,6 +152,29 @@ def test_plot_uses_design_layout_and_token_colors(app_module, ohlcv):
     assert set(vol.marker.color) <= {light["positive"], light["negative"]}
 
 
+def test_plot_dark_theme_uses_dark_tokens_and_meets_graphics_contrast(app_module, ohlcv):
+    """Dark 模式数据色必须跟着主题走，而不是只改背景（ADR-020 §2.5 图形 ≥3:1）。"""
+    dark = design.TOKENS["dark"]
+    fig = app_module._plot(ohlcv, "600519.SH", "dark")
+
+    candle = next(trace for trace in fig.data if getattr(trace, "type", "") == "candlestick")
+    assert candle.increasing.line.color == dark["positive"]
+    assert candle.decreasing.line.color == dark["negative"]
+    assert candle.increasing.fillcolor == design.rgba(dark["positive"], 0.55)
+
+    vol = next(trace for trace in fig.data if getattr(trace, "type", "") == "bar")
+    assert set(vol.marker.color) <= {dark["positive"], dark["negative"]}
+
+    # 图形色（描边）在 Dark surface 上 ≥3:1，热力图文字在端点上 ≥4.5:1。
+    for name in ("positive", "negative"):
+        assert design.contrast_ratio(dark[name], dark["bg.surface"]) >= 3.0, name
+        blended = _blend(dark[name], 0.55, dark["bg.surface"])
+        assert design.contrast_ratio(dark["text.primary"], blended) >= 4.5, name
+
+    blank = app_module._blank_figure("无数据", "dark")
+    assert blank.layout.title.font.color == dark["text.primary"]
+
+
 def test_plot_full_stays_on_design_colorway(app_module, ohlcv):
     fig = app_module._plot_full(ohlcv, "600519.SH")
     assert "plotly_white" not in fig.to_json()
@@ -169,6 +200,43 @@ def test_p_charts_empty_state_uses_design_layout(app_module):
         assert fig.layout.title.text == "无数据"
 
 
+def test_p_charts_dark_theme_uses_dark_tokens(app_module):
+    """组合三图在 Dark 下也必须走 dark 色序/端点，而不是 Light token 写死。"""
+    index = pd.bdate_range("2026-09-01", periods=30)
+    rets = {
+        "600519.SH": pd.Series([0.01, -0.005, 0.02] * 10, index=index),
+        "000001.SZ": pd.Series([0.0, 0.004, -0.01] * 10, index=index),
+        "300750.SZ": pd.Series([-0.01, 0.006, 0.015] * 10, index=index),
+    }
+    dark = design.TOKENS["dark"]
+    palette = design.plotly_colorway("dark")
+    f1, f2, f3 = app_module.p_charts(rets, "dark")
+
+    assert [trace.line.color for trace in f1.data] == list(palette[:3])
+    scale = f2.layout.coloraxis.colorscale
+    assert scale[0][1] == design.rgba(dark["negative"], 0.55)
+    assert scale[-1][1] == design.rgba(dark["positive"], 0.55)
+    assert f2.layout.title.font.color == dark["text.primary"]
+    assert f3.data[0].marker.color == palette[0]
+    for name in ("positive", "negative"):
+        blended = _blend(dark[name], 0.55, dark["bg.surface"])
+        assert design.contrast_ratio(dark["text.primary"], blended) >= 4.5, name
+
+
+def test_theme_probe_wired_into_chart_callbacks(app_module):
+    """主题探针必须是真实的回调输入，Dark 切换才能进到数据色。"""
+    from astock.advisor.shell import advisor_js
+
+    assert 'elem_id="ad-theme-probe"' in APP_SOURCE
+    assert "def single(ts_code, view_mode=\"basic\", theme=\"light\")" in APP_SOURCE
+    assert "[c, view_mode, theme_probe]" in APP_SOURCE
+    assert "[portfolio_in, theme_probe]" in APP_SOURCE
+    assert 'elem_classes=["ad-chart"]' in APP_SOURCE
+    js = advisor_js()
+    assert "#ad-theme-probe textarea" in js
+    assert "MutationObserver" in js
+
+
 def test_p_charts_nav_heatmap_vol_use_tokens(app_module):
     index = pd.bdate_range("2026-09-01", periods=30)
     rets = {
@@ -186,8 +254,12 @@ def test_p_charts_nav_heatmap_vol_use_tokens(app_module):
     heatmap = f2.data[0]
     assert heatmap.type == "heatmap"
     scale = f2.layout.coloraxis.colorscale
-    assert scale[0][1] == light["negative"]
-    assert scale[-1][1] == light["positive"]
+    assert scale[0][1] == design.rgba(light["negative"], 0.55)
+    assert scale[-1][1] == design.rgba(light["positive"], 0.55)
+    # 格底降到 0.55 透明度后，格内文字（text.primary）对端点合成色 ≥4.5:1
+    for name in ("positive", "negative"):
+        blended = _blend(light[name], 0.55, light["bg.surface"])
+        assert design.contrast_ratio(light["text.primary"], blended) >= 4.5, name
     assert "plotly_white" not in f2.to_json()
 
     assert f3.data[0].marker.color == palette[0]
@@ -216,7 +288,14 @@ def test_advisor_css_bridges_plotly_background_into_dark():
     css = design.advisor_css()
     bridge = css.split("Plotly 图表主题桥接", 1)[1].split("响应式：桌面优先", 1)[0]
 
-    assert ".js-plotly-plot .plotly .bg" in bridge
+    assert ".ad-chart .js-plotly-plot .plotly .bg" in bridge
+    # 桥接必须限定在研究区 .ad-chart 内，不能全局改写其它仍用各自 template 的图表
+    bare = [
+        line.strip()
+        for line in bridge.splitlines()
+        if ".js-plotly-plot" in line and ".ad-chart" not in line
+    ]
+    assert not bare, f"存在未限定作用域的 Plotly 桥接规则：{bare}"
     assert "var(--ad-bg-surface)" in bridge
     assert "var(--ad-text-primary)" in bridge
     assert "var(--ad-border-hairline)" in bridge

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 import urllib.request
@@ -24,7 +25,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests" / "smoke" / "agent_ui"))
+sys.path.insert(0, str(ROOT))
 from cdp import CDP  # noqa: E402
+
+from astock.advisor.design import TOKENS, contrast_ratio  # noqa: E402
 
 APP_URL = os.environ.get("ASTOCK_CAPTURE_URL", "http://127.0.0.1:7865")
 CDP_PORT = int(os.environ.get("ASTOCK_CAPTURE_CDP_PORT", "9228"))
@@ -151,8 +155,20 @@ def wait_chart(cdp: CDP, *, timeout: float = 300.0) -> None:
     time.sleep(1.5)
 
 
+def wait_theme_probe(cdp: CDP, theme: str, *, timeout: float = 20.0) -> None:
+    """等 advisor_js 把 Gradio 主题同步进隐藏输入，图表回调才会拿到正确主题。"""
+    cdp.wait_for(
+        f"""(() => {{
+      const ta = document.querySelector('#ad-theme-probe textarea');
+      return !!ta && ta.value === {json.dumps(theme)};
+    }})()""",
+        timeout=timeout,
+        interval=0.25,
+    )
+
+
 def plot_evidence(cdp: CDP) -> dict[str, object]:
-    """取图表背景/刻度文字的实际计算样式，作为 Dark 无白底的可核对证据。"""
+    """取图表背景/刻度/K 线填充的实际计算样式，作为主题生效的可核对证据。"""
     return js(
         cdp,
         """(() => {
@@ -161,13 +177,18 @@ def plot_evidence(cdp: CDP) -> dict[str, object]:
       const tick = plot ? plot.querySelector('.xtick text') : null;
       const outer = plot ? plot.closest('.js-plotly-plot') : null;
       const pick = el => (el ? getComputedStyle(el) : null);
+      const boxes = plot ? plot.querySelectorAll('g.trace.boxes path.box') : [];
+      const fills = Array.from(new Set(Array.from(boxes).map(el => pick(el).fill)));
+      const probe = document.querySelector('#ad-theme-probe textarea');
       return {
         dark: document.documentElement.classList.contains('dark')
           || document.body.classList.contains('dark'),
+        theme_probe: probe ? probe.value : null,
         plot_bg: bg ? pick(bg).fill : null,
         plot_wrapper_bg: outer ? pick(outer).backgroundColor : null,
         tick_text: tick ? pick(tick).fill : null,
         body_bg: pick(document.body).backgroundColor,
+        candle_fills: fills,
         traces: document.querySelectorAll('.js-plotly-plot .plotly .trace').length,
       };
     })()""",
@@ -214,6 +235,7 @@ def capture(cdp: CDP, *, theme: str) -> dict[str, object]:
     url = APP_URL if theme == "light" else f"{APP_URL}/?__theme=dark"
     cdp.navigate(url)
     wait_ready(cdp)
+    theme_applied_by = "url"
     if theme == "dark":
         applied = cdp.wait_for(
             "document.documentElement.classList.contains('dark') || document.body.classList.contains('dark')",
@@ -221,17 +243,28 @@ def capture(cdp: CDP, *, theme: str) -> dict[str, object]:
             interval=0.25,
         )
         if not applied:
-            # Gradio 6 若未把 __theme 写进 class，这里显式加类，等价于用户点 Dark 开关。
+            # 仅在 URL 主题未生效时兜底（等价于用户点 Dark 开关）；证据里会记成 class，主流程断言不允许走到这里。
             js(cdp, "document.documentElement.classList.add('dark'); true")
             time.sleep(0.5)
+            theme_applied_by = "class"
     open_research(cdp)
+    wait_theme_probe(cdp, theme)
     open_single(cdp)
     fill_code(cdp)
     click_submit(cdp)
     wait_chart(cdp)
     evidence = plot_evidence(cdp)
-    path = shot_research(cdp, f"22_research_chart_light" if theme == "light" else "23_research_chart_dark")
+    evidence["theme_applied_by"] = theme_applied_by
+    path = shot_research(cdp, "22_research_chart_light" if theme == "light" else "23_research_chart_dark")
     return {"theme": theme, "shot": str(path.relative_to(ROOT)), **evidence}
+
+
+def _rgb_triplet(css: str) -> tuple[int, int, int]:
+    if css.startswith("#"):
+        h = css.lstrip("#")
+        return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+    digits = [float(x) for x in re.findall(r"[\d.]+", css)]
+    return (round(digits[0]), round(digits[1]), round(digits[2]))
 
 
 def main() -> int:
@@ -240,11 +273,28 @@ def main() -> int:
     cdp.close()
     for item in results:
         print(json.dumps(item, ensure_ascii=False))
-    dark_bg = str(results[1]["plot_bg"])
+
+    light, dark = TOKENS["light"], TOKENS["dark"]
     assert results[0]["plot_bg"] == "rgb(251, 248, 242)", results[0]["plot_bg"]
-    assert dark_bg == "rgb(23, 26, 29)", dark_bg  # --ad-bg-surface (Dark)
+    assert results[1]["plot_bg"] == "rgb(23, 26, 29)", results[1]["plot_bg"]  # --ad-bg-surface (Dark)
     assert results[1]["dark"] is True
-    print("OK: Light/Dark 图表背景都与壳层一致，Dark 无白底")
+    # 主题必须由产品自身的 ?__theme=dark 生效，不能靠脚本加类兜底
+    assert results[1]["theme_applied_by"] == "url", "Dark 未通过 ?__theme=dark 生效"
+    assert results[0]["theme_probe"] == "light" and results[1]["theme_probe"] == "dark", (
+        results[0]["theme_probe"],
+        results[1]["theme_probe"],
+    )
+    # K 线填充色跟随主题：Light 用 token 实体色，Dark 必须换成 Dark token（P1 修复的可核对证据）
+    light_fills = {_rgb_triplet(fill) for fill in results[0]["candle_fills"]}
+    dark_fills = {_rgb_triplet(fill) for fill in results[1]["candle_fills"]}
+    assert light_fills == {_rgb_triplet(light["positive"]), _rgb_triplet(light["negative"])}, light_fills
+    assert dark_fills == {_rgb_triplet(dark["positive"]), _rgb_triplet(dark["negative"])}, dark_fills
+    for name, tok in (("Light", light), ("Dark", dark)):
+        for key in ("positive", "negative"):
+            ratio = contrast_ratio(tok[key], tok["bg.surface"])
+            print(f"{name} candlestick {key} on surface: {ratio:.2f}:1")
+            assert ratio >= 3.0, (name, key, ratio)
+    print("OK: Light/Dark 图表背景与壳层一致，Dark 无白底且 K 线改用 Dark token")
     return 0
 
 

@@ -146,11 +146,11 @@ def _citation_block(citations):
     return "\n".join(lines)
 
 # ====== 5. 单股体检（补齐K线图表）=====
-def single(ts_code, view_mode="basic"):
+def single(ts_code, view_mode="basic", theme="light"):
     df = get_df(ts_code)
-    if df.empty: return "❌ 无数据", _blank_figure("无数据"), "无形态"
+    if df.empty: return "❌ 无数据", _blank_figure("无数据", theme), "无形态"
     df = ind(df)
-    if df.empty: return "❌ 数据不足", _blank_figure("数据不足"), "无形态"
+    if df.empty: return "❌ 数据不足", _blank_figure("数据不足", theme), "无形态"
     L = df.iloc[-1]
     trend = "多头" if L.ma5 > L.ma20 else "空头"
     summary = f"【{ts_code}】收{L.close:.2f} MA5/20/60={L.ma5:.1f}/{L.ma20:.1f}/{L.ma60:.1f} RSI={L.rsi:.1f}"
@@ -164,13 +164,13 @@ def single(ts_code, view_mode="basic"):
         {"role": "user", "content": user_content},
     ])
     ai += _citation_block(citations)
-    fig = _plot(df, ts_code) if view_mode == "basic" else _plot_full(df, ts_code)
+    fig = _plot(df, ts_code, theme) if view_mode == "basic" else _plot_full(df, ts_code, theme)
     pattern_text = detect_patterns(df)
     return f"{summary}\n\n🤖 {ai}", fig, pattern_text
 # ====== 5b. 图表主题（ADR-020：design.plotly_layout 是唯一布局来源）======
-def _chart_layout(title: str = "", **overrides: object) -> dict[str, object]:
+def _chart_layout(title: str = "", theme: str = "light", **overrides: object) -> dict[str, object]:
     """研究区图表统一布局；颜色/字体/网格全部来自 design 模块。"""
-    layout: dict[str, object] = dict(plotly_layout("light"))
+    layout: dict[str, object] = dict(plotly_layout(theme))
     if title:
         existing = layout.get("title")
         title_spec = dict(existing) if isinstance(existing, dict) else {}
@@ -180,9 +180,11 @@ def _chart_layout(title: str = "", **overrides: object) -> dict[str, object]:
     return layout
 
 
-def _apply_chart_layout(fig: go.Figure, title: str, **overrides: object) -> go.Figure:
+def _apply_chart_layout(
+    fig: go.Figure, title: str, theme: str = "light", **overrides: object
+) -> go.Figure:
     """把统一布局应用到整张图（含全部子图的坐标轴），透明底跟随壳层。"""
-    layout = _chart_layout(title, **overrides)
+    layout = _chart_layout(title, theme, **overrides)
     xaxis = layout.pop("xaxis", {})
     yaxis = layout.pop("yaxis", {})
     fig.update_layout(**layout)
@@ -191,9 +193,9 @@ def _apply_chart_layout(fig: go.Figure, title: str, **overrides: object) -> go.F
     return fig
 
 
-def _blank_figure(title: str) -> go.Figure:
+def _blank_figure(title: str, theme: str = "light") -> go.Figure:
     """空图也走统一布局，避免占位图在 Dark 下闪白。"""
-    return _apply_chart_layout(go.Figure(), title, height=320)
+    return _apply_chart_layout(go.Figure(), title, theme, height=320)
 
 
 def _chart_colors(theme: str = "light") -> dict[str, str]:
@@ -224,9 +226,9 @@ def _chart_colors(theme: str = "light") -> dict[str, str]:
     }
 
 
-def _plot(df, code):
+def _plot(df, code, theme="light"):
     """绘制基础K线视图：K线 + MA + 布林带 + 成交量，干净可交互"""
-    c = _chart_colors()
+    c = _chart_colors(theme)
     fig = make_subplots(
         rows=2, cols=1,
         shared_xaxes=True,
@@ -248,7 +250,7 @@ def _plot(df, code):
     fig.add_trace(go.Bar(x=df.trade_date, y=df.vol, marker_color=vol_colors, name="成交量", showlegend=False), row=2, col=1)
     fig.add_trace(go.Scatter(x=df.trade_date, y=df.vol_ma20, line=dict(color=c["vol_ma20"], width=1.5, dash="dot"), name="量MA20"), row=2, col=1)
     _apply_chart_layout(
-        fig, f"{code} 基础K线图",
+        fig, f"{code} 基础K线图", theme,
         height=650,
         hovermode="x unified",
         showlegend=True,
@@ -261,9 +263,9 @@ def _plot(df, code):
     fig.update_yaxes(title_text="成交量", row=2, col=1)
     return fig
 
-def _plot_full(df, code):
+def _plot_full(df, code, theme="light"):
     """全指标视图：6行子图"""
-    c = _chart_colors()
+    c = _chart_colors(theme)
     fig = make_subplots(
         rows=6, cols=1, shared_xaxes=True, vertical_spacing=0.02,
         row_heights=[0.40, 0.10, 0.12, 0.12, 0.12, 0.14]
@@ -295,7 +297,7 @@ def _plot_full(df, code):
     fig.add_trace(go.Scatter(x=df.trade_date, y=df.vr, line=dict(color=c["vr"], width=1), name="VR"), row=6, col=1)
     fig.add_trace(go.Scatter(x=df.trade_date, y=df.atr, line=dict(color=c["atr"], width=1), name="ATR"), row=6, col=1)
     _apply_chart_layout(
-        fig, f"{code} 全指标技术分析",
+        fig, f"{code} 全指标技术分析", theme,
         height=1150,
         hovermode="x unified",
         showlegend=True,
@@ -326,26 +328,30 @@ def portfolio(text):
     ai = ds_chat([{"role":"system","content":"你是资产配置专家，点评风险。"}, {"role":"user","content":f"持仓{d}\n{' ; '.join(reps)}\n给总评。"}])
     return f"📊 组合健康度 {score:.1f}/10\n"+"\n".join(reps)+f"\n\n🤖 {ai}", rets, None
 
-def p_charts(rets):
-    if not rets: return _blank_figure("无数据"), _blank_figure("无数据"), _blank_figure("无数据")
+def p_charts(rets, theme="light"):
+    if not rets: return _blank_figure("无数据", theme), _blank_figure("无数据", theme), _blank_figure("无数据", theme)
     dfr = pd.DataFrame(rets).sort_index()
     nav = (1 + dfr.fillna(0)).cumprod()
-    c = _chart_colors()
-    palette = plotly_colorway()
+    c = _chart_colors(theme)
+    palette = plotly_colorway(theme)
     f1 = go.Figure([
         go.Scatter(x=nav.index, y=nav[col], mode="lines", name=col,
                    line=dict(color=palette[i % len(palette)]))
         for i, col in enumerate(nav.columns)
     ])
-    _apply_chart_layout(f1, "净值曲线", height=360, hovermode="x unified")
+    _apply_chart_layout(f1, "净值曲线", theme, height=360, hovermode="x unified")
     f2 = px.imshow(
         dfr.corr(), text_auto=".2f", title="相关性热力图",
-        color_continuous_scale=[[0.0, c["down"]], [0.5, "rgba(0,0,0,0)"], [1.0, c["up"]]],
+        color_continuous_scale=[
+            [0.0, rgba(c["down"], 0.55)],
+            [0.5, "rgba(0,0,0,0)"],
+            [1.0, rgba(c["up"], 0.55)],
+        ],
     )
-    _apply_chart_layout(f2, "相关性热力图", height=360)
+    _apply_chart_layout(f2, "相关性热力图", theme, height=360)
     vol = dfr.std()*np.sqrt(252)
     f3 = go.Figure([go.Bar(x=vol.index, y=vol.values, marker_color=c["ma5"])])
-    _apply_chart_layout(f3, "年化波动率", height=360)
+    _apply_chart_layout(f3, "年化波动率", theme, height=360)
     return f1,f2,f3
 
 # ====== 7. 每日简报 ======
@@ -483,6 +489,10 @@ def build_research_tabs():
     二级 Tab；旧路由由 astock.advisor.shell.LEGACY_ROUTES 继续兼容。
     单股输入框/结果引用登记到 ``_RESEARCH_SINGLE``，供命令面板"跳转对象"预填。
     """
+    # 主题探针：advisor_js() 把 Gradio 的 .dark 类同步到这个隐藏输入，
+    # 图表回调据此在 Light/Dark token 之间切换（ADR-020 §2.5 数据色对比度）。
+    theme_probe = gr.Textbox(value="light", show_label=False, elem_id="ad-theme-probe",
+                             elem_classes=["ad-theme-probe"])
     with gr.Tabs():
         # — 单股
         with gr.Tab("🔍 单股"):
@@ -490,9 +500,13 @@ def build_research_tabs():
             view_mode = gr.Radio(["基础视图", "全指标视图"], value="基础视图", label="显示模式")
             b = gr.Button("体检", variant="primary")
             t = gr.Markdown()
-            p = gr.Plot()
+            p = gr.Plot(elem_classes=["ad-chart"])
             pat = gr.Markdown(label="📊 图形策略识别")
-            b.click(lambda c, m: single(c, "basic" if m == "基础视图" else "full"), [c, view_mode], [t, p, pat])
+            b.click(
+                lambda c, m, t: single(c, "basic" if m == "基础视图" else "full", t),
+                [c, view_mode, theme_probe],
+                [t, p, pat],
+            )
             _RESEARCH_SINGLE.update({"code": c, "view_mode": view_mode, "md": t, "plot": p, "pattern": pat})
 
         # — 组合
@@ -501,9 +515,11 @@ def build_research_tabs():
             b1 = gr.Button("分析组合", variant="primary")
             b2 = gr.Button("统计图表")
             o = gr.Markdown()
-            g1,g2,g3 = gr.Plot(),gr.Plot(),gr.Plot()
+            g1 = gr.Plot(elem_classes=["ad-chart"])
+            g2 = gr.Plot(elem_classes=["ad-chart"])
+            g3 = gr.Plot(elem_classes=["ad-chart"])
             b1.click(lambda x: portfolio(x)[0], portfolio_in, o)
-            b2.click(lambda x: p_charts(portfolio(x)[1]), portfolio_in, [g1,g2,g3])
+            b2.click(lambda x, t: p_charts(portfolio(x)[1], t), [portfolio_in, theme_probe], [g1, g2, g3])
 
         # — 简报
         with gr.Tab("📰 简报"):

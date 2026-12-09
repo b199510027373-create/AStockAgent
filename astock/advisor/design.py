@@ -394,35 +394,43 @@ button.secondary { background: transparent !important; border: 1px solid var(--a
 .ad-tray-item { border-top: 1px solid var(--ad-border-hairline); padding-top: var(--ad-space-xs); }
 .ad-tray-item .ad-kicker { letter-spacing: 0.06em; }
 
-/* ---------- Plotly 图表主题桥接 ----------
-   图表由服务端按 Light token 生成，颜色写进 SVG；这里用 CSS 变量把
-   背景/文字/网格/悬停框/工具栏跟随 Gradio 的 .dark 类，避免 Dark 下白底。 */
-.js-plotly-plot .plotly .bg,
-.js-plotly-plot .plotly .plotbg { fill: var(--ad-bg-surface) !important; }
-.js-plotly-plot .plotly .gtitle { fill: var(--ad-text-primary) !important; }
-.js-plotly-plot .plotly .xtitle,
-.js-plotly-plot .plotly .ytitle { fill: var(--ad-text-muted) !important; }
-.js-plotly-plot .plotly .xtick text,
-.js-plotly-plot .plotly .ytick text,
-.js-plotly-plot .plotly .colorbar .ytick text { fill: var(--ad-text-muted) !important; }
-.js-plotly-plot .plotly .legendtext { fill: var(--ad-text-secondary) !important; }
-.js-plotly-plot .plotly .heatmaplayer text { fill: var(--ad-text-primary) !important; }
-.js-plotly-plot .plotly .gridlayer .grid,
-.js-plotly-plot .plotly .zerolinelayer .zeroline,
-.js-plotly-plot .plotly .axis .domain,
-.js-plotly-plot .plotly .axis .tick line { stroke: var(--ad-border-hairline) !important; }
-.js-plotly-plot .plotly .hoverlayer .hovertext path {
+/* ---------- Plotly 图表主题桥接（仅研究区 .ad-chart） ----------
+   研究区图表由服务端按「当前主题」生成：advisor_js 把 Gradio 的 .dark 类
+   同步到隐藏的 #ad-theme-probe，single()/p_charts() 据此选择 Light/Dark token，
+   数据色（K 线/成交量/均线/热力图）随之切换，而不是只改壳层。
+   下面这层只接管研究区图表的背景/文字/网格/悬停框/工具栏（CSS 变量跟随
+   Gradio 主题），选择器一律带 .ad-chart 前缀，避免改写其它区域仍按各自
+   template 渲染的 Plotly 图。 */
+.ad-chart .js-plotly-plot .plotly .bg,
+.ad-chart .js-plotly-plot .plotly .plotbg { fill: var(--ad-bg-surface) !important; }
+.ad-chart .js-plotly-plot .plotly .gtitle { fill: var(--ad-text-primary) !important; }
+.ad-chart .js-plotly-plot .plotly .xtitle,
+.ad-chart .js-plotly-plot .plotly .ytitle { fill: var(--ad-text-muted) !important; }
+.ad-chart .js-plotly-plot .plotly .xtick text,
+.ad-chart .js-plotly-plot .plotly .ytick text,
+.ad-chart .js-plotly-plot .plotly .colorbar .ytick text { fill: var(--ad-text-muted) !important; }
+.ad-chart .js-plotly-plot .plotly .legendtext { fill: var(--ad-text-secondary) !important; }
+/* 热力图格底已降到 0.55 透明度（p_charts），Light/Dark 下 text.primary 对端点
+   合成色的对比度 ≥4.5:1；这条规则让格内数字跟随主题而不是钉死某一色。 */
+.ad-chart .js-plotly-plot .plotly .heatmaplayer text { fill: var(--ad-text-primary) !important; }
+.ad-chart .js-plotly-plot .plotly .gridlayer .grid,
+.ad-chart .js-plotly-plot .plotly .zerolinelayer .zeroline,
+.ad-chart .js-plotly-plot .plotly .axis .domain,
+.ad-chart .js-plotly-plot .plotly .axis .tick line { stroke: var(--ad-border-hairline) !important; }
+.ad-chart .js-plotly-plot .plotly .hoverlayer .hovertext path {
   fill: var(--ad-bg-elevated) !important;
   stroke: var(--ad-border-hairline) !important;
 }
-.js-plotly-plot .plotly .hoverlayer .hovertext text { fill: var(--ad-text-primary) !important; }
-.js-plotly-plot .plotly .rangeslider-bg {
+.ad-chart .js-plotly-plot .plotly .hoverlayer .hovertext text { fill: var(--ad-text-primary) !important; }
+.ad-chart .js-plotly-plot .plotly .rangeslider-bg {
   fill: var(--ad-bg-surface) !important;
   stroke: var(--ad-border-hairline) !important;
 }
-.js-plotly-plot .plotly .rangeslider-mask-min,
-.js-plotly-plot .plotly .rangeslider-mask-max { fill: var(--ad-bg-surface) !important; opacity: 0.35 !important; }
-.js-plotly-plot .plotly .modebar-btn path { fill: var(--ad-text-muted) !important; }
+.ad-chart .js-plotly-plot .plotly .rangeslider-mask-min,
+.ad-chart .js-plotly-plot .plotly .rangeslider-mask-max { fill: var(--ad-bg-surface) !important; opacity: 0.35 !important; }
+.ad-chart .js-plotly-plot .plotly .modebar-btn path { fill: var(--ad-text-muted) !important; }
+/* 主题探针：隐藏的输入组件，只负责把 Gradio 的 .dark 类带进回调参数。 */
+.ad-theme-probe { display: none !important; }
 
 /* ---------- 响应式：桌面优先 1440，最小 1280 ---------- */
 @media (max-width: 1280px) {
