@@ -366,8 +366,10 @@ python -m pytest tests -q -m "not png"
 
 断言读取稳定的 `#ad-research-single-code textarea`（不依赖研究区首个可见 textarea 的 DOM
 顺序），并额外要求命令面板提示包含「在研究区打开该对象」。截图前会按页面实际高度撑高视口
-（1600×`scrollHeight`，限制在 1450–3200），让命令面板与代码框同屏；该脚本同时纳入 CI 的
-`ruff`/`mypy` 门禁。
+（1600×`scrollHeight`，限制在 1450–3200），resize 后重新读取 DOM 快照并复核命令框与代码框的
+`rect` 都完整落在视口内；读不到高度或复核不通过按断言失败（退出码 3），不会静默回退旧视口。
+`tests/test_e2e_object_jump.py` 还会解析归档 PNG 的 IHDR，与清单里的 `viewport` 交叉校验。
+该脚本同时纳入 CI 的 `ruff`/`mypy` 门禁。
 
 ## 已知待办
 

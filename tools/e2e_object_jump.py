@@ -68,6 +68,8 @@ ACTIVE_WORKSPACE = ".ad-workspace-on"
 EVIDENCE_VIEWPORT_WIDTH = 1600
 EVIDENCE_VIEWPORT_MIN_HEIGHT = 1450
 EVIDENCE_VIEWPORT_MAX_HEIGHT = 3200
+# resize 后页面可能重排变高；最多重测/重设三轮，仍不同屏则按断言失败处理。
+_VIEWPORT_FIT_ATTEMPTS = 3
 
 # 研究页顶部 landing 的高度随版本变化；截图前按实际文档高度撑高视口，避免代码框落在视口外。
 _PAGE_HEIGHT_JS = (
@@ -112,6 +114,22 @@ _COMMAND_RECT_JS = """
 })()
 """
 
+# 截图前的位置复核：命令框与代码框的 rect 都必须完整落在当前视口内。
+_VISIBILITY_TEMPLATE = """
+(() => {
+  const code = document.querySelector('__CODE_SELECTOR__');
+  const commandRoot = document.querySelector('#ad-command-input');
+  const command = commandRoot ? commandRoot.querySelector('textarea') : null;
+  const rect = (el) => {
+    if (!el) { return null; }
+    const r = el.getBoundingClientRect();
+    return {top: r.top, bottom: r.bottom, height: r.height};
+  };
+  return {viewport: window.innerHeight, command: rect(command), code: rect(code)};
+})()
+"""
+_VISIBILITY_JS = _VISIBILITY_TEMPLATE.replace("__CODE_SELECTOR__", RESEARCH_CODE_INPUT)
+
 
 class PreconditionError(RuntimeError):
     """启动前置条件不满足（退出码 2）。"""
@@ -144,16 +162,48 @@ def state_problems(state: dict[str, Any], expected_object: str) -> list[str]:
     return problems
 
 
+def _finite_float(value: object) -> float | None:
+    """把页面高度/矩形坐标转成有限 float；bool、字符串、NaN、inf 一律视为不可用。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value):
+        return None
+    return float(value)
+
+
 def evidence_viewport_height(page_height: object) -> int:
-    """把页面实际高度夹成截图视口高度：不低于原 1600×1450，异常值回退到最小高度。"""
-    if (
-        isinstance(page_height, bool)
-        or not isinstance(page_height, (int, float))
-        or page_height <= 0
-        or not math.isfinite(page_height)
-    ):
-        return EVIDENCE_VIEWPORT_MIN_HEIGHT
-    return min(max(int(page_height), EVIDENCE_VIEWPORT_MIN_HEIGHT), EVIDENCE_VIEWPORT_MAX_HEIGHT)
+    """把页面实际高度夹成截图视口高度：不低于原 1600×1450，不超过上限。
+
+    读不到真实高度时不再静默回退到 1450（那会重新截出看不到代码框的旧图），
+    而是抛 ValueError，由调用方按断言失败（退出码 3）处理。
+    """
+    number = _finite_float(page_height)
+    if number is None or number <= 0:
+        raise ValueError(f"页面高度不可用：{page_height!r}")
+    return min(max(int(number), EVIDENCE_VIEWPORT_MIN_HEIGHT), EVIDENCE_VIEWPORT_MAX_HEIGHT)
+
+
+def visibility_problems(
+    visibility: object, viewport_height: int, *, tolerance: float = 1.0
+) -> list[str]:
+    """检查命令框与研究区代码框是否完整落在截图视口内；返回问题列表（空 = 通过）。"""
+    if not isinstance(visibility, dict):
+        return ["resize 后未拿到命令框/代码框的位置"]
+    problems: list[str] = []
+    for key, label in (("command", "命令面板"), ("code", "研究区代码框")):
+        rect = visibility.get(key)
+        if not isinstance(rect, dict):
+            problems.append(f"resize 后找不到{label}")
+            continue
+        top = _finite_float(rect.get("top"))
+        bottom = _finite_float(rect.get("bottom"))
+        if top is None or bottom is None:
+            problems.append(f"{label}位置不可用：{rect!r}")
+        elif top < -tolerance or bottom > viewport_height + tolerance or bottom <= top:
+            problems.append(
+                f"{label}不在视口内：top={top:.1f}, bottom={bottom:.1f}, viewport={viewport_height}"
+            )
+    return problems
 
 
 # ---------------------------------------------------------------------------
@@ -293,12 +343,23 @@ class CDP:
                 raise CDPError(f"{method}: {data['error']}")
             return data.get("result", {})
 
-    def eval_js(self, expression: str, *, timeout: float = 30.0) -> Any:
+    def eval_js(
+        self, expression: str, *, timeout: float = 30.0, raise_on_exception: bool = False
+    ) -> Any:
         result = self.send(
             "Runtime.evaluate",
             {"expression": expression, "awaitPromise": True, "returnByValue": True, "timeout": int(timeout * 1000)},
             timeout=timeout,
         )
+        if raise_on_exception:
+            details = result.get("exceptionDetails")
+            if isinstance(details, dict):
+                exception = details.get("exception")
+                text = ""
+                if isinstance(exception, dict):
+                    text = str(exception.get("description") or "")
+                text = text or str(details.get("text") or "未知错误")
+                raise CDPError(f"Runtime.evaluate 异常：{text}")
         return result.get("result", {}).get("value")
 
     def pump(self, seconds: float) -> None:
@@ -365,6 +426,53 @@ def _save_failure_shot(cdp: CDP | None) -> None:
     # 写盘失败（只读/磁盘满/.tmp 被占用）与 b64 解码失败也不得把 exit 3 掩盖成 exit 1。
     except (CDPError, AssertionFailed, OSError, ValueError) as exc:
         print(f"[info] 诊断截图失败：{exc}", file=sys.stderr)
+
+
+def _fit_evidence_viewport(cdp: CDP, object_code: str) -> tuple[int, dict[str, Any]]:
+    """把视口撑到页面实际高度，并复核命令框/代码框都在视口内。
+
+    resize 会让 Gradio 重新布局，所以每轮都重新测量页面高度、重读 DOM 快照并检查
+    两个输入框的 rect；读不到高度或复核不通过都按断言失败处理，绝不回退旧视口。
+    """
+    current: int | None = None
+    last_problems: list[str] = ["未尝试"]
+    for _ in range(_VIEWPORT_FIT_ATTEMPTS):
+        try:
+            raw_height = cdp.eval_js(_PAGE_HEIGHT_JS, raise_on_exception=True)
+            height = evidence_viewport_height(raw_height)
+        except (CDPError, ValueError) as exc:
+            raise AssertionFailed(f"无法确定截图视口高度：{exc}") from exc
+
+        if height != current:
+            cdp.send(
+                "Emulation.setDeviceMetricsOverride",
+                {
+                    "width": EVIDENCE_VIEWPORT_WIDTH,
+                    "height": height,
+                    "deviceScaleFactor": 1,
+                    "mobile": False,
+                },
+            )
+            cdp.pump(0.2)
+            current = height
+
+        cdp.eval_js("window.scrollTo(0, 0)")
+        cdp.pump(0.2)
+
+        state = cdp.eval_js(_STATE_JS)
+        if not isinstance(state, dict):
+            raise AssertionFailed("截图前复核失败：resize 后无法读取研究区 DOM 快照")
+        problems = state_problems(state, object_code)
+        if problems:
+            raise AssertionFailed("截图前复核失败：" + "；".join(problems))
+
+        visibility = cdp.eval_js(_VISIBILITY_JS)
+        last_problems = visibility_problems(visibility, height)
+        if not last_problems:
+            return height, state
+        if height >= EVIDENCE_VIEWPORT_MAX_HEIGHT:
+            break
+    raise AssertionFailed("视口内未同时包含命令面板与研究区代码框：" + "；".join(last_problems))
 
 
 def run(args: argparse.Namespace) -> int:
@@ -442,18 +550,7 @@ def run(args: argparse.Namespace) -> int:
         if problems:
             raise AssertionFailed("；".join(problems))
 
-        viewport_height = evidence_viewport_height(cdp.eval_js(_PAGE_HEIGHT_JS))
-        cdp.send(
-            "Emulation.setDeviceMetricsOverride",
-            {
-                "width": EVIDENCE_VIEWPORT_WIDTH,
-                "height": viewport_height,
-                "deviceScaleFactor": 1,
-                "mobile": False,
-            },
-        )
-        cdp.eval_js("window.scrollTo(0, 0)")
-        cdp.pump(0.2)
+        viewport_height, state = _fit_evidence_viewport(cdp, object_code)
 
         png_path = out_dir / "e2e-object-jump.png"
         manifest_path = out_dir / "e2e-object-jump.json"
