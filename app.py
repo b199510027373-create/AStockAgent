@@ -1,4 +1,4 @@
-import sys, os, time, json, datetime, requests
+import sys, os, time, json, copy, datetime, requests
 from dataclasses import replace
 os.environ.setdefault("NO_PROXY", "127.0.0.1,localhost,::1")
 os.environ.setdefault("no_proxy", "127.0.0.1,localhost,::1")
@@ -35,6 +35,13 @@ from astock.advisor import (
     render_context_bar_html,
     resolve_object_target,
 )
+from astock.advisor.ips import AllocationPolicy, IpsBook, build_advisor_context
+from astock.advisor.model import MarketSnapshot, Quote, SecuritiesBook
+from astock.advisor.portfolio import (
+    MarketData,
+    PriceSeries,
+    build_portfolio_review,
+)
 from astock.advisor.research import (
     CAPABILITIES,
     RESEARCH_LENSES,
@@ -44,6 +51,7 @@ from astock.advisor.research import (
     current_code_version,
     render_research_landing_html,
 )
+from astock.advisor.today import build_today
 
 # >>>>>>>>>>>> 配置区 <<<<<<<<<<<<<
 TUSHARE_TOKEN = os.getenv("TUSHARE_TOKEN", "")
@@ -621,12 +629,154 @@ def _refresh_context_bar():
     return render_context_bar_html(state)
 
 
+def _advisor_workspace_markdown() -> dict[str, str]:
+    """把 Today / Portfolio 的真实计算结果渲染进 Shell 工作区（ADR-019）。
+
+    数据只来自 Tushare；没有配置账本时不展示任何示例数字，而是给出可执行的
+    接入说明，避免把虚构持仓当成用户资产。
+    """
+
+    book_path = os.getenv("ASTOCK_ADVISOR_BOOK", "").strip()
+    ips_path = os.getenv("ASTOCK_ADVISOR_IPS", "").strip()
+    policy_path = os.getenv("ASTOCK_ADVISOR_POLICY", "").strip()
+    missing = [
+        name
+        for name, value in (
+            ("ASTOCK_ADVISOR_BOOK", book_path),
+            ("ASTOCK_ADVISOR_IPS", ips_path),
+            ("ASTOCK_ADVISOR_POLICY", policy_path),
+        )
+        if not value
+    ]
+    if missing:
+        return _advisor_setup_markdown(
+            "尚未配置资产账本，因此不展示净资产/目标/风险数字。"
+            f"缺少环境变量：{', '.join(missing)}。"
+        )
+    try:
+        book = SecuritiesBook.load_json(book_path)
+        ips = IpsBook.load_json(ips_path)
+        policy = AllocationPolicy.load_json(policy_path)
+        context, market = _build_advisor_context_from_tushare(book, ips, policy)
+        today = build_today(context)
+        portfolio = build_portfolio_review(context, market)
+    except Exception as exc:  # noqa: BLE001 - 页面降级必须给出可读原因
+        return _advisor_setup_markdown(
+            f"驾驶舱取数失败：{type(exc).__name__}: {exc}。未展示任何替代数字。"
+        )
+    preface = ""
+    if market.notes:
+        preface = "> **数据降级**：" + "；".join(market.notes) + "。以下数字仅覆盖可用持仓。\n\n"
+    return {
+        "today": preface + today.to_markdown(),
+        "portfolio": preface + portfolio.to_markdown(),
+    }
+
+
+def _advisor_setup_markdown(reason: str) -> dict[str, str]:
+    body = (
+        "## 接入资产账本\n\n"
+        f"> {reason}\n\n"
+        "驾驶舱只使用 Tushare 行情与本地账本，不用示例数据冒充真实持仓。\n\n"
+        "启动前设置：\n\n"
+        "- `ASTOCK_ADVISOR_BOOK`：`SecuritiesBook` JSON（账户/持仓/目标）；\n"
+        "- `ASTOCK_ADVISOR_IPS`：`IpsBook` JSON；\n"
+        "- `ASTOCK_ADVISOR_POLICY`：`AllocationPolicy` JSON。\n\n"
+        "配置后重启应用，Today 与 Portfolio 会自动渲染净资产、目标完成度、风险 X 光、"
+        "压力测试与再平衡清单；每个数字都带 `data_as_of` 与来源，并可下钻到证据索引。"
+    )
+    return {"today": body, "portfolio": body}
+
+
+def _drop_holdings(book: SecuritiesBook, code: str) -> None:
+    """从账本副本移除某只证券的全部持仓（保留账户/现金），用于逐项降级。"""
+
+    for key in [key for key in book.holdings if key[1] == code]:
+        book.holdings.pop(key, None)
+
+
+def _build_advisor_context_from_tushare(
+    book: SecuritiesBook,
+    ips: IpsBook,
+    policy: AllocationPolicy,
+):
+    """从本地账本 + Tushare 日线构建 AdvisorContext 与 Portfolio 行情。
+
+    只按实际持仓取数；单只缺行情/非本位币时跳过该持仓并记录警告，
+    不让一只代码拖垮整页（评审 iss-mxg9qvz9 / iss-mxg8nlj）。
+    """
+
+    as_of = datetime.date.today()
+    start = (as_of - datetime.timedelta(days=420)).isoformat()
+    quotes: dict[str, Quote] = {}
+    prices: dict[str, PriceSeries] = {}
+    notes: list[str] = []
+    filtered = copy.deepcopy(book)
+    held_codes = sorted({holding.ts_code for holding in book.holdings.values() if holding.quantity > 0})
+    for code in held_codes:
+        instrument = book.instruments.get(code)
+        if instrument is None:
+            notes.append(f"{code} 缺少证券档案，未计入")
+            _drop_holdings(filtered, code)
+            continue
+        if instrument.currency != book.base_currency:
+            notes.append(f"{code} 币种 {instrument.currency} 缺少汇率，未计入")
+            _drop_holdings(filtered, code)
+            continue
+        frame = _load_daily(code, start=start, end=as_of.isoformat(), adj="qfq")
+        if frame is None or frame.empty:
+            notes.append(f"{code} 没有 Tushare 行情，未计入")
+            _drop_holdings(filtered, code)
+            continue
+        dates = pd.to_datetime(frame["trade_date"]).dt.date
+        last_date = dates.iloc[-1]
+        last_close = float(frame.iloc[-1]["close"])
+        quotes[code] = Quote(code, last_close, last_date, "tushare", instrument.currency)
+        prices[code] = PriceSeries(code, frame[["trade_date", "close"]], source="tushare", as_of=last_date)
+
+    for key, balance in list(book.cash_balances.items()):
+        if balance.currency != book.base_currency:
+            notes.append(f"现金 {balance.account_id}/{balance.currency} 缺少汇率，未计入")
+            filtered.cash_balances.pop(key, None)
+
+    if not quotes:
+        notes.append("没有可用持仓行情，仅展示现金与账本数据")
+    snapshot_as_of = max((quote.as_of for quote in quotes.values()), default=as_of)
+    snapshot = MarketSnapshot(snapshot_as_of, quotes, {}, "tushare")
+
+    benchmark = None
+    try:
+        bench_frame = _load_daily("000300.SH", start=start, end=as_of.isoformat(), adj="qfq")
+        if bench_frame is not None and not bench_frame.empty:
+            bench_as_of = pd.to_datetime(bench_frame["trade_date"]).dt.date.iloc[-1]
+            benchmark = PriceSeries(
+                "000300.SH",
+                bench_frame[["trade_date", "close"]],
+                source="tushare",
+                as_of=bench_as_of,
+            )
+    except Exception:  # noqa: BLE001 - 缺基准时风险指标降级为不可用
+        benchmark = None
+
+    market = MarketData(
+        as_of=snapshot_as_of,
+        source="tushare",
+        prices=prices,
+        benchmark=benchmark,
+        profiles={},
+        notes=tuple(notes),
+    )
+    context = build_advisor_context(filtered, snapshot, ips, policy)
+    return context, market
+
+
 with gr.Blocks(title="AStockAgent 私人证券研究台") as app:
     shell = build_advisor_shell(
         research_builder=build_research_tabs,
         objects=[(code, "") for code in load_stocks()],
         data_as_of=_data_as_of_label(),
         view_time=datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+        workspace_markdown=_advisor_workspace_markdown(),
     )
     _SHELL["shell"] = shell
     # 页面加载/刷新时重新聚合横幅（构建期只算一次，16:40 调度结果进不来）
