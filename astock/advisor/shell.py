@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import datetime
 import html
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -650,12 +650,17 @@ def build_advisor_shell(
     window: str = "近 20 个交易日",
     data_as_of: str = "—",
     view_time: str = "—",
+    workspace_markdown: Mapping[str, str] | None = None,
 ) -> AdvisorShell:
     """在调用方的 ``gr.Blocks`` 上下文里装配整个 Advisor Shell。
 
     只允许在读档/展示层调用；``research_builder`` 负责挂旧 13 Tab。
+    ``workspace_markdown`` 用于把 Today/Portfolio 的真实计算结果（含数据时点与
+    证据索引）渲染进对应工作区；缺省时保留静态骨架。
     """
     import gradio as gr
+
+    markdown_by_workspace = dict(workspace_markdown or {})
 
     catalog = build_command_catalog(objects, decisions)
     base = ContextState(
@@ -727,7 +732,15 @@ def build_advisor_shell(
                         elem_id=f"ad-workspace-{workspace.id}",
                         elem_classes=["ad-workspace", active] if active else ["ad-workspace"],
                     ) as column:
-                        gr.HTML(workspace_html(workspace.id))
+                        markdown = markdown_by_workspace.get(workspace.id)
+                        if markdown:
+                            gr.Markdown(
+                                markdown,
+                                elem_classes=["ad-workspace-md"],
+                                elem_id=f"ad-workspace-md-{workspace.id}",
+                            )
+                        else:
+                            gr.HTML(workspace_html(workspace.id))
                         if workspace.id == "research":
                             research_banner = research_builder()
                         columns[workspace.id] = column

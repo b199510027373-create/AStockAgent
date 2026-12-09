@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from typing import Any, Literal
 
@@ -32,7 +32,7 @@ SCHEMA_VERSION = 1
 WORKSPACE = "portfolio"
 DEFAULT_WINDOW_DAYS = 252
 MIN_OBS = 60
-COVERAGE_FLOOR = 0.5
+COVERAGE_FLOOR = 0.8
 TRADING_DAYS = 252
 DEFAULT_RATE_DURATION = 5.0
 
@@ -331,6 +331,8 @@ class RiskXRay:
     industries: tuple[ExposureRow, ...]
     market_caps: tuple[ExposureRow, ...]
     coverage: float
+    beta_coverage: float = 0.0
+    vol_coverage: float = 0.0
     notes: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
@@ -342,6 +344,8 @@ class RiskXRay:
             "industries": [item.to_dict() for item in self.industries],
             "market_caps": [item.to_dict() for item in self.market_caps],
             "coverage": self.coverage,
+            "beta_coverage": self.beta_coverage,
+            "vol_coverage": self.vol_coverage,
             "notes": list(self.notes),
         }
 
@@ -566,7 +570,12 @@ class PortfolioReview:
                 f"{_money(industry_row.value, self.base_currency)} | {industry_source} |"
             )
 
-        lines.extend(["", "## 风险 X 光", "", "| 指标 | 数值 | 说明 | 数据时点 | 来源 |", "| --- | --- | --- | --- | --- |"])
+        lines.extend(["", "## 风险 X 光", ""])
+        lines.append(
+            f"行情覆盖：Beta {_pct(self.risk.beta_coverage)} · 波动 {_pct(self.risk.vol_coverage)}；"
+            "未覆盖部分按 0 计，指标为下限。"
+        )
+        lines.extend(["", "| 指标 | 数值 | 说明 | 数据时点 | 来源 |", "| --- | --- | --- | --- | --- |"])
         for metric in (*self.risk.concentration, self.risk.beta, self.risk.volatility):
             lines.append(
                 f"| {metric.label} | {metric.display} | {_cell(metric.note) or '—'} | "
@@ -881,10 +890,18 @@ def _beta_metric(
         note="缺少基准或足够长的行情历史",
     )
     if market is None or market.benchmark is None or not positions:
-        return unavailable, {}, 0.0
+        note = "缺少基准行情" if market is not None and market.benchmark is None else "缺少基准或足够长的行情历史"
+        return replace(unavailable, note=note), {}, 0.0
     bench_returns = _window_returns(market.benchmark, window_days)
     if len(bench_returns) < min_obs:
-        return unavailable, {}, 0.0
+        return (
+            replace(
+                unavailable,
+                note=f"基准 {market.benchmark.ts_code} 仅 {len(bench_returns)} 个交易日，低于 min_obs={min_obs}",
+            ),
+            {},
+            0.0,
+        )
     betas: dict[str, float] = {}
     evidence: list[Evidence] = []
     covered_weight = 0.0
@@ -946,7 +963,7 @@ def _beta_metric(
         data_as_of=market.as_of,
         source=market.source,
         evidence=tuple(evidence),
-        note=f"现金 beta=0；行情覆盖权重 {_pct(covered_weight)}；未覆盖权重按 0 计",
+        note=f"现金 beta=0；行情覆盖权重 {_pct(covered_weight)}；未覆盖权重按 0 计，Beta 为下限",
     )
     return metric, betas, covered_weight
 
@@ -998,23 +1015,34 @@ def _volatility_metric(
                 ref=f"portfolio:vol/{position.ts_code}",
             )
         )
-    if covered_weight < coverage_floor or len(frames) < 2:
-        unavailable = Metric(
-            metric_id="volatility",
-            label="组合年化波动",
-            value=None,
-            display="—",
-            unit="ratio",
-            status="unavailable",
-            data_as_of=market.as_of,
-            source=market.source,
-            evidence=tuple(evidence),
-            note=f"行情覆盖权重仅 {_pct(covered_weight)}，低于 {_pct(coverage_floor)} 门槛",
+    if covered_weight < coverage_floor:
+        note = (
+            "无持仓行情历史"
+            if not frames
+            else f"行情覆盖权重仅 {_pct(covered_weight)}，低于 {_pct(coverage_floor)} 门槛"
         )
-        return unavailable, covered_weight
+        return (
+            replace(
+                unavailable,
+                data_as_of=market.as_of,
+                source=market.source,
+                evidence=tuple(evidence),
+                note=note,
+            ),
+            covered_weight,
+        )
     joined = pd.concat(frames, axis=1, join="inner").dropna()
     if len(joined) < min_obs:
-        return unavailable, covered_weight
+        return (
+            replace(
+                unavailable,
+                data_as_of=market.as_of,
+                source=market.source,
+                evidence=tuple(evidence),
+                note=f"持仓与基准重叠样本仅 {len(joined)} 个交易日，低于 min_obs={min_obs}",
+            ),
+            covered_weight,
+        )
     portfolio_returns = joined.mul(pd.Series(weights, index=joined.columns), axis=1).sum(axis=1)
     volatility = float(portfolio_returns.std(ddof=1) * math.sqrt(TRADING_DAYS))
     status: Literal["ok", "stale"] = "stale" if market.as_of < report.as_of else "ok"
@@ -1028,7 +1056,10 @@ def _volatility_metric(
         data_as_of=market.as_of,
         source=market.source,
         evidence=tuple(evidence),
-        note=f"按当前权重合成日收益，年化 √252；覆盖权重 {_pct(covered_weight)}",
+        note=(
+            f"按当前权重合成日收益，年化 √252；覆盖权重 {_pct(covered_weight)}；"
+            "未覆盖权重按 0 计，波动为下限"
+        ),
     )
     return metric, covered_weight
 
@@ -1392,10 +1423,13 @@ def _risk_xray(
     )
     notes = [
         "风险指标基于当前持仓与历史行情，不代表未来；现金按 0 beta 处理。",
-        f"行情覆盖权重：beta {_pct(beta_coverage)}，波动 {_pct(vol_coverage)}。",
+        f"行情覆盖权重：Beta {_pct(beta_coverage)}，波动 {_pct(vol_coverage)}。",
     ]
+    overall_coverage = vol_coverage if beta_coverage <= 0 else min(beta_coverage, vol_coverage)
     if market is None:
         notes.append("未提供 Tushare 行情历史，beta/波动/因子/绩效不可用。")
+    elif market.benchmark is None:
+        notes.append("缺少基准行情，Beta 与相对基准因子不可用；波动仅按持仓行情计算。")
     return RiskXRay(
         concentration=concentration,
         beta=beta,
@@ -1403,7 +1437,9 @@ def _risk_xray(
         factors=factors,
         industries=allocation.by_industry,
         market_caps=market_caps,
-        coverage=min(beta_coverage, vol_coverage),
+        coverage=overall_coverage,
+        beta_coverage=beta_coverage,
+        vol_coverage=vol_coverage,
         notes=tuple(notes),
     )
 
@@ -1420,8 +1456,8 @@ def _stress_tests(
     equity_weight = report.weights.get(SaaBucket.EQUITY, 0.0)
     fi_weight = report.weights.get(SaaBucket.FIXED_INCOME, 0.0)
     beta_metric = risk.beta
-    beta = beta_metric.value if beta_metric.status == "ok" and beta_metric.value is not None else 1.0
-    beta_assumed = beta_metric.status != "ok"
+    beta = beta_metric.value if beta_metric.value is not None else 1.0
+    beta_assumed = beta_metric.value is None
     source = market.source if market else context.source
     data_as_of = market.as_of if market else report.as_of
     scenarios = (
@@ -1564,14 +1600,17 @@ def _performance_view(
     portfolio_metric = Metric(
         metric_id="portfolio_return",
         label="组合区间收益",
-        value=portfolio_return,
-        display=_pct(portfolio_return),
+        value=portfolio_return if metric_status != "unavailable" else None,
+        display=_pct(portfolio_return) if metric_status != "unavailable" else "—",
         unit="ratio",
         status=metric_status,
         data_as_of=market.as_of,
         source=market.source,
         evidence=tuple(evidence for item in contributions for evidence in item.evidence),
-        note=f"当前持仓近似，覆盖权重 {_pct(covered_weight)}；未覆盖权重按 0 收益计",
+        note=(
+            f"当前持仓近似，覆盖权重 {_pct(covered_weight)}；未覆盖权重按 0 收益计，收益为下限"
+            + (f"；低于覆盖门槛 {_pct(coverage_floor)}，不可用" if metric_status == "unavailable" else "")
+        ),
     )
     benchmark_return: float | None = None
     if market.benchmark is not None:
@@ -1591,30 +1630,60 @@ def _performance_view(
                 ref=f"portfolio:benchmark/{market.benchmark.ts_code}",
             ),
         )
+    benchmark_status: Literal["ok", "stale", "unavailable"]
+    if benchmark_return is None or market.benchmark is None:
+        benchmark_status = "unavailable"
+    elif market.as_of < report.as_of:
+        benchmark_status = "stale"
+    else:
+        benchmark_status = "ok"
+    benchmark_note = (
+        f"{market.benchmark.ts_code} 收盘价区间收益"
+        if market.benchmark is not None
+        else "缺少基准行情"
+    )
+    if benchmark_status == "stale":
+        benchmark_note += "；行情早于估值时点，已过期（stale）"
     benchmark_metric = Metric(
         metric_id="benchmark_return",
         label="基准区间收益",
         value=benchmark_return,
         display=_pct(benchmark_return) if benchmark_return is not None else "—",
         unit="ratio",
-        status="ok" if benchmark_return is not None else "unavailable",
-        data_as_of=market.as_of,
-        source=market.source,
+        status=benchmark_status,
+        data_as_of=market.benchmark.as_of if market.benchmark is not None else market.as_of,
+        source=market.benchmark.source if market.benchmark is not None else market.source,
         evidence=benchmark_evidence,
-        note="沪深 300 收盘价区间收益" if market.benchmark is not None else "缺少基准行情",
+        note=benchmark_note,
     )
-    excess = portfolio_return - benchmark_return if benchmark_return is not None else None
+    excess = (
+        portfolio_return - benchmark_return
+        if benchmark_return is not None and covered_weight >= coverage_floor
+        else None
+    )
+    excess_status: Literal["ok", "stale", "unavailable"]
+    if excess is None:
+        excess_status = "unavailable"
+    elif "stale" in {portfolio_metric.status, benchmark_status}:
+        excess_status = "stale"
+    else:
+        excess_status = "ok"
+    excess_note = "组合区间收益 - 基准区间收益；当前持仓近似，非时间加权"
+    if covered_weight < coverage_floor:
+        excess_note += f"；组合覆盖权重低于 {_pct(coverage_floor)} 门槛"
+    elif benchmark_status == "stale" or portfolio_metric.status == "stale":
+        excess_note += "；输入行情早于估值时点，已标记 stale"
     excess_metric = Metric(
         metric_id="excess_return",
         label="超额收益",
         value=excess,
         display=_pct(excess) if excess is not None else "—",
         unit="ratio",
-        status="ok" if excess is not None and covered_weight >= coverage_floor else "unavailable",
+        status=excess_status,
         data_as_of=market.as_of,
         source=market.source,
         evidence=portfolio_metric.evidence + benchmark_metric.evidence,
-        note="组合区间收益 - 基准区间收益；当前持仓近似，非时间加权",
+        note=excess_note,
     )
     bucket_values: dict[SaaBucket, float] = {}
     bucket_weights: dict[SaaBucket, float] = {}

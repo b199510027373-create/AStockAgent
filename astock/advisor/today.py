@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any, Literal
 
-from astock.advisor.ips import AdvisorContext
+from astock.advisor.ips import AdvisorContext, RestrictionKind
 from astock.advisor.model import (
     GoalProgress,
     MissingFxRateError,
@@ -444,35 +444,49 @@ def _goal_snapshots(context: AdvisorContext, status: MetricStatus) -> tuple[tupl
     snapshots: list[GoalSnapshot] = []
     target_base = 0.0
     funded_base = 0.0
+    eligible = [goal for goal in goals if goal.funding != "unallocated"]
     convertible = 0
     notes: list[str] = []
     for goal in goals:
+        is_eligible = goal.funding != "unallocated"
         try:
             target_value = convert_currency(goal.target_amount, goal.currency, base, fx)
             funded_value = convert_currency(goal.funded_value, goal.currency, base, fx)
         except MissingFxRateError:
-            notes.append(f"{goal.name} 缺少 {goal.currency}/{base} 汇率")
+            if is_eligible:
+                notes.append(f"{goal.name} 缺少 {goal.currency}/{base} 汇率，未计入汇总")
             target_value = 0.0
             funded_value = 0.0
         else:
-            convertible += 1
-            target_base += target_value
-            funded_base += funded_value
-        years = max((goal.target_date - context.as_of).days / 365.25, 0.0)
+            if is_eligible:
+                convertible += 1
+                target_base += target_value
+                funded_base += funded_value
+        days = (goal.target_date - context.as_of).days
+        years = max(days / 365.25, 0.0)
         required: float | None
         on_track: bool | None
         if goal.funded_value >= goal.target_amount:
             required = 0.0
             on_track = True
-        elif years <= 0:
+        elif days <= 0:
             required = None
             on_track = False
         elif goal.funded_value <= 0:
             required = None
             on_track = None
+        elif years < 1.0 / 12.0:
+            # 不足一个月时年化所需收益没有稳定含义，避免 1/years 指数爆炸。
+            required = None
+            on_track = False
         else:
-            required = (goal.target_amount / goal.funded_value) ** (1.0 / years) - 1.0
-            on_track = required <= context.ips.target_return + 1e-9
+            try:
+                required = (goal.target_amount / goal.funded_value) ** (1.0 / years) - 1.0
+            except OverflowError:
+                required = None
+                on_track = False
+            else:
+                on_track = required <= context.ips.target_return + 1e-9
         snapshots.append(
             GoalSnapshot(
                 goal_id=goal.goal_id,
@@ -491,7 +505,6 @@ def _goal_snapshots(context: AdvisorContext, status: MetricStatus) -> tuple[tupl
             )
         )
 
-    eligible = [goal for goal in goals if goal.funding != "unallocated"]
     if not goals or not eligible:
         metric = Metric(
             metric_id="goal_completion",
@@ -521,7 +534,7 @@ def _goal_snapshots(context: AdvisorContext, status: MetricStatus) -> tuple[tupl
         )
     else:
         progress = funded_base / target_base if target_base > 0 else 0.0
-        note = f"{len(eligible)} 个已绑定目标按各自资金来源汇总"
+        note = f"{convertible}/{len(eligible)} 个已绑定目标按各自资金来源汇总"
         if len(eligible) < len(goals):
             note += f"；{len(goals) - len(eligible)} 个未分配资金来源的目标未计入"
         if notes:
@@ -539,6 +552,15 @@ def _goal_snapshots(context: AdvisorContext, status: MetricStatus) -> tuple[tupl
             note=note,
         )
     return tuple(snapshots), metric
+
+
+def _restriction_limit(context: AdvisorContext, kind: RestrictionKind, fallback: float) -> float:
+    """从生效 IPS 取集中度上限；没有配置时退回展示用提示线。"""
+
+    for restriction in context.ips.restrictions:
+        if restriction.kind is kind and restriction.limit is not None:
+            return restriction.limit
+    return fallback
 
 
 def _concentration_risk(context: AdvisorContext) -> tuple[RiskItem, ...]:
@@ -559,13 +581,15 @@ def _concentration_risk(context: AdvisorContext) -> tuple[RiskItem, ...]:
     top_position: PositionValue = top_entry["position"]
     top_weight: float = top_entry["weight"]
     items: list[RiskItem] = []
+    single_limit = _restriction_limit(context, RestrictionKind.MAX_SINGLE_SECURITY, 0.30)
+    issuer_limit = _restriction_limit(context, RestrictionKind.MAX_SINGLE_ISSUER, 0.35)
     has_single_alert = any(alert.code == "MAX_SINGLE_SECURITY" for alert in context.ips_check.alerts)
-    if not has_single_alert and top_weight >= 0.30:
+    if not has_single_alert and top_weight >= single_limit:
         items.append(
             RiskItem(
                 code="CONCENTRATION",
                 severity="warning",
-                message=f"最大单一持仓 {top_position.name} 占 {_pct(top_weight)}，集中度偏高",
+                message=f"最大单一持仓 {top_position.name} 占 {_pct(top_weight)}，超过单券上限 {_pct(single_limit)}",
                 evidence=(
                     Evidence(
                         evidence_id=f"position:{top_position.ts_code}",
@@ -587,12 +611,12 @@ def _concentration_risk(context: AdvisorContext) -> tuple[RiskItem, ...]:
         issuer, value = max(issuer_values.items(), key=lambda pair: pair[1])
         issuer_weight = value / context.total_value if context.total_value > 0 else 0.0
         has_issuer_alert = any(alert.code == "MAX_SINGLE_ISSUER" for alert in context.ips_check.alerts)
-        if not has_issuer_alert and issuer_weight >= 0.35:
+        if not has_issuer_alert and issuer_weight >= issuer_limit:
             items.append(
                 RiskItem(
                     code="ISSUER_CONCENTRATION",
                     severity="warning",
-                    message=f"最大单一发行人 {issuer} 占 {_pct(issuer_weight)}，超过 35% 提示线",
+                    message=f"最大单一发行人 {issuer} 占 {_pct(issuer_weight)}，超过单一发行人上限 {_pct(issuer_limit)}",
                     evidence=(
                         Evidence(
                             evidence_id=f"issuer:{issuer}",
@@ -635,10 +659,11 @@ def _risk_items(context: AdvisorContext) -> tuple[RiskItem, ...]:
 
 
 def _risk_metric(context: AdvisorContext, items: tuple[RiskItem, ...]) -> tuple[Metric, RiskLevel]:
-    breaches = [item for item in items if item.severity in {"breach", "unsupported"}]
+    breaches = [item for item in items if item.severity == "breach"]
+    unsupported = [item for item in items if item.severity == "unsupported"]
     warnings = [item for item in items if item.severity == "warning"]
     level: RiskLevel
-    if breaches:
+    if breaches or unsupported:
         level = "high"
     elif warnings:
         level = "medium"
@@ -646,7 +671,10 @@ def _risk_metric(context: AdvisorContext, items: tuple[RiskItem, ...]) -> tuple[
         level = "low"
     level_label = {"high": "高", "medium": "中", "low": "低"}[level]
     check = context.ips_check
-    display = f"{level_label} · {len(breaches)} 项越界 / {len(warnings)} 项提示"
+    display = (
+        f"{level_label} · {len(breaches)} 项越界 / "
+        f"{len(unsupported)} 项待复核 / {len(warnings)} 项提示"
+    )
     evidence = tuple(
         Evidence(
             evidence_id=f"ips:{item.code}",
@@ -669,7 +697,10 @@ def _risk_metric(context: AdvisorContext, items: tuple[RiskItem, ...]) -> tuple[
         data_as_of=check.as_of,
         source="ips",
         evidence=evidence,
-        note=f"流动性覆盖率 {check.liquidity_coverage:.2f}x；IPS 有效版本检查日期 {check.as_of.isoformat()}",
+        note=(
+            f"流动性覆盖率 {check.liquidity_coverage:.2f}x；IPS 有效版本检查日期 {check.as_of.isoformat()}"
+            + (f"；{len(unsupported)} 项检查因画像缺失无法判定" if unsupported else "")
+        ),
     )
     return metric, level
 
@@ -681,7 +712,8 @@ def _actions(
     risk_items: tuple[RiskItem, ...],
 ) -> tuple[ActionItem, ...]:
     candidates: list[ActionItem] = []
-    breaches = [item for item in risk_items if item.severity in {"breach", "unsupported"}]
+    breaches = [item for item in risk_items if item.severity == "breach"]
+    unsupported = [item for item in risk_items if item.severity == "unsupported"]
     if breaches:
         candidates.append(
             ActionItem(
@@ -693,6 +725,19 @@ def _actions(
                 suggested_next="在 Portfolio 查看越界项与再平衡清单，确认后再决定是否交易",
                 evidence=tuple(evidence for item in breaches for evidence in item.evidence),
                 priority=0,
+            )
+        )
+    if unsupported:
+        candidates.append(
+            ActionItem(
+                action_id="review-ips-unsupported",
+                title=f"复核 {len(unsupported)} 项无法判定的 IPS 检查",
+                why="；".join(item.message for item in unsupported),
+                severity="high",
+                workspace="portfolio",
+                suggested_next="补全发行人/行业/资产分类画像，或人工确认该项限制是否适用并记录结论",
+                evidence=tuple(evidence for item in unsupported for evidence in item.evidence),
+                priority=1,
             )
         )
     if stale:
@@ -766,8 +811,13 @@ def _actions(
     off_track = [goal for goal in goals if goal.on_track is False]
     if off_track:
         worst = max(off_track, key=lambda goal: goal.required_return or 0.0)
-        if worst.required_return is None:
+        if worst.required_return is None and worst.target_date <= context.as_of:
             why = f"目标「{worst.name}」已到期但仍有 {_money(worst.remaining, worst.currency)} 缺口"
+        elif worst.required_return is None:
+            why = (
+                f"目标「{worst.name}」距目标日期不足 1 个月，仍有 "
+                f"{_money(worst.remaining, worst.currency)} 缺口，无法用年化收益衡量"
+            )
         else:
             why = (
                 f"目标「{worst.name}」需要年化 {_pct(worst.required_return)}，"
@@ -786,7 +836,7 @@ def _actions(
             )
         )
     warnings = [item for item in risk_items if item.severity == "warning"]
-    if warnings and not breaches:
+    if warnings and not breaches and not unsupported:
         candidates.append(
             ActionItem(
                 action_id="review-ips-warnings",
@@ -804,7 +854,7 @@ def _actions(
             ActionItem(
                 action_id="no-action",
                 title="今日无必须操作",
-                why="IPS 未越界、再平衡未触发、行情时点正常、目标均在轨",
+                why="IPS 未越界、无待复核项、再平衡未触发、行情时点正常、目标均在轨",
                 severity="low",
                 workspace="today",
                 suggested_next="维持现状；如下单前仍应复核最新行情与 IPS",
@@ -824,20 +874,23 @@ def build_today(context: AdvisorContext, *, stale_after_days: int = DEFAULT_STAL
     report = context.portfolio.valuation
     positions = report.positions
     base = context.portfolio.base_currency
-    any_lag = any(position.quote_age_days > 0 for position in positions)
     stale = tuple(position for position in positions if position.quote_age_days > stale_after_days)
-    quote_status: MetricStatus = "stale" if any_lag else "ok"
+    quote_status: MetricStatus = "stale" if stale else "ok"
     max_age = max((position.quote_age_days for position in positions), default=0)
     valuation_note = f"按 {report.source} 收盘价估值"
-    if any_lag:
-        valuation_note += f"；最旧行情延迟 {max_age} 天"
+    if max_age > 0:
+        valuation_note += f"；最旧行情延迟 {max_age} 天（阈值 {stale_after_days} 天）"
+        if not stale:
+            valuation_note += "，仍在可接受范围"
 
     cash_evidence: list[Evidence] = []
+    cash_missing_fx = 0
     for item in report.cash:
         try:
             converted = convert_currency(item.amount, item.currency, base, report.fx_rates)
         except MissingFxRateError:
             converted = None
+            cash_missing_fx += 1
         cash_evidence.append(
             _cash_evidence(item.account_id, item.currency, item.amount, converted, report.as_of, report.source)
         )
@@ -873,11 +926,14 @@ def build_today(context: AdvisorContext, *, stale_after_days: int = DEFAULT_STAL
         value=report.cash_value,
         display=_money(report.cash_value, base),
         unit="currency",
-        status="ok",
+        status="unavailable" if cash_missing_fx else quote_status,
         data_as_of=report.as_of,
         source=report.source,
         evidence=tuple(cash_evidence),
-        note=f"{len(report.cash)} 个现金账户，折算为 {base}",
+        note=(
+            f"{len(report.cash)} 个现金账户，折算为 {base}"
+            + (f"；{cash_missing_fx} 个账户缺少汇率，未计入" if cash_missing_fx else "")
+        ),
     )
 
     goals, goal_completion = _goal_snapshots(context, quote_status)
