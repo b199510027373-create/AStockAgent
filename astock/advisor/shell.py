@@ -419,7 +419,10 @@ def workspace_html(workspace_id: str) -> str:
     """工作区画布骨架（研究区只留说明，真正的 13 Tab 由 Gradio 组件挂入）。"""
     if workspace_id == LEGACY_WORKSPACE:
         return _LEGACY_HTML
-    return _WORKSPACE_HTML[normalize_workspace(workspace_id)]
+    normalized = normalize_workspace(workspace_id)
+    if normalized == LEGACY_WORKSPACE:
+        return _LEGACY_HTML
+    return _WORKSPACE_HTML[normalized]
 
 
 # ---------------------------------------------------------------------------
@@ -520,8 +523,14 @@ COMMAND_KIND_LABELS: dict[str, str] = {
 def build_command_catalog(
     objects: Iterable[tuple[str, str]] = (),
     decisions: Iterable[tuple[str, str]] = (),
+    *,
+    legacy_mode: bool = False,
 ) -> tuple[Command, ...]:
-    """工作区 + 对象 + 最近决策的统一命令表。"""
+    """工作区 + 对象 + 最近决策的统一命令表。
+
+    ``legacy_mode`` 为真时对象命令落到旧版 Tab 工作区，避免回退模式跳到只有
+    提示的 Research 列（评审 iss-mxgbhtuj）。
+    """
     commands: list[Command] = []
     for ws in WORKSPACES:
         commands.append(
@@ -542,9 +551,9 @@ def build_command_catalog(
                 id=f"obj:{code}",
                 label=text or code,
                 kind="object",
-                workspace="research",
+                workspace=LEGACY_WORKSPACE if legacy_mode else "research",
                 target=code,
-                hint="在研究区打开该对象",
+                hint="在旧版 Tab 打开该对象" if legacy_mode else "在研究区打开该对象",
                 keywords=(code, name),
             )
         )
@@ -727,7 +736,7 @@ def build_advisor_shell(
     from astock.advisor.research import legacy_redirect_enabled
 
     legacy_mode = not legacy_redirect_enabled()
-    catalog = build_command_catalog(objects, decisions)
+    catalog = build_command_catalog(objects, decisions, legacy_mode=legacy_mode)
     base = ContextState(
         workspace=DEFAULT_WORKSPACE,
         mode=get_workspace(DEFAULT_WORKSPACE).mode,
