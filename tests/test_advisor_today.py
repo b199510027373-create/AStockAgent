@@ -15,6 +15,7 @@ from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any
 
+import gradio as gr
 import pandas as pd
 import pytest
 
@@ -34,6 +35,7 @@ from astock.advisor.model import (
     AccountTag,
     AssetClass,
     CashBalance,
+    CashValue,
     FamilyMember,
     Goal,
     GoalType,
@@ -53,6 +55,7 @@ from astock.advisor.portfolio import (
     SecurityProfile,
     build_portfolio_review,
 )
+from astock.advisor.shell import build_advisor_shell
 from astock.advisor.today import MAX_ACTIONS, TodayBriefing, build_today
 
 AS_OF = date(2026, 12, 4)
@@ -464,12 +467,31 @@ def test_today_goal_due_within_a_month_does_not_overflow() -> None:
     assert "不足 1 个月" in why
 
 
-@pytest.mark.parametrize(("stale_days", "expected"), [(2, "ok"), (4, "stale")])
+@pytest.mark.parametrize(("stale_days", "expected"), [(2, "ok"), (3, "ok"), (4, "stale")])
 def test_today_stale_boundary_matches_quote_age_threshold(stale_days: int, expected: str) -> None:
     briefing = build_today(_context(stale_days=stale_days), stale_after_days=3)
 
     assert briefing.net_assets.status == expected
-    assert briefing.stale_positions == (() if stale_days == 2 else ("600000.SH", "600001.SH"))
+    assert briefing.cash.status == expected
+    assert briefing.stale_positions == (() if stale_days <= 3 else ("600000.SH", "600001.SH"))
+
+
+def test_today_missing_fx_degrades_cash_but_keeps_net_assets_available() -> None:
+    context = _context()
+    valuation = context.portfolio.valuation
+    cash = (
+        *valuation.cash,
+        CashValue(account_id="acc-main", currency="USD", amount=1_000.0, base_value=7_000.0, weight=0.0),
+    )
+    valuation = replace(valuation, cash=cash, fx_rates={})
+    context = replace(context, portfolio=replace(context.portfolio, valuation=valuation))
+
+    briefing = build_today(context)
+
+    assert briefing.cash.status == "unavailable"
+    assert "1 个账户缺少汇率" in briefing.cash.note
+    assert briefing.net_assets.status == "ok"
+    assert briefing.net_assets.value == pytest.approx(context.portfolio.valuation.total_value)
 
 
 def test_today_unsupported_restrictions_are_reviewed_not_called_breaches() -> None:
@@ -522,6 +544,17 @@ def test_portfolio_volatility_for_single_holding_uses_its_own_series() -> None:
     assert "下限" in review.risk.volatility.note
 
 
+def test_portfolio_default_coverage_floor_is_eighty_percent() -> None:
+    context = _context(equity_value=600_000.0, cash=400_000.0)
+    review = build_portfolio_review(context, _market())
+
+    assert review.risk.vol_coverage == pytest.approx(0.6)
+    assert review.risk.volatility.status == "unavailable"
+    assert "80.00%" in review.risk.volatility.note
+    assert review.performance.portfolio_return.status == "unavailable"
+    assert review.performance.portfolio_return.display == "—"
+
+
 def test_portfolio_missing_benchmark_does_not_zero_whole_coverage() -> None:
     review = build_portfolio_review(_context(), _market(with_benchmark=False), coverage_floor=0.5)
 
@@ -542,6 +575,18 @@ def test_portfolio_benchmark_staleness_is_explicit_with_its_own_code() -> None:
     assert "000905.SH" in review.performance.benchmark_return.note
     assert "过期" in review.performance.benchmark_return.note
     assert review.performance.excess_return.status == "stale"
+
+
+def test_portfolio_benchmark_staleness_uses_benchmark_as_of_not_market_as_of() -> None:
+    market = _market()
+    benchmark = _series(BENCHMARK, factor=1.0, as_of=AS_OF - timedelta(days=1))
+    market = replace(market, benchmark=benchmark)
+
+    review = build_portfolio_review(_context(), market, coverage_floor=0.5)
+
+    assert review.performance.benchmark_return.status == "stale"
+    assert review.performance.benchmark_return.data_as_of == AS_OF - timedelta(days=1)
+    assert "过期" in review.performance.benchmark_return.note
 
 
 def test_portfolio_rate_shock_uses_configured_duration() -> None:
@@ -581,6 +626,88 @@ def test_app_tushare_adapter_builds_auditable_context(monkeypatch: pytest.Monkey
     assert set(market.prices) == {"600000.SH"}
     assert market.prices["600000.SH"].source == "tushare"
     assert market.benchmark.source == "tushare"
+
+
+def test_app_adapter_degrades_single_missing_quote_instead_of_failing_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app as app_module
+
+    book = SecuritiesBook("适配器降级家族", "CNY")
+    book.add_member(FamilyMember("m1", "成员一", MemberRole.PRINCIPAL, 1980))
+    book.add_account(
+        Account("acc-main", "主账户", ("m1",), "CNY", frozenset({AccountTag.CORE, AccountTag.TAXABLE}))
+    )
+    for code, name, currency in (
+        ("600000.SH", "示例银行", "CNY"),
+        ("600001.SH", "缺行情制造", "CNY"),
+        ("600002.SH", "美元资产", "USD"),
+    ):
+        book.add_instrument(
+            SecurityInstrument(code, name, AssetClass.EQUITY, currency, SaaBucket.EQUITY, "示例集团", "银行")
+        )
+        book.add_holding(Holding("acc-main", code, 1_000, 9_000, date(2024, 1, 2)))
+    book.add_cash_balance(CashBalance("acc-main", "CNY", 100_000, "现金"))
+
+    frame = _price_frame(factor=1.0)
+    monkeypatch.setattr(
+        app_module,
+        "_load_daily",
+        lambda code, **kwargs: frame.copy() if code == "600000.SH" else frame.iloc[0:0].copy(),
+    )
+
+    context, market = app_module._build_advisor_context_from_tushare(book, demo_ips_book(), demo_policy())
+
+    assert set(market.prices) == {"600000.SH"}
+    assert any("600001.SH" in note and "未计入" in note for note in market.notes)
+    assert any("600002.SH" in note and "缺少汇率" in note for note in market.notes)
+    assert {position.ts_code for position in context.portfolio.valuation.positions} == {"600000.SH"}
+    assert context.portfolio.total_value > 100_000
+
+    monkeypatch.setenv("ASTOCK_ADVISOR_BOOK", "book.json")
+    monkeypatch.setenv("ASTOCK_ADVISOR_IPS", "ips.json")
+    monkeypatch.setenv("ASTOCK_ADVISOR_POLICY", "policy.json")
+    monkeypatch.setattr(app_module.SecuritiesBook, "load_json", staticmethod(lambda path: object()))
+    monkeypatch.setattr(app_module.IpsBook, "load_json", staticmethod(lambda path: object()))
+    monkeypatch.setattr(app_module.AllocationPolicy, "load_json", staticmethod(lambda path: object()))
+    monkeypatch.setattr(app_module, "_build_advisor_context_from_tushare", lambda *args: (context, market))
+
+    rendered = app_module._advisor_workspace_markdown()
+    assert "数据降级" in rendered["today"]
+    assert "600001.SH" in rendered["today"]
+    assert "净资产" in rendered["today"]
+
+
+def test_shell_renders_workspace_markdown_and_falls_back_to_static_html() -> None:
+    with gr.Blocks() as wired:
+        build_advisor_shell(
+            research_builder=lambda: None,
+            workspace_markdown={"today": "# 今日动态", "portfolio": "## 配置动态"},
+        )
+    props = {
+        component["props"].get("elem_id"): component["props"]
+        for component in wired.get_config_file()["components"]
+        if component["props"].get("elem_id")
+    }
+    assert props["ad-workspace-md-today"]["value"] == "# 今日动态"
+    assert props["ad-workspace-md-portfolio"]["value"] == "## 配置动态"
+
+    with gr.Blocks() as fallback:
+        build_advisor_shell(research_builder=lambda: None, workspace_markdown={})
+    fallback_props = {
+        component["props"].get("elem_id"): component["props"]
+        for component in fallback.get_config_file()["components"]
+        if component["props"].get("elem_id")
+    }
+    assert "ad-workspace-md-today" not in fallback_props
+    assert "ad-workspace-md-portfolio" not in fallback_props
+    values = " ".join(
+        str(component["props"].get("value", ""))
+        for component in fallback.get_config_file()["components"]
+        if component.get("type") == "html"
+    )
+    assert "待组合数据接入" in values
+    assert "待持仓数据接入" in values
 
 
 def test_app_wires_computed_workspaces_into_shell(monkeypatch: pytest.MonkeyPatch) -> None:

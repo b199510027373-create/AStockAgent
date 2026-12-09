@@ -189,9 +189,11 @@ class MarketData:
     prices: Mapping[str, PriceSeries] = field(default_factory=dict)
     benchmark: PriceSeries | None = None
     profiles: Mapping[str, SecurityProfile] = field(default_factory=dict)
+    notes: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "source", _text(self.source, "source"))
+        object.__setattr__(self, "notes", tuple(str(item) for item in self.notes if str(item).strip()))
         prices = dict(self.prices)
         for code, series in prices.items():
             if code != series.ts_code:
@@ -214,6 +216,7 @@ class MarketData:
             "prices": {code: series.to_dict() for code, series in self.prices.items()},
             "benchmark": self.benchmark.to_dict() if self.benchmark else None,
             "profiles": {code: profile.to_dict() for code, profile in self.profiles.items()},
+            "notes": list(self.notes),
         }
 
 
@@ -1633,7 +1636,7 @@ def _performance_view(
     benchmark_status: Literal["ok", "stale", "unavailable"]
     if benchmark_return is None or market.benchmark is None:
         benchmark_status = "unavailable"
-    elif market.as_of < report.as_of:
+    elif market.benchmark.as_of is not None and market.benchmark.as_of < report.as_of:
         benchmark_status = "stale"
     else:
         benchmark_status = "ok"
