@@ -989,8 +989,22 @@ _FOLIO_CSS: Final[str] = """
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
-.ad-tree { padding: 18px 16px 12px 0 !important; border-right: 1px solid var(--ad-border-hairline) !important; }
+.ad-tree {
+  padding: 18px 12px 12px 0 !important;
+  border-right: 1px solid var(--ad-border-hairline) !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+}
 .ad-rail { padding: 18px 0 12px 18px !important; border-left: 1px solid var(--ad-border-hairline) !important; }
+.ad-rail .ad-rail-item {
+  padding: 12px 14px !important;
+  margin: 0 0 8px !important;
+  border: 1px solid color-mix(in srgb, var(--ad-border-hairline) 72%, transparent) !important;
+  border-radius: 10px !important;
+  background: color-mix(in srgb, var(--ad-bg-elevated) 48%, transparent) !important;
+}
+.ad-rail .ad-rail-item:last-child { border-bottom: 1px solid color-mix(in srgb, var(--ad-border-hairline) 72%, transparent) !important; }
+.ad-rail .ad-rail-value { line-height: 1.65 !important; }
 .ad-tree .ad-rail-title, .ad-rail .ad-rail-title {
   font-family: var(--ad-font-sans) !important;
   font-size: 10px !important;
@@ -1010,17 +1024,19 @@ _FOLIO_CSS: Final[str] = """
 #advisor-shell button.ad-tree-link {
   display: block !important;
   width: 100% !important;
-  margin: 0 !important;
-  padding: 7px 0 7px 10px !important;
-  border: 0 !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+  margin: 4px 0 !important;
+  padding: 10px 12px !important;
+  border: 1px solid color-mix(in srgb, var(--ad-border-hairline) 78%, transparent) !important;
   border-left: 2px solid transparent !important;
-  border-bottom: 1px solid color-mix(in srgb, var(--ad-border-hairline) 58%, transparent) !important;
-  border-radius: 0 !important;
-  background: transparent !important;
+  border-radius: 9px !important;
+  background: color-mix(in srgb, var(--ad-bg-elevated) 52%, transparent) !important;
   box-shadow: none !important;
   text-align: left !important;
   font-family: var(--ad-font-sans) !important;
   font-size: 13px !important;
+  line-height: 1.45 !important;
   color: var(--ad-text-secondary) !important;
 }
 #advisor-shell .ad-tree button:hover,
@@ -1035,8 +1051,9 @@ _FOLIO_CSS: Final[str] = """
 #advisor-shell button.ad-tree-link.is-active {
   color: var(--ad-accent-strong) !important;
   border-left: 2px solid var(--ad-accent) !important;
+  border-color: color-mix(in srgb, var(--ad-accent) 34%, var(--ad-border-hairline)) !important;
   font-weight: 500 !important;
-  background: transparent !important;
+  background: color-mix(in srgb, var(--ad-accent) 7%, var(--ad-bg-elevated)) !important;
 }
 .ad-tree-foot { margin-top: 22px !important; padding-top: 12px !important; border-top: 1px solid var(--ad-border-hairline); }
 .ad-canvas {
@@ -1173,6 +1190,14 @@ _FOLIO_CSS: Final[str] = """
 #advisor-shell .ad-rail .ad-bar-value, #advisor-shell .ad-rail .ad-bar-field .ad-bar-value { font-size: 13px !important; }
 #advisor-shell .ad-rail .ad-bar-field { padding: 10px 0 !important; border-right: 0 !important; border-bottom: 1px solid color-mix(in srgb, var(--ad-border-hairline) 60%, transparent); }
 #advisor-shell .ad-rail .ad-bar-field:last-child { border-bottom: 0; }
+#advisor-shell .ad-rail .ad-bar-field {
+  padding: 12px 14px !important;
+  margin: 0 0 8px !important;
+  border: 1px solid color-mix(in srgb, var(--ad-border-hairline) 72%, transparent) !important;
+  border-radius: 10px !important;
+  background: color-mix(in srgb, var(--ad-bg-elevated) 48%, transparent) !important;
+}
+#advisor-shell .ad-rail .ad-bar-field .ad-bar-value { line-height: 1.6 !important; }
 .gradio-container,
 body .gradio-container {
   background: var(--ad-bg-canvas) !important;

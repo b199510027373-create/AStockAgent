@@ -134,7 +134,7 @@ def test_context_bar_shows_object_window_and_data_as_of():
     state = ContextState(data_as_of="2026-12-08 15:00", view_time="2026-12-09 09:30")
     fields = {label: value for label, value, _ in context_bar_fields(state)}
     assert fields["对象"] == "组合 · 我的证券组合"
-    assert fields["时间窗"] == "近 20 个交易日"
+    assert "时间窗" not in fields
     assert fields["数据时点"] == "2026-12-08 15:00"
     assert fields["视图时点"] == "2026-12-09 09:30"
 

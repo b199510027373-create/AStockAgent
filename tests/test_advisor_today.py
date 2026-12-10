@@ -634,6 +634,7 @@ def test_app_adapter_degrades_single_missing_quote_instead_of_failing_page(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import app as app_module
+    monkeypatch.delenv("ASTOCK_ADVISOR_DEMO", raising=False)
 
     book = SecuritiesBook("适配器降级家族", "CNY")
     book.add_member(FamilyMember("m1", "成员一", MemberRole.PRINCIPAL, 1980))
@@ -715,6 +716,7 @@ def test_shell_renders_workspace_markdown_and_falls_back_to_static_html() -> Non
 def test_app_wires_computed_workspaces_into_shell(monkeypatch: pytest.MonkeyPatch) -> None:
     import app as app_module
 
+    monkeypatch.delenv("ASTOCK_ADVISOR_DEMO", raising=False)
     monkeypatch.delenv("ASTOCK_ADVISOR_BOOK", raising=False)
     monkeypatch.delenv("ASTOCK_ADVISOR_IPS", raising=False)
     monkeypatch.delenv("ASTOCK_ADVISOR_POLICY", raising=False)
@@ -766,6 +768,7 @@ def test_app_module_passes_workspace_markdown_into_shell() -> None:
 
 def test_app_adapter_cash_only_book_renders_instead_of_error(monkeypatch: pytest.MonkeyPatch) -> None:
     import app as app_module
+    monkeypatch.delenv("ASTOCK_ADVISOR_DEMO", raising=False)
 
     book = SecuritiesBook("现金-only 家族", "CNY")
     book.add_member(FamilyMember("m1", "成员一", MemberRole.PRINCIPAL, 1980))

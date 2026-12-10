@@ -220,7 +220,6 @@ def context_bar_fields(state: ContextState) -> list[tuple[str, str, bool]]:
     """（标签, 值, 是否等宽）——测试与 HTML 共用，避免两处漂移。"""
     return [
         ("对象", f"{state.obj_kind} · {state.obj}", False),
-        ("时间窗", state.window, False),
         ("数据时点", state.data_as_of, True),
         ("视图时点", state.view_time, True),
         ("模式", state.mode, False),
@@ -594,7 +593,6 @@ def evidence_items(workspace_id: str, state: ContextState | None = None) -> list
         ("数据来源", state.source, "neutral"),
         ("数据时点", state.data_as_of, "mono"),
         ("口径", "信号 qfq · 成交原始价 · ST 5%", "neutral"),
-        ("时间窗", state.window, "neutral"),
     ]
     extra: dict[str, list[tuple[str, str, str]]] = {
         "today": [("反证", "尚未加载反证；无结论时不显示方向性措辞", "muted")],
