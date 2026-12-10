@@ -61,7 +61,8 @@ MYPY_UI_WHITELIST = {
 # plan-20261207-004 新增 astock/advisor/research.py（研究能力收拢模型层，非 UI，受检）。
 # plan-20261207-005 新增 astock/advisor/decision.py、astock/advisor/memory.py（决策室与决策记忆，
 # 均为纯 Python 领域模块，不在 UI 白名单，必须受 mypy 检查）。
-EXPECTED_CHECKED_MODULES = 56
+# plan-20261207-006 新增 astock/advisor/reports.py（季报与预测台账，纯 Python 领域模块，受检）。
+EXPECTED_CHECKED_MODULES = 57
 
 
 def _ci() -> dict[str, Any]:

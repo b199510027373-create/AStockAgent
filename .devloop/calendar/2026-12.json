@@ -228,6 +228,26 @@
       "notes": "第 2 轮 · approve"
     },
     {
+      "id": "cal-rev-20261210-003-r2",
+      "type": "review",
+      "title": "评审：评审：Decision Room 与决策记忆",
+      "start": "2026-12-09T18:59:03.910Z",
+      "end": "2026-12-09T19:02:11.067Z",
+      "planItemId": "plan-20261207-005",
+      "source": "reviewer-agent",
+      "notes": "第 2 轮 · request_changes"
+    },
+    {
+      "id": "cal-rev-20261210-003-r3",
+      "type": "review",
+      "title": "评审：评审：Decision Room 与决策记忆",
+      "start": "2026-12-09T19:34:40.585Z",
+      "end": "2026-12-09T19:35:34.059Z",
+      "planItemId": "plan-20261207-005",
+      "source": "reviewer-agent",
+      "notes": "第 3 轮 · approve"
+    },
+    {
       "id": "cal-plan-20261210-002-planned",
       "type": "planned",
       "title": "main nightly check_citations 失败：引用链接渲染时序与等待/重试",
@@ -248,6 +268,26 @@
       "planItemId": "plan-20261210-003",
       "source": "devloop",
       "notes": "由计划项自动生成"
+    },
+    {
+      "id": "cal-rev-20261210-004-r1",
+      "type": "review",
+      "title": "评审：评审：Reports 与预测台账",
+      "start": "2026-12-10T09:10:11.826Z",
+      "end": "2026-12-10T09:15:07.945Z",
+      "planItemId": "plan-20261207-006",
+      "source": "reviewer-agent",
+      "notes": "第 1 轮 · request_changes"
+    },
+    {
+      "id": "cal-rev-20261210-004-r2",
+      "type": "review",
+      "title": "评审：评审：Reports 与预测台账",
+      "start": "2026-12-10T09:29:43.644Z",
+      "end": "2026-12-10T09:31:19.381Z",
+      "planItemId": "plan-20261207-006",
+      "source": "reviewer-agent",
+      "notes": "第 2 轮 · approve"
     },
     {
       "id": "cal-plan-20261207-001-planned",

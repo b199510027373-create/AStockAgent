@@ -1,0 +1,134 @@
+{
+  "id": "ho-20261210-054",
+  "role": "developer",
+  "kind": "update",
+  "planItemId": "plan-20261207-006",
+  "threadId": null,
+  "sessionId": "",
+  "title": "Reports 与预测台账",
+  "summary": "修复 rev-20261210-004 第 2 轮 P2 iss-mxhcxhht-b5e3a0（跨季度 nav_series 时 nav 事实 ref/标题与折线图口径不一致）。改动：_nav_facts 用 enumerate 取季内实际索引生成 nav_series[i] ref；nav-end 在 memory:nav 来源下标题改为「期末净资产（季内最后净值点）」；_chart_spec 的 line 分支只取季内净值点（range=3mo），Q4 标题与数据一致；refs 同时同步到 nav-start。新增 test_cross_quarter_nav_refs_and_chart_use_in_quarter_points（季前/季后点、ref/nav 标题/note/图表行/HTML 导出一并断言），并补充 full_report/仅 briefing 两条现有用例的 ref 与标题断言。commit d5f276b。reports 21 非 PNG + 2 PNG、decision 45、全仓 1579 passed、mypy 2 文件、ruff 全仓均通过；计划项已回 in_review、links.test 与日历已更新。push/PR/CI 仍受网络阻塞。",
+  "requirements": [
+    {
+      "id": "AC1",
+      "text": "季报含净值/归因/决策/风险/目标",
+      "source": "plan-20261207-006 acceptance"
+    },
+    {
+      "id": "AC2",
+      "text": "预测台账可评分、可复盘",
+      "source": "plan-20261207-006 acceptance"
+    },
+    {
+      "id": "AC3",
+      "text": "报告可导出 PDF/HTML/PNG 且带数据时点",
+      "source": "plan-20261207-006 acceptance"
+    },
+    {
+      "id": "AC4",
+      "text": "报告不夸大收益，alpha 未证明必须出现",
+      "source": "plan-20261207-006 acceptance"
+    },
+    {
+      "id": "R1",
+      "text": "用 in_quarter[0]/[-1] 在 nav 中的实际索引生成 ref（不要固定首尾）",
+      "source": "review iss-mxhcxhht-b5e3a0"
+    },
+    {
+      "id": "R2",
+      "text": "nav-end 标题在 end_source==memory:nav 时改成「季内最后净值点」，与 note 一致",
+      "source": "review iss-mxhcxhht-b5e3a0"
+    },
+    {
+      "id": "R3",
+      "text": "折线图二选一：rows 过滤到 quarter.start..quarter.end 并保留 Q4 标题，或保留 1y 数据但改「近一年」标题",
+      "source": "review iss-mxhcxhht-b5e3a0"
+    },
+    {
+      "id": "R4",
+      "text": "补一个 nav_series 含季前、季后点的用例，断言 start/end ref、nav-end 标题与 note、图表数据/标题口径一致",
+      "source": "review iss-mxhcxhht-b5e3a0"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/advisor/reports.py",
+      "summary": "_nav_facts 记录季内索引并生成 nav_series[i] ref；nav-end 标题按来源区分；_chart_spec line 分支只取季内点、range=3mo",
+      "commit": "d5f276b"
+    },
+    {
+      "path": "tests/test_advisor_reports.py",
+      "summary": "新增跨季度 nav 用例；现有 nav 用例补 ref/label 断言",
+      "commit": "d5f276b"
+    }
+  ],
+  "tests": [
+    {
+      "command": "python -m pytest tests/test_advisor_reports.py -q -m \"not png\"",
+      "result": "21 passed, 2 deselected",
+      "passed": true,
+      "evidence": "d5f276b；含新增 test_cross_quarter_nav_refs_and_chart_use_in_quarter_points"
+    },
+    {
+      "command": "python -m pytest tests/test_advisor_reports.py -q -m png",
+      "result": "2 passed, 21 deselected",
+      "passed": true,
+      "evidence": "真实 kaleido 渲染（line + goals bar）"
+    },
+    {
+      "command": "python -m pytest tests/test_advisor_decision.py -q -m \"not png\"",
+      "result": "45 passed",
+      "passed": true,
+      "evidence": "d5f276b"
+    },
+    {
+      "command": "python -m pytest tests -q -m \"not png\"",
+      "result": "1579 passed, 3 skipped, 8 deselected, 80 subtests passed in 489.25s",
+      "passed": true,
+      "evidence": "全仓非 PNG 回归"
+    },
+    {
+      "command": "python -m mypy astock/advisor/reports.py tests/test_advisor_reports.py",
+      "result": "Success: no issues found in 2 source files",
+      "passed": true,
+      "evidence": "d5f276b"
+    },
+    {
+      "command": "python -m ruff check astock tests",
+      "result": "All checks passed!",
+      "passed": true,
+      "evidence": "d5f276b"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "network:github.com",
+      "reason": "push 分支并按 stacked 方案开 PR（base=feat/plan-20261207-005-decision-room）、等 CI",
+      "status": "blocked"
+    },
+    {
+      "name": "review:targeted",
+      "reason": "P2 修复后按评审要求做一次 targeted review 才能在 openP2=0 下结项",
+      "status": "granted"
+    }
+  ],
+  "delivery": {
+    "branch": "feat/plan-20261207-006-reports-forecast-ledger",
+    "commit": "d5f276b",
+    "pr": "pending (push 网络阻塞)",
+    "ci": "pending",
+    "merge": "not merged",
+    "status": "branch-ready"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261210-052",
+  "next": "1) 网络恢复后 push 分支并开 stacked PR（base=feat/plan-20261207-005-decision-room），等 CI 绿；2) 评审对 d5f276b 做 targeted review（重点验证 iss-mxhcxhht-b5e3a0 关闭）；3) openP2=0 后合并 main，同时按 handoff 记录更新 PR/CI 状态为 update。",
+  "createdAt": "2026-12-10T09:48:46.349Z",
+  "markdownPath": ".devloop/handoffs/ho-20261210-054.md"
+}
