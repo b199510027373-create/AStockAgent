@@ -312,6 +312,17 @@
       "notes": "由计划项自动生成"
     },
     {
+      "id": "cal-plan-20261210-004-planned",
+      "type": "planned",
+      "title": "单用户私密版：服务器部署 + BYOK 会话隔离 + 密码门",
+      "start": "2026-12-11T00:00:00+08:00",
+      "end": "2026-12-11T23:59:00+08:00",
+      "allDay": true,
+      "planItemId": "plan-20261210-004",
+      "source": "devloop",
+      "notes": "由计划项自动生成"
+    },
+    {
       "id": "cal-plan-20261110-001-planned",
       "type": "planned",
       "title": "修复 P2：compute_tracking 写库失败不应让「推荐跟踪」页整体失败",
@@ -334,17 +345,6 @@
       "notes": "由计划项自动生成"
     },
     {
-      "id": "cal-plan-20261207-004-planned",
-      "type": "planned",
-      "title": "Research 工作区：13 Tab 能力收拢",
-      "start": "2026-12-18T00:00:00+08:00",
-      "end": "2026-12-27T23:59:00+08:00",
-      "allDay": true,
-      "planItemId": "plan-20261207-004",
-      "source": "devloop",
-      "notes": "由计划项自动生成"
-    },
-    {
       "id": "cal-plan-20261207-003-planned",
       "type": "planned",
       "title": "Today 与 Portfolio 驾驶舱",
@@ -352,6 +352,17 @@
       "end": "2026-12-27T23:59:00+08:00",
       "allDay": true,
       "planItemId": "plan-20261207-003",
+      "source": "devloop",
+      "notes": "由计划项自动生成"
+    },
+    {
+      "id": "cal-plan-20261207-004-planned",
+      "type": "planned",
+      "title": "Research 工作区：13 Tab 能力收拢",
+      "start": "2026-12-18T00:00:00+08:00",
+      "end": "2026-12-27T23:59:00+08:00",
+      "allDay": true,
+      "planItemId": "plan-20261207-004",
       "source": "devloop",
       "notes": "由计划项自动生成"
     },

@@ -1,0 +1,45 @@
+{
+  "id": "plan-20261210-005",
+  "title": "多用户 SaaS：认证、租户隔离、BYOK 加密与限流",
+  "description": "两步走第二步：只有单用户版稳定后才启动。把当前单用户私密版升级为多用户 SaaS：注册/登录、租户隔离、每用户独立工作区与数据库、BYOK 加密、配额/限流、审计、管理后台、Tushare/DeepSeek 用量与条款检查。不要与单用户版同一天开工；先保证单用户版可交付。",
+  "status": "backlog",
+  "priority": "P2",
+  "milestone": "ms-saas",
+  "owner": "human",
+  "start": null,
+  "due": null,
+  "estimateH": 80,
+  "progress": 0,
+  "acceptance": [
+    "注册/登录/密码重置；用户间数据与文件隔离",
+    "每个用户独立工作区、数据库/存储命名空间；A 的缓存与持仓不被 B 读取",
+    "BYOK key 加密存储或只存会话，支持轮换/删除；日志与导出不含明文",
+    "限流/配额/防滥用；Tushare 出口与调用预算可控",
+    "管理后台可停用用户、查看审计；公开注册前完成条款与数据授权检查",
+    "单用户版已有验收全部回归通过"
+  ],
+  "tags": [
+    "multi-user",
+    "saas",
+    "auth",
+    "tenancy",
+    "later"
+  ],
+  "deps": [
+    "plan-20261210-004"
+  ],
+  "links": {
+    "adr": [
+      "adr-0021"
+    ],
+    "files": [
+      "astock/auth.py",
+      "astock/tenancy.py",
+      "astock/secrets.py",
+      "deploy/docker-compose.multi.yml",
+      "docs/多用户SaaS架构.md"
+    ]
+  },
+  "createdAt": "2026-12-10T10:40:25.533Z",
+  "updatedAt": "2026-12-10T10:40:37.235Z"
+}
