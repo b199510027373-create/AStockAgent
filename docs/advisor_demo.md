@@ -35,7 +35,7 @@
 | 现金 | ¥587,500（3 个现金账户，折算 CNY） |
 | 目标 | 家庭流动性、退休储备、子女教育 |
 | 数据时点 | 2026-12-04（demo 快照，不接实时行情） |
-| 视图时点 | 2026-12-10 18:30（演示固定值） |
+| 视图时点 | 01/07 为构建期固定值 2026-12-10 18:30；02–06、08–12 在切换工作区后按运行时刷新，13 为确认时运行时值，逐图记录见 `manifest.json` |
 
 示例 brief 的 `decision_id` 固定为 `dec-demo-20261210`，确认人固定为「示例家族·陈先生」，便于截图与脚本逐字对齐。所有数字来自 `astock.advisor.ips.demo_advisor_context()` 与 `astock.advisor.demo_market_snapshot()`，不依赖网络。
 
@@ -64,9 +64,9 @@ $env:ADVISOR_DEMO_CAPTURE='1'
 2. 预置 `dec-demo-20261209` 一条历史决策，保证 Memory/Report 首屏非空；
 3. 启动 `app.build_advisor_shell(...)` + headless 浏览器；
 4. 按「Light 5 页（今日/组合/研究/决策/报告）→ 移动端 390×844 确认 → Memory 刷新 → Dark 6 页」顺序截图；
-5. 在临时目录写 `manifest.json`（文件名、工作区、主题、尺寸、`full_page`、字节数、生成时间、keyboard 审计），成功后一次性替换 `docs/advisor-demo/`，失败保留旧图。
+5. 在临时目录写 `manifest.json`（文件名、工作区、主题、尺寸、`full_page`、`view_time`、字节数、生成时间、keyboard 审计、memory 内容断言），成功后一次性替换 `docs/advisor-demo/`，失败保留旧图。
 
-> 截图里的「视图时点」是运行时真实时间；`manifest.json` 的 `data_as_of` 固定为 2026-12-04。对外发图时以图内标注为准。移动图是 390×844 视口图（`full_page: false`），不是整页长图。
+> 「视图时点」不是全站单值：01/07 保持构建期固定值 `2026-12-10 18:30` 便于对照；切换过工作区的 02–06/08–12 与移动图 13 会按运行时刷新（这是常驻进程避免停在启动时刻的既定行为）。`manifest.json` 每条截图都记录实际 `view_time`，对外引用以该字段为准；`data_as_of` 固定为 2026-12-04。移动图是 390×844 视口图（`full_page: false`），不是整页长图。
 
 ### 2.3 手工演示
 
@@ -172,7 +172,7 @@ $env:ADVISOR_DEMO_CAPTURE='1'
 - `:focus-visible` 统一实线焦点环；capture 实测确认按钮聚焦时 `outline: solid 3px`，鼠标点击不显示、键盘操作显示。
 - 决策确认是「填确认人 → 点按钮」两步，Tab 可完整到达；capture 的 `manifest.keyboard` 记录 19 步、`confirm_reachable=true`、`positive_tabindex=[]`。
 - `prefers-reduced-motion: reduce` 下关闭过渡动画。
-- 未做 NVDA/VoiceOver 逐控件朗读实测；这是本轮范围外项，已在 5.5 注明。
+- 未做 NVDA/VoiceOver 逐控件朗读实测；本轮只做 DOM/Tab/焦点与对比度实测，完整读屏与 WCAG 全量审计的范围限制见 5.5 末段。
 
 ### 4.5 色盲
 
@@ -204,6 +204,8 @@ $env:ADVISOR_DEMO_CAPTURE='1'
 | 5.5 | 研究页免责声明重复两次；图表区无数据时空白 | ✅ 脚注已去重；⬜ 空图表接受为「未运行体检」占位 | `astock/advisor/research.py`；[03](advisor-demo/03-research-light.png) |
 
 **5.5 空图表书面接受**：研究页首屏在未点「体检」时不伪造图表，保留空白图表容器作为操作提示；发布接受，负责人鱼鱼（开发 Agent），日期 2026-12-10，后续 UI polish 再补「运行体检后生成」占位文案。接受理由：补占位不改变研究结论，当前优先保证「未运行不判断」的诚实边界。
+
+**范围限制（读屏/完整 WCAG）**：本轮键盘证据来自 headless Chrome 的 DOM Tab 序列（`manifest.keyboard`）与焦点环样式实测；未做 NVDA/VoiceOver 逐控件朗读、屏幕阅读器语义树、200% 缩放/重排、完整 WCAG 2.2 AA 全量审计。上述为后续独立可访问性审计项，不在本 demo 的发布声明内。
 
 以上处置均不改变链路与确认行为；P1 键盘/确认人/数据出处问题已在同轮修复。
 

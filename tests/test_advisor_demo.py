@@ -379,6 +379,31 @@ def _png_size(raw: bytes) -> tuple[int, int]:
     return int.from_bytes(raw[16:20], "big"), int.from_bytes(raw[20:24], "big")
 
 
+def _view_time(cdp) -> str:
+    """读上下文栏实际显示的视图时点：01/07 为构建期固定值，其余切页后为运行时值。"""
+    value = cdp.eval(
+        "(() => {"
+        " const t = document.querySelector('#ad-context-meta')?.innerText || '';"
+        " const m = t.match(/视图时点\\s*(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2})/);"
+        " return m ? m[1] : '';"
+        "})()"
+    )
+    return str(value or "")
+
+
+def _refresh_memory(cdp, timeout: int = 40) -> str:
+    """点“刷新记忆”并等待刚确认的 ledger 记录进入 DOM，返回正文。"""
+    cdp.eval(
+        "(document.querySelector('#ad-memory-refresh button')"
+        " || document.querySelector('#ad-memory-refresh')).click(); 'ok'"
+    )
+    cdp.wait_for(
+        f"document.querySelector('#ad-memory-md').textContent.includes('{DECISION_ID}')",
+        timeout=timeout,
+    )
+    return str(cdp.eval("document.querySelector('#ad-memory-md').innerText"))
+
+
 def _capture_png(
     cdp,
     path: Path,
@@ -419,6 +444,7 @@ def _shot_entry(
     size: tuple[int, int],
     *,
     full_page: bool = True,
+    view_time: str = "",
 ) -> dict:
     path = base / name
     return {
@@ -429,6 +455,7 @@ def _shot_entry(
         "height": size[1],
         "bytes": path.stat().st_size,
         "full_page": full_page,
+        "view_time": view_time,
     }
 
 
@@ -585,7 +612,11 @@ def capture_demo_screenshots() -> dict:
             if workspace == "decision":
                 _fill_confirmed_by(cdp)
             size = _capture_png(cdp, out_dir / name, desktop[0])
-            shots.append(_shot_entry(out_dir, name, workspace, "light", size))
+            shots.append(
+                _shot_entry(
+                    out_dir, name, workspace, "light", size, view_time=_view_time(cdp)
+                )
+            )
 
         # 移动端 390×844：填 Brief + 确认人 → 点确认 → 状态可读。
         _viewport(cdp, 390, 844, True)
@@ -624,6 +655,7 @@ def capture_demo_screenshots() -> dict:
                 "light",
                 size,
                 full_page=False,
+                view_time=_view_time(cdp),
             )
         )
 
@@ -631,16 +663,19 @@ def capture_demo_screenshots() -> dict:
         _viewport(cdp, *desktop, False)
         _goto(cdp, base_url, "light")
         _open_workspace(cdp, "记忆", "memory")
-        cdp.eval(
-            "(document.querySelector('#ad-memory-refresh button')"
-            " || document.querySelector('#ad-memory-refresh')).click(); 'ok'"
-        )
-        cdp.wait_for(
-            "document.querySelector('#ad-memory-md').textContent.includes('dec-demo-20261210')",
-            timeout=40,
-        )
+        light_memory_text = _refresh_memory(cdp)
+        assert DECISION_ID in light_memory_text
         size = _capture_png(cdp, out_dir / "05-memory-light.png", desktop[0])
-        shots.append(_shot_entry(out_dir, "05-memory-light.png", "memory", "light", size))
+        shots.append(
+            _shot_entry(
+                out_dir,
+                "05-memory-light.png",
+                "memory",
+                "light",
+                size,
+                view_time=_view_time(cdp),
+            )
+        )
 
         # Dark：六个工作区（Memory 仍带同一条 ledger 记录）。
         _goto(cdp, base_url, "dark")
@@ -652,10 +687,19 @@ def capture_demo_screenshots() -> dict:
             ("11-memory-dark.png", "memory", "记忆"),
             ("12-reports-dark.png", "reports", "报告"),
         )
+        dark_memory_text = ""
         for name, workspace, label in dark:
             _open_workspace(cdp, label, workspace)
+            if workspace == "memory":
+                # 页面重载不会重建 memory 组件；Dark 也要先刷新才能看到刚确认的记录。
+                dark_memory_text = _refresh_memory(cdp)
+                assert DECISION_ID in dark_memory_text
             size = _capture_png(cdp, out_dir / name, desktop[0])
-            shots.append(_shot_entry(out_dir, name, workspace, "dark", size))
+            shots.append(
+                _shot_entry(
+                    out_dir, name, workspace, "dark", size, view_time=_view_time(cdp)
+                )
+            )
 
         shots.sort(key=lambda item: item["file"])
         manifest = {
@@ -668,6 +712,13 @@ def capture_demo_screenshots() -> dict:
                 "mobile": {"width": 390, "height": 844},
             },
             "keyboard": keyboard,
+            "memory": {
+                "record_id": DECISION_ID,
+                "light_contains": DECISION_ID in light_memory_text,
+                "dark_contains": DECISION_ID in dark_memory_text,
+                "light_chars": len(light_memory_text),
+                "dark_chars": len(dark_memory_text),
+            },
             "screenshots": shots,
         }
         (out_dir / "manifest.json").write_text(
@@ -736,3 +787,10 @@ def test_capture_advisor_demo_screenshots():
     assert manifest["keyboard"]["confirm_reachable"] is True
     assert manifest["keyboard"]["positive_tabindex"] == []
     assert manifest["keyboard"]["focused"]["outline"].startswith("solid")
+    memory = manifest["memory"]
+    assert memory["record_id"] == DECISION_ID
+    assert memory["light_contains"] is True and memory["dark_contains"] is True
+    assert memory["light_chars"] > 0 and memory["dark_chars"] > 0
+    by_file = {item["file"]: item for item in manifest["screenshots"]}
+    assert by_file["05-memory-light.png"]["height"] == by_file["11-memory-dark.png"]["height"]
+    assert all(item["view_time"] for item in manifest["screenshots"])

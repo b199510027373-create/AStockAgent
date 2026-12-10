@@ -1,7 +1,7 @@
 {
   "family": "示例家族（虚构）",
   "data_as_of": "2026-12-04",
-  "generated_at": "2026-12-10T11:59:59.004464+00:00",
+  "generated_at": "2026-12-10T12:33:28.092334+00:00",
   "generator": "tests/test_advisor_demo.py::capture_demo_screenshots",
   "viewports": {
     "desktop": {
@@ -26,6 +26,13 @@
       "tabindex": null
     }
   },
+  "memory": {
+    "record_id": "dec-demo-20261210",
+    "light_contains": true,
+    "dark_contains": true,
+    "light_chars": 499,
+    "dark_chars": 499
+  },
   "screenshots": [
     {
       "file": "01-today-light.png",
@@ -34,7 +41,8 @@
       "width": 1440,
       "height": 2402,
       "bytes": 342609,
-      "full_page": true
+      "full_page": true,
+      "view_time": "2026-12-10 18:30"
     },
     {
       "file": "02-portfolio-light.png",
@@ -42,8 +50,9 @@
       "theme": "light",
       "width": 1440,
       "height": 4639,
-      "bytes": 727262,
-      "full_page": true
+      "bytes": 727045,
+      "full_page": true,
+      "view_time": "2026-12-10 20:33"
     },
     {
       "file": "03-research-light.png",
@@ -51,8 +60,9 @@
       "theme": "light",
       "width": 1440,
       "height": 2384,
-      "bytes": 284649,
-      "full_page": true
+      "bytes": 284586,
+      "full_page": true,
+      "view_time": "2026-12-10 20:33"
     },
     {
       "file": "04-decision-light.png",
@@ -60,8 +70,9 @@
       "theme": "light",
       "width": 1440,
       "height": 1445,
-      "bytes": 177533,
-      "full_page": true
+      "bytes": 177311,
+      "full_page": true,
+      "view_time": "2026-12-10 20:33"
     },
     {
       "file": "05-memory-light.png",
@@ -69,8 +80,9 @@
       "theme": "light",
       "width": 1440,
       "height": 1586,
-      "bytes": 183444,
-      "full_page": true
+      "bytes": 183200,
+      "full_page": true,
+      "view_time": "2026-12-10 20:33"
     },
     {
       "file": "06-reports-light.png",
@@ -78,8 +90,9 @@
       "theme": "light",
       "width": 1440,
       "height": 3272,
-      "bytes": 500892,
-      "full_page": true
+      "bytes": 500797,
+      "full_page": true,
+      "view_time": "2026-12-10 20:33"
     },
     {
       "file": "07-today-dark.png",
@@ -88,7 +101,8 @@
       "width": 1440,
       "height": 2402,
       "bytes": 390980,
-      "full_page": true
+      "full_page": true,
+      "view_time": "2026-12-10 18:30"
     },
     {
       "file": "08-portfolio-dark.png",
@@ -96,8 +110,9 @@
       "theme": "dark",
       "width": 1440,
       "height": 4639,
-      "bytes": 852361,
-      "full_page": true
+      "bytes": 852208,
+      "full_page": true,
+      "view_time": "2026-12-10 20:33"
     },
     {
       "file": "09-research-dark.png",
@@ -105,8 +120,9 @@
       "theme": "dark",
       "width": 1440,
       "height": 2384,
-      "bytes": 298770,
-      "full_page": true
+      "bytes": 298862,
+      "full_page": true,
+      "view_time": "2026-12-10 20:33"
     },
     {
       "file": "10-decision-dark.png",
@@ -114,17 +130,19 @@
       "theme": "dark",
       "width": 1440,
       "height": 1445,
-      "bytes": 186585,
-      "full_page": true
+      "bytes": 186283,
+      "full_page": true,
+      "view_time": "2026-12-10 20:33"
     },
     {
       "file": "11-memory-dark.png",
       "workspace": "memory",
       "theme": "dark",
       "width": 1440,
-      "height": 1492,
-      "bytes": 175411,
-      "full_page": true
+      "height": 1586,
+      "bytes": 196000,
+      "full_page": true,
+      "view_time": "2026-12-10 20:33"
     },
     {
       "file": "12-reports-dark.png",
@@ -132,8 +150,9 @@
       "theme": "dark",
       "width": 1440,
       "height": 3272,
-      "bytes": 564733,
-      "full_page": true
+      "bytes": 564609,
+      "full_page": true,
+      "view_time": "2026-12-10 20:33"
     },
     {
       "file": "13-mobile-decision-confirm.png",
@@ -141,8 +160,9 @@
       "theme": "light",
       "width": 390,
       "height": 844,
-      "bytes": 55639,
-      "full_page": false
+      "bytes": 50034,
+      "full_page": false,
+      "view_time": "2026-12-10 20:33"
     }
   ]
 }
