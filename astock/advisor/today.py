@@ -40,7 +40,7 @@ DISCLAIMER = (
     "行情可能延迟，交易决策与后果由用户自行承担。"
 )
 
-MetricStatus = Literal["ok", "stale", "unavailable", "assumption"]
+MetricStatus = Literal["ok", "warning", "stale", "unavailable", "assumption"]
 ActionSeverity = Literal["critical", "high", "medium", "low"]
 RiskLevel = Literal["high", "medium", "low"]
 
