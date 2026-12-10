@@ -324,10 +324,13 @@ def test_nav_end_fact_source_follows_memory_nav_when_present(full_report) -> Non
     assert briefing_value != pytest.approx(5_500_000.0)
 
     nav_end = next(item for item in full_report.facts if item.entry_id == "nav-end")
+    nav_start = next(item for item in full_report.facts if item.entry_id == "nav-start")
     assert full_report.nav.end_value == pytest.approx(5_500_000.0)
     assert full_report.nav.source == "memory:nav"
     assert nav_end.source == "memory:nav"
-    assert nav_end.ref == "nav_series[-1]"
+    assert nav_end.ref == "nav_series[1]"
+    assert nav_start.ref == "nav_series[0]"
+    assert nav_end.label == "期末净资产（季内最后净值点）"
     assert "不是估值时点值" in nav_end.note
     assert "2026-12-04" in nav_end.note
 
@@ -342,7 +345,51 @@ def test_nav_end_fact_source_is_today_when_no_nav_series() -> None:
     assert report.nav.source == "today:net_assets"
     assert nav_end.source == "today:net_assets"
     assert nav_end.ref == "today.net_assets"
+    assert nav_end.label == "期末净资产（估值时点）"
     assert "估值时点值" in nav_end.note
+
+
+def test_cross_quarter_nav_refs_and_chart_use_in_quarter_points(tmp_path: Path) -> None:
+    from astock.advisor.reports import _chart_spec
+
+    context = demo_advisor_context()
+    report = build_quarterly_report(
+        context,
+        quarter=Quarter(2026, 3),
+        briefing=build_today(context),
+        nav_series=(
+            (date(2026, 6, 20), 4_800_000.0),
+            (date(2026, 7, 10), 5_000_000.0),
+            (date(2026, 9, 25), 5_400_000.0),
+            (date(2026, 11, 30), 5_600_000.0),
+        ),
+        generated_at=datetime(2026, 12, 20, 9, 30, tzinfo=UTC),
+    )
+    assert report.quarter.code == "2026Q3"
+    assert report.nav.source == "memory:nav"
+    assert report.nav.start_value == pytest.approx(5_000_000.0)
+    assert report.nav.end_value == pytest.approx(5_400_000.0)
+
+    facts = {item.entry_id: item for item in report.facts}
+    assert facts["nav-start"].ref == "nav_series[1]"
+    assert facts["nav-end"].ref == "nav_series[2]"
+    assert facts["nav-end"].label == "期末净资产（季内最后净值点）"
+    assert "2026-09-25" in facts["nav-end"].note
+    assert "不是估值时点值" in facts["nav-end"].note
+
+    spec = _chart_spec(report)
+    assert spec is not None
+    assert spec["kind"] == "line"
+    assert spec["title"] == f"{report.quarter.label} 净值（alpha 未证明）"
+    assert "2026 年 Q3" in spec["title"]
+    assert spec["data"]["range"] == "3mo"
+    assert [row["trade_date"] for row in spec["data"]["rows"]] == ["2026-07-10", "2026-09-25"]
+    assert spec["meta"]["data_as_of"] == AS_OF.isoformat()
+
+    export = export_report(report, tmp_path, formats=("html",))
+    html = Path(export.files["html"]).read_text(encoding="utf-8")
+    assert "期末净资产（季内最后净值点）" in html
+    assert "5,400,000" in html
 
 
 def test_report_renders_required_sections_in_markdown_and_html(full_report) -> None:

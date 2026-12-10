@@ -629,27 +629,34 @@ def _nav_facts(
 
     start_value: float | None = None
     period_return: float | None = None
+    start_ref = "nav_series"
     note = "季初净值缺失：只展示估值时点净资产，不估算季度收益。"
     if nav:
-        in_quarter = [point for point in nav if quarter.start <= point.day <= quarter.end]
+        in_quarter = [
+            (index, point) for index, point in enumerate(nav) if quarter.start <= point.day <= quarter.end
+        ]
         if len(in_quarter) >= 2:
-            start_value = in_quarter[0].value
-            end_value = in_quarter[-1].value
+            start_index, start_point = in_quarter[0]
+            end_index, end_point = in_quarter[-1]
+            start_value = start_point.value
+            end_value = end_point.value
+            start_ref = f"nav_series[{start_index}]"
             end_source = "memory:nav"
-            end_ref = "nav_series[-1]"
-            end_note = f"季内最后一个净值点（{in_quarter[-1].day.isoformat()}），不是估值时点值。"
+            end_ref = f"nav_series[{end_index}]"
+            end_note = f"季内最后一个净值点（{end_point.day.isoformat()}），不是估值时点值。"
             if start_value > 0:
                 period_return = end_value / start_value - 1.0
             note = (
-                f"季度收益按净值得分 {in_quarter[0].day.isoformat()} → "
-                f"{in_quarter[-1].day.isoformat()} 计算，覆盖 {len(in_quarter)} 个观测点。"
+                f"季度收益按净值得分 {start_point.day.isoformat()} → "
+                f"{end_point.day.isoformat()} 计算，覆盖 {len(in_quarter)} 个观测点。"
             )
         elif len(in_quarter) == 1:
-            end_value = in_quarter[0].value
+            end_index, end_point = in_quarter[0]
+            end_value = end_point.value
             end_source = "memory:nav"
-            end_ref = "nav_series[0]"
-            end_note = f"季内唯一净值点（{in_quarter[0].day.isoformat()}），不是估值时点值。"
-            note = f"季度内只有 1 个净值点（{in_quarter[0].day.isoformat()}），不计算季度收益。"
+            end_ref = f"nav_series[{end_index}]"
+            end_note = f"季内唯一净值点（{end_point.day.isoformat()}），不是估值时点值。"
+            note = f"季度内只有 1 个净值点（{end_point.day.isoformat()}），不计算季度收益。"
 
     performance = portfolio.performance if portfolio is not None else None
     window_return = benchmark_return = excess_return = None
@@ -703,7 +710,7 @@ def _nav_facts(
     entries: list[ReportEntry] = [
         _fact(
             "nav-end",
-            "期末净资产（估值时点）",
+            "期末净资产（估值时点）" if end_source != "memory:nav" else "期末净资产（季内最后净值点）",
             _money(end_value, currency),
             source=end_source,
             data_as_of=data_as_of,
@@ -719,7 +726,7 @@ def _nav_facts(
                 _money(start_value, currency),
                 source="nav_series",
                 data_as_of=data_as_of,
-                ref="nav_series[0]",
+                ref=start_ref,
             )
         )
         entries.append(
@@ -1674,8 +1681,11 @@ def _write(path: Path, data: bytes) -> str:
 
 def _chart_spec(report: QuarterlyReport) -> dict[str, Any] | None:
     title = f"{report.quarter.label} 净值（alpha 未证明）"
-    if report.nav_series:
-        rows = [{"trade_date": p.day.isoformat(), "nav": p.value} for p in report.nav_series]
+    in_quarter = [
+        point for point in report.nav_series if report.quarter.start <= point.day <= report.quarter.end
+    ]
+    if in_quarter:
+        rows = [{"trade_date": p.day.isoformat(), "nav": p.value} for p in in_quarter]
         return {
             "version": 1,
             "kind": "line",
@@ -1685,7 +1695,7 @@ def _chart_spec(report: QuarterlyReport) -> dict[str, Any] | None:
                 "rows": rows,
                 "fields": ["trade_date", "nav"],
                 "period": "day",
-                "range": "1y",
+                "range": "3mo",
                 "adj": "none",
                 "time_semantics": "trade_date",
             },
