@@ -29,13 +29,17 @@ from astock.advisor.shell import (
     handle_command,
     normalize_workspace,
     render_artifact_tray_html,
+    render_colophon_html,
     render_context_bar_html,
+    render_decision_phases_html,
     render_evidence_html,
+    render_research_shelf_html,
     resolve_legacy_tab,
     resolve_object_target,
     search_commands,
     state_for_workspace,
     workspace_html,
+    workspace_plate,
     workspace_visibility,
 )
 
@@ -131,20 +135,23 @@ def test_gradio_shell_mounts_legacy_workspace_only_in_rollback_mode(monkeypatch)
 # ---------------------------------------------------------------------------
 
 
-def test_context_bar_shows_object_window_and_data_as_of():
+def test_context_bar_shows_object_passport_fields():
     state = ContextState(data_as_of="2026-12-08 15:00", view_time="2026-12-09 09:30")
     fields = {label: value for label, value, _ in context_bar_fields(state)}
     assert fields["对象"] == "组合 · 我的证券组合"
+    assert fields["口径"] == "近 20 个交易日"
     assert "时间窗" not in fields
-    assert "模式" not in fields
     assert fields["数据时点"] == "2026-12-08 15:00"
     assert fields["视图时点"] == "2026-12-09 09:30"
+    assert fields["信任状态"] == "本地缓存 · alpha 未证明"
+    assert fields["模式"] == "观察"
 
     html = render_context_bar_html(state)
     assert 'data-workspace="today"' in html
     assert "2026-12-08 15:00" in html
     assert "ad-bar-meta" in html
-    assert "模式" not in html
+    assert "本地缓存" in html
+    assert "ad-bar-command" not in html
 
 
 def test_switching_workspace_resets_mode_to_workspace_default():
@@ -439,14 +446,68 @@ def test_light_and_dark_tokens_share_keys_and_are_valid_hex():
 
 def test_css_contains_both_theme_variables_and_no_blue_white_tool_hex():
     css = design.advisor_css()
-    assert "--ad-bg-canvas: #F4F0E8" in css  # 暖米白
-    assert "--ad-bg-canvas: #111315" in css  # 深墨
+    assert "--ad-bg-canvas: #E9E7DF" in css  # 冷矿物纸
+    assert "--ad-bg-canvas: #0F1213" in css  # 石墨夜
+    assert "--ad-accent: #2E6A5E" in css  # 铜绿
     assert ".dark" in css and '[data-theme="dark"]' in css
     # Dark 只跟 Gradio 的 .dark 类切换：不得再用系统深色媒体查询单独换 token
     assert "prefers-color-scheme: dark" not in css
     lowered = css.lower()
     for hint in design.FORBIDDEN_HINTS + BLUE_HINTS:
         assert hint not in lowered, f"样式表仍含旧蓝白特征：{hint}"
+
+
+# ---------------------------------------------------------------------------
+# Calibration Desk v2（docs/advisor_ui_2_0_spec.md）
+# ---------------------------------------------------------------------------
+
+
+def test_calibration_desk_uses_cool_paper_grotesk_and_no_global_gold():
+    css = design.advisor_css()
+    assert "#E9E7DF" in css
+    assert "#2E6A5E" in css
+    assert "#B23A2E" in css
+    assert "--ad-font-display:" in css
+    # 全局标题回到 sans；衬线只允许在报告/图录类里出现。
+    assert design._CALIBRATION_CSS.count("font-family: var(--ad-font-serif)") <= 1
+    assert "#c6a15b" not in css.lower()
+
+
+def test_plate_numbers_are_sequential_and_legacy_has_none():
+    assert [workspace_plate(ws) for ws in WORKSPACE_IDS] == [
+        f"PLATE {i:02d}/06" for i in range(1, 7)
+    ]
+    assert workspace_plate(LEGACY_WORKSPACE) == "PLATE —/06"
+
+
+def test_page_head_renders_plate_and_workspace_title():
+    html = workspace_html("research")
+    assert 'class="ad-plate-no"' in html
+    assert "PLATE 03/06" in html
+    assert "研究" in html
+
+
+def test_research_shelf_has_four_groups_and_thirteen_tool_names():
+    html = render_research_shelf_html()
+    for group in ("行情与筛选", "因子与策略", "验证与回测", "研究与产出"):
+        assert group in html
+    for tool in ("单股", "选股", "自选", "每日推荐", "因子 IC", "多周期", "策略实验室", "回测", "简报", "AI 对话"):
+        assert tool in html
+    assert "4 组 · 13 项能力" in html
+
+
+def test_decision_phases_are_four_steps_with_sign_not_auto_order():
+    html = render_decision_phases_html()
+    for phase in ("Frame", "Contest", "Red Team", "Sign"):
+        assert phase in html
+    assert "不自动下单" in html
+
+
+def test_colophon_lists_source_version_sync_and_honesty():
+    html = render_colophon_html(ContextState(data_as_of="2026-12-10", view_time="2026-12-11 09:00"))
+    for text in ("数据源", "研究版本", "同步", "alpha 未证明", "不构成投资建议", "不自动下单"):
+        assert text in html
+    assert "2026-12-11 09:00" in html
 
 
 def test_text_contrast_meets_wcag_in_both_themes():

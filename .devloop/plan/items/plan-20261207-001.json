@@ -3,19 +3,19 @@
   "priority": "P1",
   "milestone": "ms-advisor",
   "owner": "human",
-  "progress": 92,
+  "progress": 95,
   "id": "plan-20261207-001",
   "title": "Advisor Shell 与专业私密设计系统",
-  "description": "实现 ADR-019 的 advisor shell 与 ADR-020 的 Folio 视觉系统（2026-12-11 推翻顶栏 Tab+玻璃卡方向）：左侧案卷目录、中间连续文档、右侧页边证据、底部作品抽屉；Noto Serif/宋体标题 + sans 数据；暖米白/深墨/金 token 不变；旧路由保留但入口收进左栏。完成 13 张 demo 截图走查。",
+  "description": "按 docs/advisor_ui_2_0_spec.md v2.0「校准台 Calibration Desk」落地 ADR-019 shell 与 ADR-020 §2.9 视觉：冷纸/石墨/铜绿、grotesk 标题 + mono 数据、0 圆角、编号 section、PLATE 页眉、四拍决策、13 能力工具架、colophon；保留左目录/连续文档/右证据/底抽屉结构；旧路由只从左栏进入；完成 13 张 demo 截图走查与 153 基线。",
   "start": "2026-12-11",
   "due": "2026-12-17",
   "estimateH": 24,
   "acceptance": [
     "旧顶栏工作区 Tab 不可见，工作区切换只在左栏案卷目录",
-    "顶部 letterhead/研究 landing 不再出现独立白卡/圆角卡",
-    "KPI 为纵向 ledger，1440/1280/1024 下数值不截断",
-    "13 张 demo 截图重拍且走查通过",
-    "ADR-020 2.8 与文案/测试同步，`133 passed`"
+    "顶栏为对象护照，产品页标题无衬线、数据 mono，无白卡/玻璃/圆角/渐变",
+    "KPI 为纵向 ledger，1440/1280/1024 下数值不截断且三栏不重叠",
+    "Light/Dark 六工作区 + 390 手机确认页走查通过，13 张 demo 截图重拍",
+    "ADR-020 §2.9 与文案/测试同步，tests/test_advisor_shell.py + test_advisor_today.py + test_advisor_research.py = 153 passed"
   ],
   "tags": [
     "advisor",
@@ -46,12 +46,12 @@
       "tests/test_advisor_today.py",
       "docs/advisor-demo/"
     ],
-    "test": "pytest tests/test_advisor_shell.py tests/test_advisor_today.py tests/test_advisor_research.py -q -> 147 passed; ADVISOR_DEMO_CAPTURE=1 pytest tests/test_advisor_demo.py -m ui -q -> 1 passed (13 PNG, manifest layout_checks 1440/1280/1024 ok); pytest tests -q -m 'not png and not ui' -> 1625 passed, 3 skipped; ruff clean; mypy clean (59 files)",
-    "branch": "fix/advisor-folio-nav",
-    "commit": "cee874a",
-    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/103"
+    "test": "pytest tests/test_advisor_shell.py tests/test_advisor_today.py tests/test_advisor_research.py -q -> 153 passed; ADVISOR_DEMO_CAPTURE=1 pytest tests/test_advisor_demo.py -m ui -q -> 1 passed (13 PNG, manifest layout_checks 1440/1280/1024 ok); pytest tests -q -m 'not png and not ui' -> 1631 passed, 3 skipped; ruff check astock tests -> clean; mypy astock -> clean",
+    "branch": "feat/advisor-calibration",
+    "commit": "pending",
+    "pr": "pending"
   },
   "createdAt": "2026-12-07T17:02:23.000Z",
-  "updatedAt": "2026-12-10T19:49:44.310Z",
+  "updatedAt": "2026-12-10T20:36:11.384Z",
   "devSessionId": "session-d39ba59c-d3c7-4b76-b87d-9311cf4bd1e1"
 }

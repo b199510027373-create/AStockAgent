@@ -1,7 +1,7 @@
 # ADR-020：专业、私密、高端的视觉语言
 
 - 状态：accepted
-- 日期：2026-12-07（2026-12-10 修订：字阶/字体/文案交付感；2026-12-10 二次修订：Bento/玻璃/粘性/视差；2026-12-11 三次修订：Folio 落地与测试基线同步）
+- 日期：2026-12-07（2026-12-10 修订：字阶/字体/文案交付感；2026-12-10 二次修订：Bento/玻璃/粘性/视差；2026-12-11 三次修订：Folio 落地与测试基线同步；2026-12-11 四次修订：**校准台 Calibration Desk 取代 Folio 视觉锚点**，见 §2.9）
 - 决策人：产品负责人
 - 关联：ADR-019、plan-20261207-001、plan-20261207-007
 
@@ -14,6 +14,8 @@
 **“私人银行研究台”**：暖中性色为底，深墨色承载结构，低饱和金做强调；大量留白、细边框、清晰数字；克制、安静、昂贵感。
 
 ### 2.1 色彩 token
+
+> 2026-12-11 校准台起，产品页以 §2.9 的冷纸/石墨/铜绿 token 为准；本节暖米白/深墨/金值仅保留给历史 Folio 页面与报告导出。
 
 Light：
 
@@ -107,7 +109,7 @@ Dark：
 - 色盲：涨跌同时用符号/文字（▲/▼ 或 +/-），不只靠红绿。
 - Light/Dark 全页面走查；打印/PDF 用 Light。
 
-### 2.8 2026-12-11 Folio 版式（推翻顶栏 Tab + 玻璃卡）
+### 2.8 2026-12-11 Folio 版式（视觉锚点由 §2.9 取代，左目录/连续文档/右证据/底抽屉结构保留）
 
 - 新方向叫 **Folio（私人办公室案卷）**：左侧是案卷目录，中间是连续文档，右侧是页边证据，底部是作品抽屉；不再用顶部工作区 Tab，不再用一排独立玻璃卡。
 - 工作区切换从顶栏移入左栏；顶栏只保留对象、数据时点、视图时点与命令面板；不向客户展示“时间窗”这类内部筛选参数。旧 Tab 路由继续保留，但用户可见入口只在左栏。
@@ -116,7 +118,23 @@ Dark：
 - 演示模式：设置 `ASTOCK_ADVISOR_DEMO=1` 时，应用显式使用 `demo_advisor_context()` 的“示例家族”虚构资产，Today/Portfolio 显示演示提示；不配置账本时仍显示接入说明，不用 demo 冒充真实持仓。
 - 色彩不变：暖米白纸、深墨字、低饱和金只做强调；不引入 Hanson 参考视频的蓝紫深色，只借其左侧窄导航、顶部搜索、KPI/图表/新闻层级。
 - 参考：`ui-ux-pro-max` 的 Editorial/Financial Dashboard 规则、`frontend-design` 的“一个系统、每屏一个 section”约束、`taste-skill` 的 anti-slop 原则；结构参考用户视频 `5947319e...mp4`，不照搬色板。
-- 验收：旧顶栏 Tab 不可见；左栏/中栏/右栏在 1440/1280/1024 不重叠；KPI 数值不截断；左侧目录无横向滚动、证据栏文字不贴框；研究页不再出现“13 个入口”自证卡；`ASTOCK_ADVISOR_DEMO=1` 可复现示例家族；截图走查通过；回归基线为 `tests/test_advisor_shell.py` + `tests/test_advisor_today.py` + `tests/test_advisor_research.py` = **147 passed**（2026-12-11，Folio 新增 14 条：58 + 32 + 57；`133` 是新增用例前的旧基线，不再作为验收数字）。
+- 验收：旧顶栏 Tab 不可见；左栏/中栏/右栏在 1440/1280/1024 不重叠；KPI 数值不截断；左侧目录无横向滚动、证据栏文字不贴框；研究页不再出现“13 个入口”自证卡；`ASTOCK_ADVISOR_DEMO=1` 可复现示例家族；截图走查通过；回归基线为 `tests/test_advisor_shell.py` + `tests/test_advisor_today.py` + `tests/test_advisor_research.py` = **153 passed**（2026-12-11 Calibration 后：64 + 32 + 57；`133` 是新增用例前的旧基线，`147` 是 Folio 基线，均不再作为验收数字）。
+
+### 2.9 2026-12-11 校准台 Calibration Desk（取代 Folio 视觉锚点）
+
+- 来源：`docs/advisor_ui_2_0_spec.md` v2.0（2026-12-11 通过）。Folio 的**结构**保留（左侧案卷目录 / 中间连续文档 / 右侧页边证据 / 底部作品抽屉、旧路由只从左栏进入），只替换视觉锚点：从“暖米白 + 深墨 + 金 + 衬线”的私人银行拟态，改为“冷纸 + 石墨 + 铜绿 + 测量标记”的校准台。
+- **token（两套，全部以 CSS 变量在 `astock/advisor/design.py` 的 `_CALIBRATION_CSS` 落地，core 旧 token 名保留别名）**：
+  - Light：`--ad-paper` #E9E7DF、`--ad-paper-raised` #F1EFE7、`--ad-paper-sunken` #E1DED4、`--ad-ink` #16181A、`--ad-ink-secondary` #4F5459、`--ad-ink-muted` #6B7069、`--ad-rule` #C9C5B8、`--ad-rule-strong` #A8A497、`--ad-signal` #2E6A5E（铜绿）、`--ad-signal-soft` #DCE5DF、`--ad-signal-deep` #1F4A41、`--ad-warn` #9A6B1F、`--ad-danger` #B23A2E、`--ad-info` #3E5C73。
+  - Dark：`--ad-paper` #0F1213、`--ad-paper-raised` #171B1C、`--ad-paper-sunken` #0B0D0E、`--ad-ink` #D9DDD6、`--ad-ink-secondary` #A9B0A8、`--ad-ink-muted` #7E857D、`--ad-rule` #303635、`--ad-rule-strong` #48504D、`--ad-signal` #5FAE9C（暗底 8.9:1）；负值改用文字/符号，不只靠红绿。
+- **字体**：标题、正文、标签统一无衬线 `IBM Plex Sans` / `IBM Plex Sans SC` + 系统 fallback；中文正文 `PingFang SC` / `Noto Sans SC` / `Source Han Sans SC`；数据、编号、时间、金额、代码、栏目标题用 `IBM Plex Mono` / `JetBrains Mono`，零 `font-feature-settings: "tnum"`；`Source Han Serif SC` / `Noto Serif SC` 只允许出现在报告正文与导出 PDF，**不得出现在产品页标题与导航**。字阶：11/12/13/15/18/24/32/40/48；数字和编号用 11–13px mono；中文正文最小 12px，正文 15px，标签 13px。
+- **形状**：结构面 `border-radius: 0`；仅状态 pill 与浮层可用小圆角；禁止玻璃、blur、渐变、阴影堆叠、彩色左脊、装饰性英文大写。用“发丝线、编号、测量标记”建立层级。
+- **顶栏护照**：高度 52px，不再放工作区 Tab；对象 / 口径 / 数据时点 / 视图时点 / 信任状态（`本地缓存 · alpha 未证明`）/ 模式（`观察`）六字段，mono 11px 标签 + 13px 值；“⌘K / Ctrl K”命令入口；首屏 ≤3 条与连续性状态；不出现“工作区”管理菜单。
+- **左栏案卷目录**：`案卷 / CASE SPINE` + `01 今日`…`06 报告`；当前项 2px 铜绿左脊 + `--ad-paper-raised` + `--ad-rule` 1px，无圆角无阴影；其余项裸排；键盘可达；不横向滚动。
+- **文档页**：`PLATE 01/06 · 今日` 页眉（mono 11、muted、字距 0.12em）；标题 48/40px 无衬线 -0.02em；正文最大 780px；区块 01/02/03 编号 + 1px 顶线；KPI 为纵向 ledger，8 行：标签 / mono 数值 32px 右对齐 / 口径行，发丝分隔；1440/1280/1024 不截断。
+- **组件**：Decision 四拍（Frame → Contest → Red Team → Sign）、Research 工具架（4 组 13 能力，可展开）、右侧证据窄栏（≥240px，标签 mono 10.5px、正文 12px）、Artifact Tray 底部抽屉、页脚 colophon（数据源 / 研究版本 `r-2026.12` / 同步时间 / alpha 未证明 / 不构成建议 / 不自动下单）。
+- **文案**：领域术语可用（信号、反证、拥挤度、归因、净值、IPS、SAA/TAA、Ledger），不写“AI 已就绪 / 已接入 / 升级完成 / 工作区”等实现自证词；空状态写下一步能做什么。
+- **验收（S1–S14）**：S1 旧顶栏 Tab 不可见，工作区切换只在左栏；S2 无白卡/玻璃/圆角/渐变；S3 1440/1280/1024 的 KPI 不截断、左中右不重叠；S4 Light/Dark 全量走查；S5 顶栏护照六字段；S6 标题无衬线、数字 mono；S7 正文最大 780px；S8 13 张 demo 重拍；S9 报告/导出是唯一衬线场景；S10 键盘可达；S11 对比度达标；S12 文案无实现自证；S13 `ASTOCK_ADVISOR_DEMO=1` 可复现；S14 回归基线 `tests/test_advisor_shell.py` + `tests/test_advisor_today.py` + `tests/test_advisor_research.py` = **153 passed**（2026-12-11 Calibration；64 + 32 + 57）。
+- **迁移（P0–P5）**：P0 token/字体落 `design.py`；P1 shell 骨架（顶栏/目录/文档/证据/抽屉）；P2 六个工作区页；P3 13 张截图；P4 测试/ADR；P5 重复规则与非目标清理；`docs/advisor_ui_2_0_spec.md` 是唯一验收口径，2.1–2.8 与冲突处按 §2.9 执行。
 
 ## 3. 后果
 

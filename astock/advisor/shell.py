@@ -216,12 +216,23 @@ def state_for_workspace(
     )
 
 
+def workspace_plate(workspace_id: str) -> str:
+    """版号：PLATE 0N/06；兼容视图不带编号。"""
+    if workspace_id not in WORKSPACE_IDS:
+        return "PLATE —/06"
+    return f"PLATE {WORKSPACE_IDS.index(workspace_id) + 1:02d}/06"
+
+
 def context_bar_fields(state: ContextState) -> list[tuple[str, str, bool]]:
-    """（标签, 值, 是否等宽）——测试与 HTML 共用，避免两处漂移。"""
+    """（标签, 值, 是否等宽）——对象护照的公开字段，测试与 HTML 共用。"""
+    trust = "本地缓存 · alpha 未证明" if state.data_as_of not in {"", "—"} else "未同步 · alpha 未证明"
     return [
         ("对象", f"{state.obj_kind} · {state.obj}", False),
+        ("口径", state.window, False),
         ("数据时点", state.data_as_of, True),
         ("视图时点", state.view_time, True),
+        ("信任状态", trust, False),
+        ("模式", "观察", False),
     ]
 
 
@@ -230,13 +241,16 @@ def _e(value: object) -> str:
 
 
 def render_context_bar_html(state: ContextState) -> str:
-    """Context Bar 的元信息（品牌区之外的动态字段）。"""
+    """对象护照：对象、口径、数据时点、信任状态、模式 + 命令入口。"""
     fields = "".join(
         f'<div class="ad-bar-field"><span class="ad-kicker">{_e(label)}</span>'
         f'<span class="ad-bar-value{" ad-mono" if mono else ""}">{_e(value)}</span></div>'
         for label, value, mono in context_bar_fields(state)
     )
-    return f'<div class="ad-bar-meta" data-workspace="{_e(state.workspace)}">{fields}</div>'
+    return (
+        f'<div class="ad-bar-meta" data-workspace="{_e(state.workspace)}" '
+        f'data-plate="{_e(workspace_plate(state.workspace))}">{fields}</div>'
+    )
 
 
 def render_brand_html() -> str:
@@ -244,7 +258,7 @@ def render_brand_html() -> str:
         '<div class="ad-brand">'
         '<span class="ad-brand-mark">A</span>'
         '<span><span class="ad-brand-name">AStockAgent</span>'
-        '<span class="ad-brand-sub">私人证券研究台 · 决策权归你</span></span>'
+        '<span class="ad-brand-sub">校准台 · CALIBRATION DESK</span></span>'
         "</div>"
     )
 
@@ -252,6 +266,80 @@ def render_brand_html() -> str:
 # ---------------------------------------------------------------------------
 # 工作区画布（静态骨架；数据接入由后续计划项填充）
 # ---------------------------------------------------------------------------
+
+
+def _section(no: str, title: str, body: str) -> str:
+    """账簿式章节：编号 + 标题 + 正文，靠发丝线分节，不做卡片。"""
+    return (
+        '<section class="ad-section">'
+        f'<div class="ad-section-head"><span class="ad-section-no ad-mono">{_e(no)}</span>'
+        f'<span class="ad-section-title">{_e(title)}</span></div>'
+        f"{body}</section>"
+    )
+
+
+def render_research_shelf_html() -> str:
+    """研究区工具架：4 组行，替代 13 张能力卡（spec v2.0 §5.4）。"""
+    groups = (
+        (
+            "01",
+            "行情与筛选",
+            "单股 · 选股 · 自选 · 每日推荐",
+            "从标的状态、条件筛选与观察池进入；每条结论都带数据时点。",
+        ),
+        (
+            "02",
+            "因子与策略",
+            "因子 IC · 多周期 · 策略实验室 · 参数优化",
+            "假设先行；相关不等于因果，样本外才算验证。",
+        ),
+        (
+            "03",
+            "验证与回测",
+            "回测 · 推荐跟踪 · 简报",
+            "成本、滑点、限价与幸存者偏差必须写进结果。",
+        ),
+        (
+            "04",
+            "研究与产出",
+            "AI 对话 · 组合研究 · 报告",
+            "研究结论只进入决策区候选，不自动写 Decision。",
+        ),
+    )
+    rows = "".join(
+        '<div class="ad-shelf-row">'
+        f'<span class="ad-shelf-no ad-mono">{_e(no)}</span>'
+        f'<span class="ad-shelf-name">{_e(name)}</span>'
+        f'<span class="ad-shelf-tools">{_e(tools)}</span>'
+        f'<span class="ad-shelf-note">{_e(note)}</span>'
+        "</div>"
+        for no, name, tools, note in groups
+    )
+    return (
+        '<div class="ad-shelf ad-mt">'
+        '<div class="ad-shelf-head"><span>工具架 / TOOL SHELF</span>'
+        '<span>4 组 · 13 项能力</span></div>'
+        f"{rows}</div>"
+    )
+
+
+def render_decision_phases_html() -> str:
+    """决策三拍：Frame → Contest → Red Team → Sign；不伪造进度。"""
+    phases = (
+        ("01", "Frame", "把问题写成可证伪的 Brief：时点、期限、选项、认错条件。"),
+        ("02", "Contest", "方案对照：证据、概率、成本、最坏情况；含「什么都不做」。"),
+        ("03", "Red Team", "最强反方论点与证伪条件；反证与正证同权重。"),
+        ("04", "Sign", "你显式确认；只写 Ledger 与记忆，不自动下单。"),
+    )
+    rows = "".join(
+        '<div class="ad-phase">'
+        f'<span class="ad-phase-no ad-mono">{_e(no)}</span>'
+        f'<span class="ad-phase-name">{_e(name)}</span>'
+        f'<span class="ad-phase-note">{_e(note)}</span>'
+        "</div>"
+        for no, name, note in phases
+    )
+    return f'<div class="ad-phases">{rows}</div>'
 
 
 def _metric(label: str, caption: str) -> str:
@@ -278,9 +366,17 @@ def _empty(text: str) -> str:
     return f'<div class="ad-empty">{_e(text)}</div>'
 
 
-def _page_head(title: str, subtitle: str, tag: str) -> str:
+def _page_head(title: str, subtitle: str, tag: str, workspace_id: str | None = None) -> str:
+    plate_id = workspace_id or next(
+        (ws.id for ws in WORKSPACES if ws.title == title), None
+    )
+    plate = workspace_plate(plate_id) if plate_id else ""
+    plate_html = (
+        f'<div class="ad-plate-no">{_e(plate)} · {_e(title)}</div>' if plate else ""
+    )
     return (
         '<div class="ad-page-head"><div>'
+        f"{plate_html}"
         f'<div class="ad-page-title">{_e(title)}</div>'
         f'<div class="ad-page-sub">{_e(subtitle)}</div>'
         f'</div><span class="ad-tag ad-tag-accent">{_e(tag)}</span></div>'
@@ -289,33 +385,38 @@ def _page_head(title: str, subtitle: str, tag: str) -> str:
 
 _TODAY_HTML = (
     _page_head("今日", "今天我的证券资产怎么样、目标差多少、风险在哪、今天要决策什么。", "观察")
+    + '<h2 class="ad-section-title">01 一屏概览</h2>'
     + '<div class="ad-kpi-row">'
     + _metric("组合净值", "口径：Tushare 日线 · 前复权信号")
     + _metric("今日盈亏", "含已实现与未实现；导入账本后自动计算")
     + _metric("目标缺口", "对照 IPS 目标配置，非收益承诺")
     + "</div>"
-    + '<div class="ad-grid-2 ad-mt">'
-    + _card("今日待决策", _empty("暂无待确认决策。研究结论进入决策区后，会在这里等待你确认。"))
-    + _card(
-        "风险与诚实提示",
+    + _section(
+        "02",
+        "今日待决策",
+        _empty("暂无待确认决策。研究结论进入决策区后，会在这里等待你确认。"),
+    )
+    + _section(
+        "03",
+        "风险与反证",
         '<ul class="ad-list">'
         "<li>alpha 尚未被证明；没有结论时，界面会直接说「无 alpha」。</li>"
         "<li>数据只来自 Tushare，可能延迟；所有数字都带数据时点。</li>"
-        "<li>本工作台不自动下单、不托管资金。</li>"
+        "<li>反证未加载时，不显示方向性措辞；本工作台不自动下单、不托管资金。</li>"
         "</ul>",
     )
-    + "</div>"
 )
 
 _PORTFOLIO_HTML = (
     _page_head("组合", "配置、风险 X 光、压力测试、归因与再平衡。", "分析")
+    + '<h2 class="ad-section-title">01 一屏概览</h2>'
     + '<div class="ad-kpi-row">'
     + _metric("证券市值", "仅证券资产：A 股/ETF/指数/公募基金")
     + _metric("最大回撤", "历史回撤，不代表未来")
     + _metric("跟踪误差", "相对 IPS 基准")
     + "</div>"
-    + '<div class="ad-grid-2 ad-mt">'
-    + _card(
+    + _section(
+        "02",
         "配置与偏离",
         '<table><thead><tr><th>资产</th><th class="ad-num">当前</th><th class="ad-num">目标</th>'
         '<th class="ad-num">偏离</th></tr></thead><tbody>'
@@ -324,7 +425,8 @@ _PORTFOLIO_HTML = (
         '<tr><td>公募基金</td><td class="ad-num">—</td><td class="ad-num">—</td><td class="ad-num">—</td></tr>'
         "</tbody></table>",
     )
-    + _card(
+    + _section(
+        "03",
         "风险 X 光",
         '<ul class="ad-list">'
         "<li>导入持仓后，集中度、行业暴露、风格暴露会自动计算。</li>"
@@ -332,7 +434,6 @@ _PORTFOLIO_HTML = (
         "<li>非证券资产（房产/私募/保险/信托）不在范围内。</li>"
         "</ul>",
     )
-    + "</div>"
 )
 
 _RESEARCH_INTRO_HTML = (
@@ -341,7 +442,7 @@ _RESEARCH_INTRO_HTML = (
         "从行情与筛选，到因子、策略与回测；研究结论在这里形成，进入决策前补齐证据与反证。",
         "分析",
     )
-    + '<div class="ad-mt"></div>'
+    + render_research_shelf_html()
 )
 
 _LEGACY_HTML = (
@@ -356,7 +457,9 @@ _LEGACY_HTML = (
 
 _DECISION_HTML = (
     _page_head("决策", "3–5 个方案（含「什么都不做」）、证据/概率/成本、Red Team，最后由你确认。", "决策")
-    + _card(
+    + render_decision_phases_html()
+    + _section(
+        "01",
         "方案对比",
         '<table><thead><tr><th>方案</th><th>证据</th><th class="ad-num">概率</th>'
         '<th class="ad-num">成本</th><th>IPS 适配</th></tr></thead><tbody>'
@@ -367,17 +470,20 @@ _DECISION_HTML = (
         '<td class="ad-num">0</td><td>始终可选</td></tr>'
         "</tbody></table>",
     )
-    + '<div class="ad-grid-2 ad-mt">'
-    + _card("Red Team", _empty("接入研究结论后，这里列出最强反方论点与证伪条件。"))
-    + _card(
+    + _section(
+        "02",
+        "Red Team",
+        _empty("接入研究结论后，这里列出最强反方论点与证伪条件；反证与正证同权重。"),
+    )
+    + _section(
+        "03",
         "确认与认错条件",
         '<ul class="ad-list">'
         "<li>确认前必须写清「什么证据会让我认错」。</li>"
         "<li>确认动作只写 ledger；不自动下单、不托管资金。</li>"
-        "<li>任何组合动作都必须由你显式点击确认。</li>"
+        "<li>唯一 orchestrated moment：封印并写入 Ledger，任何组合动作都必须由你显式确认。</li>"
         "</ul>",
     )
-    + "</div>"
 )
 
 _MEMORY_HTML = (
@@ -636,6 +742,22 @@ _ARTIFACT_GROUPS: tuple[tuple[str, str], ...] = (
     ("历史版本", "只追加，可回看"),
     ("引用", "文件名 + 页码"),
 )
+
+
+def render_colophon_html(state: ContextState | None = None) -> str:
+    """版权页：数据源 / 版本 / 同步 / alpha 未证明 / 不构成建议 / 不自动下单。"""
+    state = state or ContextState()
+    return (
+        '<footer class="ad-colophon" aria-label="版权页">'
+        "<span>AStockAgent · 校准台</span>"
+        f'<span class="ad-colophon-source">数据源 {_e(state.source)}</span>'
+        "<span>研究版本 r-2026.12</span>"
+        f"<span>同步 {_e(state.view_time)}</span>"
+        '<span class="ad-colophon-alpha">alpha 未证明</span>'
+        "<span>不构成投资建议</span>"
+        "<span>不自动下单、不托管资金</span>"
+        "</footer>"
+    )
 
 
 def render_artifact_tray_html() -> str:
@@ -915,9 +1037,10 @@ def build_advisor_shell(
     with gr.Column(elem_id="advisor-shell"):
         workspace_state = gr.State(base.workspace)
         with gr.Row(elem_classes=["ad-context-bar"]):
-            with gr.Column(scale=3, min_width=200):
-                gr.HTML(render_brand_html())
-                context_html = gr.HTML(render_context_bar_html(base), elem_id="ad-context-meta")
+            gr.HTML(render_brand_html(), scale=2, min_width=210)
+            context_html = gr.HTML(
+                render_context_bar_html(base), elem_id="ad-context-meta", scale=8, min_width=620
+            )
             workspace_choices = [(ws.title, ws.id) for ws in WORKSPACES]
             if legacy_mode:
                 workspace_choices.append(("兼容视图", LEGACY_WORKSPACE))
@@ -951,14 +1074,15 @@ def build_advisor_shell(
 
         with gr.Row(elem_classes=["ad-body"]):
             with gr.Column(scale=2, min_width=190, elem_classes=["ad-tree"]):
-                gr.HTML('<div class="ad-rail-title">案卷</div>')
+                gr.HTML('<div class="ad-rail-title">案卷 / CASE SPINE</div>')
                 tree_buttons: list[Any] = []
                 for group, ids in _TREE_GROUPS:
                     gr.HTML(f'<div class="ad-group-title">{_e(group)}</div>')
                     for workspace_id in ids:
                         workspace = get_workspace(workspace_id)
+                        plate_no = WORKSPACE_IDS.index(workspace.id) + 1
                         button = gr.Button(
-                            workspace.title,
+                            f"{plate_no:02d}  {workspace.title}",
                             size="sm",
                             elem_classes=["ad-tree-link"],
                             elem_id=f"ad-tree-{workspace.id}",
@@ -975,9 +1099,10 @@ def build_advisor_shell(
                     tree_buttons.append((LEGACY_WORKSPACE, legacy_button))
                 gr.HTML(
                     '<div class="ad-tree-foot">'
-                    '<div class="ad-kicker">当前对象</div>'
+                    '<div class="ad-kicker">当前对象 · 信任状态</div>'
                     f'<div class="ad-tree-foot-name">{_e(obj)}</div>'
-                    f'<div class="ad-tree-foot-meta">{_e(data_as_of)} · {_e(source)}</div>'
+                    f'<div class="ad-tree-foot-meta">{_e(data_as_of)} · demo · alpha 未证明</div>'
+                    f'<div class="ad-tree-foot-plate ad-mono">{_e(workspace_plate(base.workspace))}</div>'
                     "</div>"
                 )
 
@@ -1006,10 +1131,12 @@ def build_advisor_shell(
                                     "3–5 个方案（含「什么都不做」）、证据/概率/成本、"
                                     "Red Team，最后由你确认。",
                                     "决策",
+                                    "decision",
                                 )
+                                + render_decision_phases_html()
                             )
                             gr.Markdown(
-                                "### Decision Room\n"
+                                "#### Decision Room · Frame → Contest → Red Team → Sign\n"
                                 "编辑下面的 Brief JSON，先预览，再显式确认。"
                                 "确认只写 ledger 与记忆，**不会自动下单**。",
                                 elem_classes=["ad-workspace-md"],
@@ -1045,6 +1172,7 @@ def build_advisor_shell(
                                     "记忆",
                                     "决策日志、结果复盘、预测台账与经验教训；历史不可篡改。",
                                     "复盘",
+                                    "memory",
                                 )
                             )
                             memory_output = gr.Markdown(
@@ -1056,6 +1184,10 @@ def build_advisor_shell(
                                 "刷新记忆", size="sm", elem_id="ad-memory-refresh"
                             )
                         elif markdown:
+                            gr.HTML(
+                                f'<div class="ad-plate-no">{_e(workspace_plate(workspace.id))}'
+                                f" · {_e(workspace.title)}</div>"
+                            )
                             gr.Markdown(
                                 markdown,
                                 elem_classes=["ad-workspace-md"],
@@ -1081,7 +1213,9 @@ def build_advisor_shell(
                                         "研究",
                                         "从行情、筛选、因子到策略与回测；研究结论在这里形成，进入决策前补齐证据与反证。",
                                         "分析",
+                                        "research",
                                     )
+                                    + render_research_shelf_html()
                                 )
                                 research_banner = research_builder()
                         columns[workspace.id] = column
@@ -1101,6 +1235,7 @@ def build_advisor_shell(
         with gr.Accordion("作品与引用", open=False, elem_id="ad-artifact-tray"):
             artifact_html = gr.HTML(render_artifact_tray_html(), elem_id="ad-artifacts")
 
+        gr.HTML(render_colophon_html(base))
         gr.HTML(f'<div class="ad-disclaimer">{_e(DISCLAIMER)}</div>')
 
     def _on_workspace(value: str | None):
