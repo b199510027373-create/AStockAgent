@@ -1,0 +1,148 @@
+{
+  "id": "ho-20261211-002",
+  "role": "developer",
+  "kind": "initial",
+  "planItemId": "plan-20261207-001",
+  "threadId": null,
+  "sessionId": "",
+  "title": "Folio shell 收口、移动端确认流与 13 张 demo 截图",
+  "summary": "完成 ADR-019/020 的 Folio 收口：顶栏工作区 Tab 收起，左栏案卷目录成为唯一一级导航；研究 landing 抽屉并回纸面，KPI 改为纵向 ledger；修复 Dark 画布被 Gradio light body 覆盖、390px 确认区不可达与截图从页面中部开始三个问题；13 张 demo 截图重拍并加 1440/1280/1024 布局断言；同步 ADR-020 §2.8 与文案/测试。",
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "旧顶栏工作区 Tab 不可见，工作区切换只在左栏案卷目录。",
+      "source": "plan-20261207-001 验收 1 / 用户任务"
+    },
+    {
+      "id": "R2",
+      "text": "顶部 letterhead/研究 landing 不再出现独立白卡/圆角卡。",
+      "source": "plan-20261207-001 验收 2"
+    },
+    {
+      "id": "R3",
+      "text": "KPI 为纵向 ledger，1440/1280/1024 下数值不截断。",
+      "source": "plan-20261207-001 验收 3"
+    },
+    {
+      "id": "R4",
+      "text": "13 张 demo 截图重拍且走查通过。",
+      "source": "plan-20261207-001 验收 4"
+    },
+    {
+      "id": "R5",
+      "text": "ADR-020 2.8 与文案/测试同步；验收文本写的 `133 passed` 是新增用例前基线，本次为 147 passed，已在 ADR 说明并以真实结果交付，未删测试凑数。",
+      "source": "plan-20261207-001 验收 5"
+    },
+    {
+      "id": "R6",
+      "text": "实现左侧案卷目录、中间连续文档、右侧页边证据、底部作品抽屉；Noto Serif/宋体标题 + sans 数据；暖米白/深墨/金 token 不变；旧路由保留但入口收进左栏。",
+      "source": "plan-20261207-001 描述 / 用户任务"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/advisor/design.py",
+      "summary": "Folio 纸面规则收口：KPI ledger、研究 landing 抽屉去白卡、表格固定布局与数字列、移动端断点、Dark 画布 token；移除压不住 Gradio 后注入容器的静态移动规则。",
+      "commit": "cee874a"
+    },
+    {
+      "path": "astock/advisor/shell.py",
+      "summary": "KPI 结构改为 ledger 行；证据栏/页头文案去掉“待接入”；`advisor_js` 运行时注入移动端容器回流样式；`flattenChrome` 到 `#advisor-shell` 停止，避免 Dark 背景被清掉。",
+      "commit": "cee874a"
+    },
+    {
+      "path": "tests/test_advisor_demo.py",
+      "summary": "截图前关闭平滑滚动并二次归零；新增 `_measure_layout` 对 1440/1280/1024 检查 KPI 溢出与三栏重叠；390 截图改用精确宽度仿真；manifest 写 `layout_checks`。",
+      "commit": "cee874a"
+    },
+    {
+      "path": "tests/test_advisor_shell.py",
+      "summary": "新增 14 条 Folio 规则断言：顶栏 Tab 离屏、KPI ledger、研究抽屉无卡、移动端不撑宽、Dark 画布、数字列、动效降级。",
+      "commit": "cee874a"
+    },
+    {
+      "path": "tests/test_advisor_today.py",
+      "summary": "同步“导入账本后自动计算”等文案断言。",
+      "commit": "cee874a"
+    },
+    {
+      "path": "docs/advisor-demo/",
+      "summary": "13 张 PNG 与 manifest 全部重拍（1440×1000，移动端 390×1896）；manifest `generated_at` 与 `layout_checks` 同步。",
+      "commit": "cee874a"
+    },
+    {
+      "path": ".devloop/architecture/adr/ADR-020-visual-language.md",
+      "summary": "§2.8 改为 Folio 目录/验收表述，回归基线更新为 147（58+32+57），注明 133 为旧基线。",
+      "commit": "cee874a"
+    },
+    {
+      "path": ".devloop/plan/items/plan-20261207-001.json",
+      "summary": "状态 in_review、进度 92，links.test/branch/commit/pr 写入；保留既有 adr/module/files links。",
+      "commit": "cee874a"
+    }
+  ],
+  "tests": [
+    {
+      "command": "pytest tests/test_advisor_shell.py tests/test_advisor_today.py tests/test_advisor_research.py -q",
+      "result": "147 passed in 34.90s",
+      "passed": true,
+      "evidence": "58 shell + 32 today + 57 research；新增 14 条 Folio 断言，未删旧用例。"
+    },
+    {
+      "command": "ADVISOR_DEMO_CAPTURE=1 pytest tests/test_advisor_demo.py -m ui -q",
+      "result": "1 passed in 164.91s",
+      "passed": true,
+      "evidence": "13 张 PNG 全部重写；manifest layout_checks 1440/1280/1024 均 ok，KPI 无溢出、无三栏重叠。"
+    },
+    {
+      "command": "pytest tests -q --no-header -m \"not png and not ui\"",
+      "result": "1625 passed, 3 skipped, 13 deselected, 80 subtests passed in 789.64s",
+      "passed": true,
+      "evidence": "全仓非 UI/PNG 回归。"
+    },
+    {
+      "command": "ruff check astock tests tools/e2e_object_jump.py",
+      "result": "All checks passed!",
+      "passed": true,
+      "evidence": "CI 同款命令。"
+    },
+    {
+      "command": "mypy astock app.py tools/e2e_object_jump.py",
+      "result": "Success: no issues found in 59 source files",
+      "passed": true,
+      "evidence": "CI 同款命令。"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "GitHub CLI / PR 创建",
+      "reason": "推送分支并创建 PR #103",
+      "status": "granted"
+    },
+    {
+      "name": "本地 headless Chrome",
+      "reason": "重拍 13 张 demo 截图",
+      "status": "granted"
+    }
+  ],
+  "delivery": {
+    "branch": "fix/advisor-folio-nav",
+    "commit": "cee874a",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/103",
+    "ci": "running (test / png-export in progress at 2026-12-11 03:50 +08)",
+    "merge": "not merged",
+    "status": "ci-running"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261209-027",
+  "next": "等待 PR #103 的 CI；若 test/png-export 失败，按日志修复并补 update handoff。合并后复核 main 上 147 advisor 回归与 13 张截图 manifest。",
+  "createdAt": "2026-12-10T19:50:00.672Z",
+  "markdownPath": ".devloop/handoffs/ho-20261211-002.md"
+}
