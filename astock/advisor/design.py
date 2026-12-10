@@ -988,6 +988,7 @@ _FOLIO_CSS: Final[str] = """
   box-shadow: none !important;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
+  flex-wrap: nowrap !important;
 }
 .ad-tree {
   padding: 18px 12px 12px 0 !important;
@@ -1014,7 +1015,8 @@ _FOLIO_CSS: Final[str] = """
   padding: 0 0 14px !important;
 }
 .ad-tree .ad-group-title {
-  padding: 14px 0 4px !important;
+  display: none !important;
+  padding: 8px 0 2px !important;
   font-size: 10px !important;
   letter-spacing: .12em !important;
   color: var(--ad-text-muted) !important;
@@ -1055,7 +1057,7 @@ _FOLIO_CSS: Final[str] = """
   font-weight: 500 !important;
   background: color-mix(in srgb, var(--ad-accent) 7%, var(--ad-bg-elevated)) !important;
 }
-.ad-tree-foot { margin-top: 22px !important; padding-top: 12px !important; border-top: 1px solid var(--ad-border-hairline); }
+.ad-tree-foot { display: none !important; }
 .ad-canvas {
   height: 100% !important;
   min-height: 0 !important;
