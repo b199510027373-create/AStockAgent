@@ -1,0 +1,123 @@
+{
+  "id": "ho-20261210-058",
+  "role": "developer",
+  "kind": "initial",
+  "planItemId": "plan-20261207-007",
+  "threadId": null,
+  "sessionId": "",
+  "title": "视觉可访问性 QA 与示例家族 Demo",
+  "summary": "完成「示例家族」五段链路测试与文档（12 项离线）、真实 Gradio Advisor Shell 的 Light/Dark 六工作区与 390×844 移动端确认流截图（13 张 PNG + manifest）、字体/对比度/键盘/色盲走查记录与 90 秒演示脚本。截图由 headless 浏览器实拍，移动端确认真实写入临时 ledger。测试：目标测试 12 passed、UI 捕获 1 passed in 31.46s、advisor 全量 250 passed、mypy/ruff 通过。剩余 5 条非阻塞视觉 polish（上下文树重名、来源列换行、证据栏固定 Tushare 文案、移动端树占首屏、研究页脚注重复）已记录在文档第 5 节。",
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "示例家族 demo 走通 Today→Research→Decision→Memory→Report",
+      "source": "plan-20261207-007 验收标准 1 + 任务描述"
+    },
+    {
+      "id": "R2",
+      "text": "Light/Dark 截图走查通过，移动端确认流可用",
+      "source": "plan-20261207-007 验收标准 2"
+    },
+    {
+      "id": "R3",
+      "text": "键盘/对比度/色盲走查通过",
+      "source": "plan-20261207-007 验收标准 3"
+    },
+    {
+      "id": "R4",
+      "text": "出版级截图与 90 秒 demo 脚本产出",
+      "source": "plan-20261207-007 验收标准 4"
+    },
+    {
+      "id": "R5",
+      "text": "改行为必须新增/更新测试并记录真实命令与结果，测试失败或缺证据不得标 in_review",
+      "source": "DevLoop 交付硬规则"
+    }
+  ],
+  "changes": [
+    {
+      "path": "tests/test_advisor_demo.py",
+      "summary": "新增 12 项离线验收测试 + 1 项 headless 截图捕获测试（-m ui，ADVISOR_DEMO_CAPTURE=1 开关），覆盖五段链路、显式确认写 ledger、六工作区、tokens/字体、WCAG 对比度、色盲冗余、键盘焦点、移动端确认。",
+      "commit": "b5eeb25"
+    },
+    {
+      "path": "docs/advisor_demo.md",
+      "summary": "demo 说明、可复现命令、Light/Dark 与移动端截图索引、视觉/可访问性走查、5 条观察项、90 秒演示脚本与证据表。",
+      "commit": "b5eeb25"
+    },
+    {
+      "path": "docs/advisor-demo/01-today-light.png … 13-mobile-decision-confirm.png",
+      "summary": "6 工作区 × Light/Dark 12 张桌面截图 + 1 张 390×844 移动确认流截图。",
+      "commit": "b5eeb25"
+    },
+    {
+      "path": "docs/advisor-demo/manifest.json",
+      "summary": "截图清单：文件、工作区、主题、宽高、字节数、生成器、数据时点。",
+      "commit": "b5eeb25"
+    }
+  ],
+  "tests": [
+    {
+      "command": "pytest tests/test_advisor_demo.py -q -m \"not ui\"",
+      "result": "12 passed",
+      "passed": true,
+      "evidence": "2026-12-10 本机 .venv；覆盖五段链路/确认/报告/tokens/对比度/色盲/键盘/移动端"
+    },
+    {
+      "command": "ADVISOR_DEMO_CAPTURE=1 pytest tests/test_advisor_demo.py -q -m ui --timeout=600",
+      "result": "1 passed in 31.46s",
+      "passed": true,
+      "evidence": "真实 Gradio Shell + headless Chrome；产出 docs/advisor-demo 13 张 PNG + manifest.json；移动端确认后状态含 dec-demo-20261210/确认人/executed=False"
+    },
+    {
+      "command": "pytest tests/test_advisor_demo.py tests/test_advisor_shell.py tests/test_advisor_dom.py tests/test_advisor_today.py tests/test_advisor_decision.py tests/test_advisor_reports.py tests/test_advisor_research.py tests/test_advisor_model.py -q -m \"not ui\"",
+      "result": "250 passed, 5 deselected in 38.04s",
+      "passed": true,
+      "evidence": "advisor 相关全量回归通过"
+    },
+    {
+      "command": "mypy tests/test_advisor_demo.py --config-file mypy.ini",
+      "result": "Success: no issues found in 1 source file",
+      "passed": true,
+      "evidence": "项目 mypy.ini"
+    },
+    {
+      "command": "ruff check tests/test_advisor_demo.py",
+      "result": "All checks passed",
+      "passed": true,
+      "evidence": "ruff 0 errors"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "headless Chrome/Edge",
+      "reason": "截图捕获需要本机浏览器；未找到时测试会 skip，不阻塞离线验收",
+      "status": "granted"
+    },
+    {
+      "name": "本地临时 ledger 写入",
+      "reason": "仅写 docs/.capture-workdir/ledger.db 并在测试后清理，不触碰用户真实账本",
+      "status": "granted"
+    }
+  ],
+  "delivery": {
+    "branch": "feat/plan-20261207-007-advisor-demo-qa",
+    "commit": "b5eeb250c42b410a5eedeeb9fc48d3f2954a86e2",
+    "pr": "",
+    "ci": "未触发",
+    "merge": "未合并",
+    "status": "branch-ready"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": null,
+  "next": "推送分支并开 PR；请 reviewer 重点确认：① 5 条非阻塞视觉观察项是否接受为 polish；② warning 3.78:1 仅用于大号标签的约束是否认可；③ 截图中的「视图时点」为捕获时真实时间、数据时点为 2026-12-04，是否符合对外材料口径。合并后把 plan-20261207-007 标 done。",
+  "createdAt": "2026-12-10T10:57:01.895Z",
+  "markdownPath": ".devloop/handoffs/ho-20261210-058.md"
+}

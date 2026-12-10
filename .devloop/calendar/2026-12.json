@@ -323,6 +323,17 @@
       "notes": "由计划项自动生成"
     },
     {
+      "id": "cal-plan-20261210-006-planned",
+      "type": "planned",
+      "title": "本地小模型接入与基线（可选 provider）",
+      "start": "2026-12-12T00:00:00+08:00",
+      "end": "2026-12-14T23:59:00+08:00",
+      "allDay": true,
+      "planItemId": "plan-20261210-006",
+      "source": "devloop",
+      "notes": "由计划项自动生成"
+    },
+    {
       "id": "cal-plan-20261110-001-planned",
       "type": "planned",
       "title": "修复 P2：compute_tracking 写库失败不应让「推荐跟踪」页整体失败",
@@ -341,6 +352,17 @@
       "end": "2026-12-14T23:59:00+08:00",
       "allDay": true,
       "planItemId": "plan-20261207-008",
+      "source": "devloop",
+      "notes": "由计划项自动生成"
+    },
+    {
+      "id": "cal-plan-20261210-007-planned",
+      "type": "planned",
+      "title": "本地小模型可靠性评测与默认切换门禁",
+      "start": "2026-12-15T00:00:00+08:00",
+      "end": "2026-12-19T23:59:00+08:00",
+      "allDay": true,
+      "planItemId": "plan-20261210-007",
       "source": "devloop",
       "notes": "由计划项自动生成"
     },
