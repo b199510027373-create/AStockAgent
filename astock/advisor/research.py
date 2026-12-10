@@ -549,7 +549,7 @@ def render_instrument_drawer_html(drawer: InstrumentDrawer) -> str:
         f'<span class="ad-drawer-title">{_e(drawer.title)}</span>'
         "</header>"
         f'<p class="ad-drawer-meta">数据时点 {_e(data_label)} · '
-        f"{len(entries)} 个研究入口</p>"
+        f"从标的进入研究能力</p>"
         f'<nav class="ad-drawer-actions" aria-label="研究能力">{actions}</nav>'
         f'<p class="ad-drawer-note">{_e(RESEARCH_ONLY_NOTICE)}</p>'
         "</aside>"
@@ -719,7 +719,7 @@ def render_research_landing_html(
     *,
     drawer: InstrumentDrawer | None = None,
     cards: Iterable[ResearchCard] = (),
-    title: str = "研究入口",
+    title: str = "研究能力",
 ) -> str:
     """研究区首屏：标的抽屉 + 能力导航 + 研究卡片。"""
     drawer_html = render_instrument_drawer_html(drawer) if drawer else ""
