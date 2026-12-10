@@ -1,7 +1,7 @@
 {
   "family": "示例家族（虚构）",
   "data_as_of": "2026-12-04",
-  "generated_at": "2026-12-10T15:51:33.204146+00:00",
+  "generated_at": "2026-12-10T15:56:15.414158+00:00",
   "generator": "tests/test_advisor_demo.py::capture_demo_screenshots",
   "viewports": {
     "desktop": {
@@ -20,7 +20,7 @@
       "theme": "light",
       "width": 1440,
       "height": 1000,
-      "bytes": 203064
+      "bytes": 203035
     },
     {
       "file": "02-portfolio-light.png",
@@ -28,7 +28,7 @@
       "theme": "light",
       "width": 1440,
       "height": 1000,
-      "bytes": 195508
+      "bytes": 195605
     },
     {
       "file": "03-research-light.png",
@@ -36,7 +36,7 @@
       "theme": "light",
       "width": 1440,
       "height": 1000,
-      "bytes": 206202
+      "bytes": 221827
     },
     {
       "file": "04-decision-light.png",
@@ -44,7 +44,7 @@
       "theme": "light",
       "width": 1440,
       "height": 1000,
-      "bytes": 222726
+      "bytes": 224191
     },
     {
       "file": "05-memory-light.png",
@@ -52,7 +52,7 @@
       "theme": "light",
       "width": 1440,
       "height": 1000,
-      "bytes": 183888
+      "bytes": 183830
     },
     {
       "file": "06-reports-light.png",
@@ -60,7 +60,7 @@
       "theme": "light",
       "width": 1440,
       "height": 1000,
-      "bytes": 225357
+      "bytes": 225534
     },
     {
       "file": "07-today-dark.png",
@@ -68,7 +68,7 @@
       "theme": "dark",
       "width": 1440,
       "height": 1000,
-      "bytes": 184820
+      "bytes": 184724
     },
     {
       "file": "08-portfolio-dark.png",
@@ -76,7 +76,7 @@
       "theme": "dark",
       "width": 1440,
       "height": 1000,
-      "bytes": 166289
+      "bytes": 166515
     },
     {
       "file": "09-research-dark.png",
@@ -84,7 +84,7 @@
       "theme": "dark",
       "width": 1440,
       "height": 1000,
-      "bytes": 187996
+      "bytes": 194450
     },
     {
       "file": "10-decision-dark.png",
@@ -92,7 +92,7 @@
       "theme": "dark",
       "width": 1440,
       "height": 1000,
-      "bytes": 202711
+      "bytes": 202414
     },
     {
       "file": "11-memory-dark.png",
@@ -100,7 +100,7 @@
       "theme": "dark",
       "width": 1440,
       "height": 1000,
-      "bytes": 164947
+      "bytes": 165108
     },
     {
       "file": "12-reports-dark.png",
@@ -108,7 +108,7 @@
       "theme": "dark",
       "width": 1440,
       "height": 1000,
-      "bytes": 189553
+      "bytes": 189263
     },
     {
       "file": "13-mobile-decision-confirm.png",
@@ -116,7 +116,7 @@
       "theme": "light",
       "width": 390,
       "height": 2368,
-      "bytes": 76425
+      "bytes": 76431
     }
   ]
 }

@@ -1078,6 +1078,13 @@ def build_advisor_shell(
                                     "</p></div>"
                                 )
                             else:
+                                gr.HTML(
+                                    _page_head(
+                                        "研究",
+                                        "从行情、筛选、因子到策略与回测；研究结论在这里形成，进入决策前补齐证据与反证。",
+                                        "分析",
+                                    )
+                                )
                                 research_banner = research_builder()
                         columns[workspace.id] = column
 

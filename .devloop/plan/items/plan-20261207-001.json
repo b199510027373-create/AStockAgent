@@ -1,9 +1,9 @@
 {
-  "status": "done",
+  "status": "doing",
   "priority": "P1",
   "milestone": "ms-advisor",
   "owner": "human",
-  "progress": 100,
+  "progress": 35,
   "id": "plan-20261207-001",
   "title": "Advisor Shell 与专业私密设计系统",
   "description": "实现 ADR-019 的 advisor shell 与 ADR-020 的视觉 token：顶栏 Context Bar、左栏 Context Tree、右栏 Evidence Rail、底部 Artifact Tray、全局命令面板；建立米白/深墨/低饱和金的 Light/Dark 主题与字体/间距/组件基线。旧 13 Tab 路由保留重定向，不一次性删除。",
@@ -12,9 +12,9 @@
   "estimateH": 24,
   "acceptance": [
     "6 个工作区壳与 Context Bar 可切换，旧路由保留兼容",
-    "Light/Dark token 全部落到主题文件，无硬编码蓝白",
+    "Light/Dark token 全部落到主题文件，无硬编码蓝白；Bento 12 列、玻璃卡、粘性顶栏/侧栏落地",
     "Command Palette 可跳转对象/工作区/最近决策",
-    "截图走查通过：暖米白/深墨/金色，不像旧蓝白工具"
+    "截图走查通过：暖米白/深墨/金色、紧凑字阶、Bento 卡片，不像旧蓝白工具"
   ],
   "tags": [
     "advisor",
@@ -44,5 +44,5 @@
     ]
   },
   "createdAt": "2026-12-07T17:02:23.000Z",
-  "updatedAt": "2026-12-10T10:32:59.056Z"
+  "updatedAt": "2026-12-10T15:54:06.566Z"
 }
