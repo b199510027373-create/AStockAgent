@@ -21,6 +21,7 @@ from astock.advisor.shell import (
     WORKSPACE_IDS,
     WORKSPACES,
     ContextState,
+    advisor_js,
     build_command_catalog,
     context_bar_fields,
     evidence_items,
@@ -135,6 +136,7 @@ def test_context_bar_shows_object_window_and_data_as_of():
     fields = {label: value for label, value, _ in context_bar_fields(state)}
     assert fields["对象"] == "组合 · 我的证券组合"
     assert "时间窗" not in fields
+    assert "模式" not in fields
     assert fields["数据时点"] == "2026-12-08 15:00"
     assert fields["视图时点"] == "2026-12-09 09:30"
 
@@ -142,6 +144,7 @@ def test_context_bar_shows_object_window_and_data_as_of():
     assert 'data-workspace="today"' in html
     assert "2026-12-08 15:00" in html
     assert "ad-bar-meta" in html
+    assert "模式" not in html
 
 
 def test_switching_workspace_resets_mode_to_workspace_default():
@@ -203,6 +206,131 @@ def test_evidence_rail_lists_source_caliber_and_counter_evidence():
     html = render_evidence_html("decision")
     assert "Tushare" in html
     assert "证据栏" in html
+    # 页边证据是账目，不是待办卡：不出现“待接入”这类实现语言/徽标。
+    assert "待接入" not in html
+
+
+# ---------------------------------------------------------------------------
+# Folio 2.0 视觉规则（design._FOLIO_CSS 是唯一事实源）
+# ---------------------------------------------------------------------------
+
+
+def test_folio_metrics_are_ledger_rows_not_cards():
+    html = workspace_html("today")
+    assert 'class="ad-kpi-row"' in html
+    assert 'ad-card ad-metric' not in html
+    assert "ad-kpi-value" in html
+
+
+def test_folio_css_has_no_uppercase_decorative_labels():
+    css = design._FOLIO_CSS
+    # 中文标签不做全大写/宽字距装饰；允许显式 text-transform: none。
+    assert "text-transform: uppercase" not in css
+    assert ".ad-kpi-label" in css
+
+
+def test_folio_numbers_use_mono_and_rail_is_stacked_ledger():
+    css = design._FOLIO_CSS
+    kpi = css.split(".ad-kpi-value {", 1)[1].split("}", 1)[0]
+    assert "var(--ad-font-mono)" in kpi
+    assert "tabular-nums" in kpi
+    rail = css.split("#advisor-shell .ad-rail .ad-bar-field {", 1)[1].split("}", 1)[0]
+    assert "border-radius: 0 !important" in rail
+    assert "background: transparent !important" in rail
+
+
+def test_folio_forces_canvas_background_for_dark_theme():
+    """Gradio 主题写死 light body 背景；.dark 下必须由壳层 token 接管。"""
+    css = design._FOLIO_CSS
+    assert "body:has(#advisor-shell)" in css
+    assert "background: var(--ad-bg-canvas) !important" in css
+
+
+def test_folio_legacy_topbar_tabs_are_offscreen():
+    """一级导航只在左栏案卷目录；旧顶栏 Radio 保留语义但必须移出视口。"""
+    css = design._FOLIO_CSS
+    block = css.split("#ad-workspaces, #ad-modes {", 1)[1].split("}", 1)[0]
+    assert "position: absolute !important" in block
+    assert "left: -10000px !important" in block
+    assert "opacity: 0 !important" in block
+
+
+def test_folio_research_landing_drawer_is_not_a_white_card():
+    """研究 landing 的标的抽屉并回纸面：无独立底色/圆角/外框。"""
+    css = design._FOLIO_CSS
+    block = css.split("#research-landing .ad-instrument-drawer,", 1)[1].split("}", 1)[0]
+    assert "border: 0 !important" in block
+    assert "border-radius: 0 !important" in block
+    assert "background: transparent !important" in block
+    assert "box-shadow: none !important" in block
+
+
+def test_folio_research_capability_wall_is_a_single_index():
+    """研究区只保留一条能力索引：抽屉里的 13 项 action 墙不再重复渲染。"""
+    css = design._FOLIO_CSS
+    assert "#research-landing .ad-drawer-actions { display: none !important; }" in css
+    nav = css.split(".ad-research-nav {", 1)[1].split("}", 1)[0]
+    assert "grid-template-columns: repeat(2, minmax(0, 1fr))" in nav
+
+
+def test_folio_tables_are_fixed_and_never_overlap():
+    """组合/记忆的 8–9 列表格在小宽度下不得让区间串到下一列。"""
+    css = design._FOLIO_CSS
+    table = css.split("#advisor-shell table {", 1)[1].split("}", 1)[0]
+    assert "table-layout: fixed !important" in table
+    cell = css.split("#advisor-shell .ad-workspace-md td,", 1)[1].split("}", 1)[0]
+    assert "white-space: normal !important" in cell
+    assert "overflow-wrap: anywhere !important" in cell
+
+
+def test_folio_mobile_confirmation_flow_does_not_widen_viewport():
+    """390px 下 CodeMirror/Row 不允许把整页撑宽，确认区只在壳内滚动。"""
+    css = design._FOLIO_CSS
+    mobile = css.rsplit("@media (max-width: 760px)", 1)[1]
+    assert "#advisor-shell { overflow-x: hidden !important; }" in mobile
+    assert "#advisor-shell .cm-scroller { overflow-x: auto !important; }" in mobile
+    assert "flex-wrap: wrap !important" in mobile
+
+
+def test_decision_focus_keeps_page_title_in_view():
+    """Brief focus 不能让画布跳到输入框，切工作区后页题必须留在视口。"""
+    js = advisor_js()
+    assert "#ad-decision-brief, #ad-decision-confirmed-by" in js
+    assert "canvas.scrollTop = top" in js
+
+
+def test_workspace_numbers_are_tagged_for_ledger_alignment():
+    """纯数字单元格右对齐/等宽/不拆行；中文与日期保持自然换行。"""
+    js = advisor_js()
+    assert "const markNumbers" in js
+    assert "td.classList.add('ad-num')" in js
+    css = design._FOLIO_CSS
+    num = css.split("#advisor-shell td.ad-num, #advisor-shell th.ad-num {", 1)[1].split("}", 1)[0]
+    assert "text-align: right !important" in num
+    assert "white-space: nowrap !important" in num
+
+
+def test_folio_heading_hierarchy_is_not_flat():
+    css = design._FOLIO_CSS
+    assert ".ad-workspace-md h2 { font-size: 19px !important; }" in css
+
+
+def test_folio_kpi_values_never_truncate_at_narrow_widths():
+    css = design._FOLIO_CSS
+    kpi = css.split(".ad-kpi-value {", 1)[1].split("}", 1)[0]
+    assert "white-space: normal" in kpi
+    assert "overflow: visible" in kpi
+    assert "text-overflow: clip" in kpi
+    assert "@media (max-width: 1280px)" in css
+    assert "@media (max-width: 1100px)" in css
+
+
+def test_folio_has_one_entrance_motion_and_respects_reduced_motion():
+    css = design._FOLIO_CSS
+    assert "@keyframes ad-page-enter" in css
+    assert "@media (prefers-reduced-motion: reduce)" in css
+    reduced = css.split("@media (prefers-reduced-motion: reduce)", 1)[1]
+    assert "animation: none !important" in reduced
 
 
 def test_artifact_tray_has_five_groups():

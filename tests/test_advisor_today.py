@@ -709,8 +709,8 @@ def test_shell_renders_workspace_markdown_and_falls_back_to_static_html() -> Non
         for component in fallback.get_config_file()["components"]
         if component.get("type") == "html"
     )
-    assert "待组合数据接入" in values
-    assert "待持仓数据接入" in values
+    assert "导入账本后自动计算" in values
+    assert "导入持仓后，集中度" in values
 
 
 def test_app_wires_computed_workspaces_into_shell(monkeypatch: pytest.MonkeyPatch) -> None:

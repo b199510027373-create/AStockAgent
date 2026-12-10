@@ -1,9 +1,9 @@
 {
-  "status": "doing",
+  "status": "in_review",
   "priority": "P1",
   "milestone": "ms-advisor",
   "owner": "human",
-  "progress": 35,
+  "progress": 90,
   "id": "plan-20261207-001",
   "title": "Advisor Shell 与专业私密设计系统",
   "description": "实现 ADR-019 的 advisor shell 与 ADR-020 的 Folio 视觉系统（2026-12-11 推翻顶栏 Tab+玻璃卡方向）：左侧案卷目录、中间连续文档、右侧页边证据、底部作品抽屉；Noto Serif/宋体标题 + sans 数据；暖米白/深墨/金 token 不变；旧路由保留但入口收进左栏。完成 13 张 demo 截图走查。",
@@ -41,9 +41,14 @@
       "astock/advisor/design.py",
       "astock/ui.py",
       "app.py",
-      "tests/test_advisor_shell.py"
-    ]
+      "tests/test_advisor_shell.py",
+      "tests/test_advisor_demo.py",
+      "tests/test_advisor_today.py",
+      "docs/advisor-demo/"
+    ],
+    "test": "pytest tests/test_advisor_shell.py tests/test_advisor_today.py tests/test_advisor_research.py -q -> 147 passed; ADVISOR_DEMO_CAPTURE=1 pytest tests/test_advisor_demo.py -m ui -q -> 1 passed (13 PNG, manifest layout_checks 1440/1280/1024 ok); pytest tests -q -m 'not png and not ui' -> 1625 passed, 3 skipped; ruff clean; mypy clean (59 files)"
   },
   "createdAt": "2026-12-07T17:02:23.000Z",
-  "updatedAt": "2026-12-10T16:40:33.071Z"
+  "updatedAt": "2026-12-10T19:48:43.085Z",
+  "devSessionId": "session-d39ba59c-d3c7-4b76-b87d-9311cf4bd1e1"
 }
