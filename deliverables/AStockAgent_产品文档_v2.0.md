@@ -1,6 +1,6 @@
-# AStockAgent 私人证券研究台 · 产品文档 v2.0
+# AStockAgent 私人证券研究台 · 产品文档 v2.1
 
-> 文档版本：v2.0 · 2026-12-10 · 适用对象：产品/技术评审、面试讲解、真实用户试用
+> 文档版本：v2.1 · 2026-12-10 · 适用对象：产品/技术评审、面试讲解、真实用户试用
 > 事实源：`deliverables/product_facts_20261210_20d.json`（近 20 个实盘交易日窗口）+ `docs/advisor-demo/manifest.json`（示例家族 demo）
 > 一句话：这是一个**不替你下单**的私人研究台，把「今天该看什么 → 为什么 → 证据是什么 → 决定了什么 → 事后怎么复盘」串成一条可追溯的链路。
 
@@ -303,13 +303,29 @@ $env:ADVISOR_DEMO_CAPTURE='1'
 | 阶段 | 内容 | 状态 |
 | --- | --- | --- |
 | 已完成 | Advisor Shell 六工作区、决策 Brief/写账本、demo 家族与截图、20 日窗口统计 | 2026-12 |
-| 本阶段 | 产品文档 v2.0、面试教学材料、真实截图与复现步骤 | 2026-12-10 |
+| 本阶段 | 产品文档 v2.1、面试教学材料、真实截图与复现步骤 | 2026-12-10 |
 | 下一步 | 真实账本接入（BOOK/IPS/POLICY 配置向导）、T+5/T+20 样本累积、UI polish 5 条 | 待排期 |
 | 之后 | 数据健康夜间任务、PIT/统计扩展、报告导出 PDF | 计划中 |
 
 ---
 
-## 附录 A. 真实截图索引
+## 附录 A. 真实界面（全幅截图）
+
+以下六张为 1440 宽的真实界面整页截图（按内容切成首屏段），不是示意图：
+
+![今日](../docs/advisor-demo/01-today-light.png)
+
+![组合](../docs/advisor-demo/02-portfolio-light.png)
+
+![研究](../docs/advisor-demo/03-research-light.png)
+
+![决策](../docs/advisor-demo/04-decision-light.png)
+
+![记忆](../docs/advisor-demo/05-memory-light.png)
+
+![报告](../docs/advisor-demo/06-reports-light.png)
+
+## 附录 B. 截图索引
 
 | # | 文件 | 内容 |
 | --- | --- | --- |
@@ -321,7 +337,7 @@ $env:ADVISOR_DEMO_CAPTURE='1'
 | 6 | `docs/advisor-demo/06-reports-light.png` | 报告：复用同一份 briefing/portfolio/memory |
 | 7 | `docs/advisor-demo/13-mobile-decision-confirm.png` | 移动端确认流（390×844） |
 
-## 附录 B. 口径与版本
+## 附录 C. 口径与版本
 
 - 综合分 = 0.65×技术 + 0.35×事件；技术分 = 0.45×绝对规则 + 0.55×候选池排名分位；
 - 批次：一次生成写一条 `runs`（`run_id`、`data_as_of`、`tradable_from`、`generated_at`、`source`、`diagnostics`），条目写 `items`，证据写 `evidence`；
@@ -335,5 +351,6 @@ $env:ADVISOR_DEMO_CAPTURE='1'
 | --- | --- | --- |
 | v1.5 | 2026-12-08 | 13-Tab 版产品说明，保留最新交易日案例 |
 | v2.0 | 2026-12-10 | 重构为「私人证券研究台」：六工作区、四模式、示例家族链路、近 20 个交易日实测、架构/取舍/边界 |
+| v2.1 | 2026-12-10 | 附录 A 增加六工作区全幅真实截图（1440 宽整页首屏） |
 
 > 免责声明：本项目仅用于技术学习与研究，所有输出均不构成投资建议。示例家族为虚构；历史数据不代表未来表现；alpha 未证明。
