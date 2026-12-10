@@ -1,5 +1,5 @@
 {
-  "status": "in_review",
+  "status": "done",
   "priority": "P2",
   "milestone": "ms-advisor",
   "owner": "human",
@@ -38,17 +38,19 @@
       "tests/test_advisor_reports.py"
     ],
     "branch": "feat/plan-20261207-006-reports-forecast-ledger",
-    "commit": "d5f276b",
+    "commit": "cbf2f6b",
+    "pr": "93",
     "test": [
-      "pytest tests/test_advisor_reports.py -q -m \"not png\" -> 21 passed, 2 deselected (d5f276b)",
-      "pytest tests/test_advisor_reports.py -q -m png -> 2 passed, 21 deselected (d5f276b)",
+      "pytest tests/test_advisor_reports.py -q -m \"not png\" -> 21 passed, 2 deselected (rebased on main 90286c9)",
+      "pytest tests/test_advisor_reports.py -q -m png -> 2 passed, 21 deselected",
       "pytest tests/test_advisor_decision.py -q -m \"not png\" -> 45 passed",
-      "pytest tests -q -m \"not png\" -> 1579 passed, 3 skipped, 8 deselected, 80 subtests passed (489s)",
+      "pytest tests -q -m \"not png\" -> 1603 passed, 3 skipped, 8 deselected, 80 subtests passed (482s, rebased main)",
       "mypy astock/advisor/reports.py tests/test_advisor_reports.py -> Success: no issues found in 2 source files",
-      "ruff check astock tests -> All checks passed"
+      "ruff check astock tests -> All checks passed",
+      "GitHub PR #93 CI: test pass (5m5s), png-export pass (1m9s)"
     ]
   },
   "createdAt": "2026-12-07T17:02:23.000Z",
-  "updatedAt": "2026-12-10T09:48:36.704Z",
+  "updatedAt": "2026-12-10T10:06:01.237Z",
   "devSessionId": "session-2875764d-bd4d-4c55-a0d9-7c430020818c"
 }
