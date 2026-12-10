@@ -726,6 +726,8 @@ def render_research_landing_html(
     drawer_html = render_instrument_drawer_html(drawer) if drawer else ""
     cards_html = "".join(card.render_html() for card in cards)
     cards_section = f'<section class="ad-research-cards">{cards_html}</section>' if cards_html else ""
+    # 抽屉已带一条同样的边界声明；再渲染 landing 页脚会出现相邻重复。
+    boundary = "" if drawer else f'<p class="ad-research-boundary">{_e(RESEARCH_ONLY_NOTICE)}</p>'
     return (
         '<section class="ad-research-landing">'
         '<header class="ad-research-landing-head">'
@@ -736,7 +738,7 @@ def render_research_landing_html(
         f"{drawer_html}"
         f"{render_research_nav_html()}"
         f"{cards_section}"
-        f'<p class="ad-research-boundary">{_e(RESEARCH_ONLY_NOTICE)}</p>'
+        f"{boundary}"
         "</section>"
     )
 
