@@ -1,0 +1,48 @@
+{
+  "id": "plan-20261210-004",
+  "title": "单用户私密版：服务器部署 + BYOK 会话隔离 + 密码门",
+  "description": "两步走第一步：单用户私密版。目标明天可用：密码门登录、无公开注册；设置页填写自己的 Tushare/DeepSeek key（BYOK），测试连接、会话隔离、日志脱敏；Docker + Caddy/Nginx 反代 + HTTPS（大陆域名需备案，未备案用香港/新加坡或 IP 降级）；数据盘放 v2 快照与缓存；手机/平板浏览器可访问核心页。不做多租户、注册、计费、公开 SaaS。",
+  "status": "todo",
+  "priority": "P0",
+  "milestone": "ms-saas",
+  "owner": "human",
+  "start": "2026-12-11",
+  "due": "2026-12-11",
+  "estimateH": 12,
+  "progress": 0,
+  "acceptance": [
+    "单用户密码门可登录；无公开注册入口",
+    "设置页可填 Tushare/DeepSeek key，测试连接、只存会话或加密存储、日志不回显",
+    "全局 token/client 改为会话级凭证，用户 A 的 key 不会被用户 B 的请求使用",
+    "Docker/Caddy 部署可在新服务器一键起；HTTPS 或明确的 IP+端口降级说明",
+    "手机/平板浏览器实测可打开核心页面；无需 GitHub 下载",
+    "招聘会/面试模式使用 demo 数据，不暴露真实持仓与真实 key"
+  ],
+  "tags": [
+    "single-user",
+    "deploy",
+    "byok",
+    "https",
+    "tomorrow"
+  ],
+  "deps": [
+    "plan-20261201-002"
+  ],
+  "links": {
+    "adr": [
+      "adr-0021"
+    ],
+    "files": [
+      "app.py",
+      "astock/config.py",
+      "astock/data.py",
+      "astock/llm.py",
+      "Dockerfile",
+      "deploy/Caddyfile",
+      "deploy/docker-compose.yml",
+      "docs/单用户部署与BYOK.md"
+    ]
+  },
+  "createdAt": "2026-12-10T10:40:13.876Z",
+  "updatedAt": "2026-12-10T10:41:02.609Z"
+}

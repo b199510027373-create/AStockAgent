@@ -170,10 +170,12 @@ def test_each_workspace_renders_a_page_head(workspace_id):
     assert get_workspace(workspace_id).title in html
 
 
-def test_research_workspace_explicitly_preserves_legacy_tabs():
+def test_research_workspace_states_product_boundary():
     html = workspace_html("research")
-    assert "旧 13 Tab" in html or "13 Tab" in html
-    assert "旧入口不会失效" in html
+    assert "从行情与筛选" in html
+    assert "证据与反证" in html
+    assert "旧 13 Tab" not in html
+    assert "旧入口不会失效" not in html
 
 
 def test_decision_workspace_always_offers_do_nothing_option():

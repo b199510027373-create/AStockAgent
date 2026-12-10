@@ -1,9 +1,9 @@
 {
-  "status": "todo",
+  "status": "in_review",
   "priority": "P2",
   "milestone": "ms-advisor",
   "owner": "human",
-  "progress": 0,
+  "progress": 95,
   "id": "plan-20261207-007",
   "title": "视觉可访问性 QA 与示例家族 Demo",
   "description": "对六个工作区做视觉与可访问性 QA：Light/Dark 全页面、字体回退、对比度、键盘、色盲、移动端确认流；制作“示例家族”端到端 demo（Today→Research→Decision→Memory→Report）与出版级截图/90 秒演示脚本，作为产品图文与面试材料素材。",
@@ -42,9 +42,26 @@
     ],
     "files": [
       "docs/advisor_demo.md",
-      "tests/test_advisor_demo.py"
+      "docs/advisor-demo/01-today-light.png",
+      "docs/advisor-demo/02-portfolio-light.png",
+      "docs/advisor-demo/03-research-light.png",
+      "docs/advisor-demo/04-decision-light.png",
+      "docs/advisor-demo/05-memory-light.png",
+      "docs/advisor-demo/06-reports-light.png",
+      "docs/advisor-demo/07-today-dark.png",
+      "docs/advisor-demo/08-portfolio-dark.png",
+      "docs/advisor-demo/09-research-dark.png"
+    ],
+    "branch": "feat/plan-20261207-007-advisor-demo-qa",
+    "test": [
+      "pytest tests/test_advisor_demo.py -q -m 'not ui' → 12 passed",
+      "ADVISOR_DEMO_CAPTURE=1 pytest tests/test_advisor_demo.py -q -m ui --timeout=600 → 1 passed in 31.46s；产出 13 张 PNG + manifest.json",
+      "pytest tests/test_advisor_demo.py tests/test_advisor_shell.py tests/test_advisor_dom.py tests/test_advisor_today.py tests/test_advisor_decision.py tests/test_advisor_reports.py tests/test_advisor_research.py tests/test_advisor_model.py -q -m 'not ui' → 250 passed, 5 deselected in 38.04s",
+      "mypy tests/test_advisor_demo.py --config-file mypy.ini → Success: no issues found",
+      "ruff check tests/test_advisor_demo.py → All checks passed"
     ]
   },
   "createdAt": "2026-12-07T17:02:23.000Z",
-  "updatedAt": "2026-12-07T17:02:23.000Z"
+  "updatedAt": "2026-12-10T10:56:13.914Z",
+  "devSessionId": "session-ad6b601f-dd1c-4aef-ab94-565f3241a3f9"
 }

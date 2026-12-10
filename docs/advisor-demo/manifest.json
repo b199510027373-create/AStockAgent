@@ -1,7 +1,7 @@
 {
   "family": "示例家族（虚构）",
   "data_as_of": "2026-12-04",
-  "generated_at": "2026-12-10T12:33:28.092334+00:00",
+  "generated_at": "2026-12-10T14:27:09.009392+00:00",
   "generator": "tests/test_advisor_demo.py::capture_demo_screenshots",
   "viewports": {
     "desktop": {
@@ -13,156 +13,110 @@
       "height": 844
     }
   },
-  "keyboard": {
-    "positive_tabindex": [],
-    "confirm_reachable": true,
-    "steps": 19,
-    "focused": {
-      "tag": "BUTTON",
-      "id": "ad-decision-confirm",
-      "confirm": true,
-      "text": "确认并写入 Ledger",
-      "outline": "solid 3px",
-      "tabindex": null
-    }
-  },
-  "memory": {
-    "record_id": "dec-demo-20261210",
-    "light_contains": true,
-    "dark_contains": true,
-    "light_chars": 499,
-    "dark_chars": 499
-  },
   "screenshots": [
     {
       "file": "01-today-light.png",
       "workspace": "today",
       "theme": "light",
       "width": 1440,
-      "height": 2402,
-      "bytes": 342609,
-      "full_page": true,
-      "view_time": "2026-12-10 18:30"
+      "height": 2499,
+      "bytes": 339931
     },
     {
       "file": "02-portfolio-light.png",
       "workspace": "portfolio",
       "theme": "light",
       "width": 1440,
-      "height": 4639,
-      "bytes": 727045,
-      "full_page": true,
-      "view_time": "2026-12-10 20:33"
+      "height": 5580,
+      "bytes": 775837
     },
     {
       "file": "03-research-light.png",
       "workspace": "research",
       "theme": "light",
       "width": 1440,
-      "height": 2384,
-      "bytes": 284586,
-      "full_page": true,
-      "view_time": "2026-12-10 20:33"
+      "height": 2379,
+      "bytes": 248489
     },
     {
       "file": "04-decision-light.png",
       "workspace": "decision",
       "theme": "light",
       "width": 1440,
-      "height": 1445,
-      "bytes": 177311,
-      "full_page": true,
-      "view_time": "2026-12-10 20:33"
+      "height": 1511,
+      "bytes": 176312
     },
     {
       "file": "05-memory-light.png",
       "workspace": "memory",
       "theme": "light",
       "width": 1440,
-      "height": 1586,
-      "bytes": 183200,
-      "full_page": true,
-      "view_time": "2026-12-10 20:33"
+      "height": 1625,
+      "bytes": 181528
     },
     {
       "file": "06-reports-light.png",
       "workspace": "reports",
       "theme": "light",
       "width": 1440,
-      "height": 3272,
-      "bytes": 500797,
-      "full_page": true,
-      "view_time": "2026-12-10 20:33"
+      "height": 3725,
+      "bytes": 507762
     },
     {
       "file": "07-today-dark.png",
       "workspace": "today",
       "theme": "dark",
       "width": 1440,
-      "height": 2402,
-      "bytes": 390980,
-      "full_page": true,
-      "view_time": "2026-12-10 18:30"
+      "height": 2499,
+      "bytes": 388669
     },
     {
       "file": "08-portfolio-dark.png",
       "workspace": "portfolio",
       "theme": "dark",
       "width": 1440,
-      "height": 4639,
-      "bytes": 852208,
-      "full_page": true,
-      "view_time": "2026-12-10 20:33"
+      "height": 5580,
+      "bytes": 909660
     },
     {
       "file": "09-research-dark.png",
       "workspace": "research",
       "theme": "dark",
       "width": 1440,
-      "height": 2384,
-      "bytes": 298862,
-      "full_page": true,
-      "view_time": "2026-12-10 20:33"
+      "height": 2379,
+      "bytes": 256215
     },
     {
       "file": "10-decision-dark.png",
       "workspace": "decision",
       "theme": "dark",
       "width": 1440,
-      "height": 1445,
-      "bytes": 186283,
-      "full_page": true,
-      "view_time": "2026-12-10 20:33"
+      "height": 1510,
+      "bytes": 187276
     },
     {
       "file": "11-memory-dark.png",
       "workspace": "memory",
       "theme": "dark",
       "width": 1440,
-      "height": 1586,
-      "bytes": 196000,
-      "full_page": true,
-      "view_time": "2026-12-10 20:33"
+      "height": 1513,
+      "bytes": 173038
     },
     {
       "file": "12-reports-dark.png",
       "workspace": "reports",
       "theme": "dark",
       "width": 1440,
-      "height": 3272,
-      "bytes": 564609,
-      "full_page": true,
-      "view_time": "2026-12-10 20:33"
+      "height": 3725,
+      "bytes": 574274
     },
     {
       "file": "13-mobile-decision-confirm.png",
       "workspace": "decision",
       "theme": "light",
       "width": 390,
-      "height": 844,
-      "bytes": 50034,
-      "full_page": false,
-      "view_time": "2026-12-10 20:33"
+      "height": 3395,
+      "bytes": 185290
     }
   ]
 }

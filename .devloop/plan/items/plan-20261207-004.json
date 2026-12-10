@@ -1,9 +1,9 @@
 {
-  "status": "todo",
+  "status": "done",
   "priority": "P1",
   "milestone": "ms-advisor",
   "owner": "human",
-  "progress": 0,
+  "progress": 100,
   "id": "plan-20261207-004",
   "title": "Research 工作区：13 Tab 能力收拢",
   "description": "把原有单股、多周期 K、选股、因子 IC、参数优化/WF、策略实验室、回测、每日推荐、跟踪、简报、AI 对话统一收进 Research 工作区；用 Instrument Drawer/research card 承载，旧 13 Tab 路由重定向，不删除底层能力。Research 只做研究，不直接下结论到 Decision。",
@@ -39,5 +39,5 @@
     ]
   },
   "createdAt": "2026-12-07T17:02:23.000Z",
-  "updatedAt": "2026-12-07T17:02:23.000Z"
+  "updatedAt": "2026-12-10T10:33:07.791Z"
 }

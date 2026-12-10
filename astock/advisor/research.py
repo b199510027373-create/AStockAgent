@@ -427,7 +427,7 @@ class InstrumentDrawer:
 
     @property
     def title(self) -> str:
-        return f"{self.name} {self.code}".strip()
+        return f"{self.name.strip() or '标的'} {self.code}".strip()
 
     @property
     def has_data(self) -> bool:
@@ -547,7 +547,6 @@ def render_instrument_drawer_html(drawer: InstrumentDrawer) -> str:
         f'data-instrument-name="{_e(drawer.name)}">'
         '<header class="ad-drawer-head">'
         f'<span class="ad-drawer-title">{_e(drawer.title)}</span>'
-        f'<span class="ad-drawer-code">{_e(drawer.code)}</span>'
         "</header>"
         f'<p class="ad-drawer-meta">数据时点 {_e(data_label)} · '
         f"{len(entries)} 个研究入口</p>"
@@ -720,9 +719,9 @@ def render_research_landing_html(
     *,
     drawer: InstrumentDrawer | None = None,
     cards: Iterable[ResearchCard] = (),
-    title: str = "Research 工作区",
+    title: str = "研究入口",
 ) -> str:
-    """研究区首屏：标的抽屉 + 13 能力导航 + 研究卡片。"""
+    """研究区首屏：标的抽屉 + 能力导航 + 研究卡片。"""
     drawer_html = render_instrument_drawer_html(drawer) if drawer else ""
     cards_html = "".join(card.render_html() for card in cards)
     cards_section = f'<section class="ad-research-cards">{cards_html}</section>' if cards_html else ""
@@ -730,11 +729,6 @@ def render_research_landing_html(
     boundary = "" if drawer else f'<p class="ad-research-boundary">{_e(RESEARCH_ONLY_NOTICE)}</p>'
     return (
         '<section class="ad-research-landing">'
-        '<header class="ad-research-landing-head">'
-        '<p class="ad-kicker">Research</p>'
-        f"<h2>{_e(title)}</h2>"
-        "<p>13 项研究能力统一入口；研究结论只停留在研究区。</p>"
-        "</header>"
         f"{drawer_html}"
         f"{render_research_nav_html()}"
         f"{cards_section}"
@@ -757,7 +751,7 @@ class RouteDecision:
     @property
     def workspace_title(self) -> str:
         if self.workspace == LEGACY_WORKSPACE:
-            return "旧版 Tab"
+            return "兼容视图"
         for workspace in WORKSPACES:
             if workspace.id == self.workspace:
                 return workspace.title

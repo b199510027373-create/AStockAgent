@@ -43,7 +43,7 @@ class Workspace:
 WORKSPACES: tuple[Workspace, ...] = (
     Workspace("today", "今日", "组合状态、目标差与今日待办", "观察", "今"),
     Workspace("portfolio", "组合", "配置、风险 X 光、归因与再平衡", "分析", "组"),
-    Workspace("research", "研究", "旧 13 Tab 全部研究能力", "分析", "研"),
+    Workspace("research", "研究", "行情、筛选、因子、策略与回测", "分析", "研"),
     Workspace("decision", "决策", "方案、反证、成本与确认", "决策", "决"),
     Workspace("memory", "记忆", "决策日志、结果复盘与经验", "复盘", "忆"),
     Workspace("reports", "报告", "季报/月报、事实清单与导出", "复盘", "报"),
@@ -56,10 +56,10 @@ WORKSPACE_BY_ID: dict[str, Workspace] = {ws.id: ws for ws in WORKSPACES}
 LEGACY_WORKSPACE = "legacy"
 _LEGACY_WORKSPACE = Workspace(
     LEGACY_WORKSPACE,
-    "旧版 Tab",
-    "回退模式：旧 13 Tab 原样入口",
+    "兼容视图",
+    "兼容模式：保留旧版入口",
     "分析",
-    "旧",
+    "兼",
 )
 
 MODES: tuple[str, ...] = ("观察", "分析", "决策", "复盘")
@@ -336,22 +336,20 @@ _PORTFOLIO_HTML = (
 )
 
 _RESEARCH_INTRO_HTML = (
-    _page_head("研究", "旧 13 Tab 的研究能力全部保留在此；研究不直接下结论。", "分析")
-    + _card(
-        "研究收拢说明",
-        '<p class="ad-card-note">单股、组合、简报、选股、自选、AI 对话、多周期、每日推荐、推荐跟踪、回测、'
-        "参数优化、因子 IC、策略实验室——全部原样保留在下方，旧入口不会失效。研究结论需带证据、反证、"
-        "数据时点、参数与代码版本，才能加入决策候选。</p>",
+    _page_head(
+        "研究",
+        "从行情与筛选，到因子、策略与回测；研究结论在这里形成，进入决策前补齐证据与反证。",
+        "分析",
     )
     + '<div class="ad-mt"></div>'
 )
 
 _LEGACY_HTML = (
-    _page_head("旧版 Tab", "回退模式：旧 13 Tab 原样保留，不经过 Research 重定向。", "分析")
+    _page_head("兼容视图", "兼容模式：保留旧版入口，不经过研究工作台。", "分析")
     + _card(
-        "旧版入口",
-        '<p class="ad-card-note">当前设置 <code>ASTOCK_LEGACY_REDIRECT=0</code>，旧入口直接进入此工作区；'
-        "13 个 Tab 的能力没有删除。移除该环境变量并重启即可回到 Research 统一入口。</p>",
+        "兼容模式",
+        '<p class="ad-card-note">当前为兼容模式，旧版入口完整保留；关闭兼容开关并重启后，'
+        "回到研究工作台。日常研究、决策与报告不受影响。</p>",
     )
     + '<div class="ad-mt"></div>'
 )
@@ -712,7 +710,7 @@ def build_command_catalog(
                 kind="object",
                 workspace=LEGACY_WORKSPACE if legacy_mode else "research",
                 target=code,
-                hint="在旧版 Tab 打开该对象" if legacy_mode else "在研究区打开该对象",
+                hint="在兼容视图打开该对象" if legacy_mode else "在研究工作台打开该对象",
                 keywords=(code, name),
             )
         )
@@ -812,7 +810,7 @@ def handle_command(
         )
     legacy = _legacy_command_route(text)
     if legacy is not None:
-        kind = "回退入口" if legacy.workspace == LEGACY_WORKSPACE else "旧入口"
+        kind = "兼容入口" if legacy.workspace == LEGACY_WORKSPACE else "旧入口"
         return legacy.workspace, None, (
             '<div class="ad-command-result"><div class="ad-command-hit">'
             f"<span>{_e(legacy.reason)}</span>"
@@ -871,10 +869,10 @@ class AdvisorShell:
 
 
 _TREE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("状态", ("today", "portfolio")),
-    ("研究工作台", ("research",)),
-    ("决策与记忆", ("decision", "memory")),
-    ("报告与复盘", ("reports",)),
+    ("资产", ("today", "portfolio")),
+    ("投研", ("research",)),
+    ("决策", ("decision", "memory")),
+    ("交付", ("reports",)),
 )
 
 
@@ -924,7 +922,7 @@ def build_advisor_shell(
                 context_html = gr.HTML(render_context_bar_html(base), elem_id="ad-context-meta")
             workspace_choices = [(ws.title, ws.id) for ws in WORKSPACES]
             if legacy_mode:
-                workspace_choices.append(("旧版 Tab", LEGACY_WORKSPACE))
+                workspace_choices.append(("兼容视图", LEGACY_WORKSPACE))
             workspace_switch = gr.Radio(
                 choices=workspace_choices,
                 value=base.workspace,
@@ -969,9 +967,9 @@ def build_advisor_shell(
                         )
                         tree_buttons.append((workspace.id, button))
                 if legacy_mode:
-                    gr.HTML('<div class="ad-group-title">回退</div>')
+                    gr.HTML('<div class="ad-group-title">兼容</div>')
                     legacy_button = gr.Button(
-                        "旧版 Tab",
+                        "兼容视图",
                         size="sm",
                         elem_classes=["ad-tree-link"],
                         elem_id=f"ad-tree-{LEGACY_WORKSPACE}",
@@ -1068,8 +1066,8 @@ def build_advisor_shell(
                             if legacy_mode:
                                 gr.HTML(
                                     '<div class="ad-card ad-mt"><p class="ad-card-note">'
-                                    "回退模式已开启：旧 13 Tab 挂在「旧版 Tab」工作区；"
-                                    "移除 <code>ASTOCK_LEGACY_REDIRECT=0</code> 并重启可回到 Research 统一入口。"
+                                    "兼容模式已开启：旧版入口保留在「兼容视图」；"
+                                    "关闭兼容开关并重启后，回到研究工作台。"
                                     "</p></div>"
                                 )
                             else:

@@ -1,9 +1,9 @@
 {
-  "status": "todo",
+  "status": "done",
   "priority": "P1",
   "milestone": "ms-advisor",
   "owner": "human",
-  "progress": 0,
+  "progress": 100,
   "id": "plan-20261207-002",
   "title": "高净值证券资产模型与 IPS",
   "description": "建立高净值证券资产模型：账户标签、多成员、多币种（仅证券资产）、持仓与现金流、目标与 IPS（风险能力/意愿/回撤/流动性/限制）、SAA/TAA 与再平衡规则。只做 Tushare 可估值的证券资产，不做私募/房产/保险/托管。为 Today/Portfolio/Decision 提供统一上下文。",
@@ -40,5 +40,5 @@
     ]
   },
   "createdAt": "2026-12-07T17:02:23.000Z",
-  "updatedAt": "2026-12-07T17:02:23.000Z"
+  "updatedAt": "2026-12-10T10:33:01.484Z"
 }

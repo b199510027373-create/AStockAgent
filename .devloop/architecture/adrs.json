@@ -25,6 +25,14 @@
         "file":  "adr/ADR-002-layered-architecture-contracts.md"
     },
     {
+        "id":  "adr-0021",
+        "title":  "单用户私密部署与 BYOK，多用户暂缓",
+        "status":  "accepted",
+        "date":  "2026-12-10",
+        "summary":  "单用户私密部署（密码门+BYOK 会话隔离）先行；多用户 SaaS 取消排期；单用户后接本地小模型接入、可靠性评测，训练/微调后置。",
+        "file":  "adr/adr-0021-byok.md"
+    },
+    {
         "id":  "ADR-003",
         "title":  "SQLite ledger 作为运行台账",
         "status":  "accepted",

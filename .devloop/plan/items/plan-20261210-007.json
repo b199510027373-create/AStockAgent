@@ -1,0 +1,41 @@
+{
+  "id": "plan-20261210-007",
+  "title": "本地小模型可靠性评测与默认切换门禁",
+  "description": "对本地小模型做可靠性门禁：用现有 Agent 评测集 + 30 条真实多步任务，比较 DeepSeek API 与本地 14B/32B 的工具选择、参数、引用、JSON、拒答和中文金融解释；输出白名单与失败类型。未过门禁前不得把本地模型设为默认，只能用于低风险摘要/单轮解释。",
+  "status": "todo",
+  "priority": "P1",
+  "milestone": "ms-saas",
+  "owner": "human",
+  "start": "2026-12-15",
+  "due": "2026-12-19",
+  "estimateH": 16,
+  "progress": 0,
+  "acceptance": [
+    "同一批 30 条任务对比 DeepSeek API 与本地模型：工具选择/参数/引用/JSON/拒答",
+    "给出可靠率、失败类型、可接管任务白名单；未达标任务必须回退 API",
+    "默认模型不切换；只有白名单低风险任务允许本地",
+    "评测结果写入交付文档，附模型/量化/显存/版本与原始样例"
+  ],
+  "tags": [
+    "local-llm",
+    "reliability",
+    "eval",
+    "gate",
+    "after-single-user"
+  ],
+  "deps": [
+    "plan-20261210-006"
+  ],
+  "links": {
+    "adr": [
+      "adr-0021"
+    ],
+    "files": [
+      "tests/test_agent_reliability.py",
+      "docs/本地模型可靠性评测.md"
+    ],
+    "module": []
+  },
+  "createdAt": "2026-12-10T10:54:15.007Z",
+  "updatedAt": "2026-12-10T10:54:15.007Z"
+}

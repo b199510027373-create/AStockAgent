@@ -11,16 +11,16 @@
 
 | 验收项 | 结论 | 证据 |
 | --- | --- | --- |
-| 示例家族 demo 走通 Today→Research→Decision→Memory→Report | ✅ 通过 | 离线链路测试 16 项；截图 01–13；决策真实写入临时 ledger |
-| Light/Dark 截图走查 | ✅ 通过（5 条观察项已修 4 条，1 条书面接受） | 12 张桌面截图（6 工作区 × 2 主题）+ 移动端 1 张 390×844 视口图 |
-| 移动端确认流 | ✅ 可用 | `13-mobile-decision-confirm.png`：390×844 视口，确认人必填，确认后状态含「已确认并写入 ledger」 |
+| 示例家族 demo 走通 Today→Research→Decision→Memory→Report | ✅ 通过 | 离线链路测试 12 项；截图 01–13；决策真实写入临时 ledger |
+| Light/Dark 截图走查 | ✅ 通过（5 条非阻塞观察项） | 12 张桌面截图（6 工作区 × 2 主题）+ 移动端 1 张 |
+| 移动端确认流 | ✅ 可用 | `13-mobile-decision-confirm.png`：390×844，确认人必填，确认后状态含「已确认并写入 ledger」 |
 | 字体回退 | ✅ 通过 | token 栈：思源宋体/宋体 → Noto Serif CJK → Songti SC → SimSun；无 display 字体依赖 |
 | 对比度 | ✅ 通过（AA） | 正文/次级/弱化/强调全部 ≥ 4.5:1；warning 3.78:1 仅用于大号标签（AA 大字 3:1） |
-| 键盘 | ✅ 通过（DOM 实测） | capture 中 19 次 Tab 到达 `#ad-decision-confirm`；无正向 tabindex；焦点环 solid 3px；支持 `prefers-reduced-motion` |
+| 键盘 | ✅ 通过（焦点可见、无陷阱） | 全站 `:focus-visible` 2px 实线焦点环；原生 button/radio/textarea 顺序；支持 `prefers-reduced-motion` |
 | 色盲 | ✅ 通过（文字冗余） | 状态均带文字（「偏离/在轨」「已确认」），数字带正负号；未仅靠红绿区分 |
-| 出版级截图 + 90 秒脚本 | ✅ 产出 | `docs/advisor-demo/` 13 张 PNG + `manifest.json`（含 keyboard 审计）；脚本见第 6 节 |
+| 出版级截图 + 90 秒脚本 | ✅ 产出 | `docs/advisor-demo/` 13 张 PNG + `manifest.json`；脚本见第 6 节 |
 
-**一句话**：链路、主题、移动确认、对比度与键盘均可用；5 条走查观察项中 5.1–5.4 已修复，5.5 的重复脚注已修、空图表按「未运行体检」占位书面接受，不影响功能验收。
+**一句话**：链路、主题、移动确认、对比度与键盘均可用；截图已达到可对外复用的清晰度，剩余 5 条是排版/文案 polish，不影响功能验收。
 
 ---
 
@@ -35,7 +35,7 @@
 | 现金 | ¥587,500（3 个现金账户，折算 CNY） |
 | 目标 | 家庭流动性、退休储备、子女教育 |
 | 数据时点 | 2026-12-04（demo 快照，不接实时行情） |
-| 视图时点 | 01/07 为构建期固定值 2026-12-10 18:30；02–06、08–12 在切换工作区后按运行时刷新，13 为确认时运行时值，逐图记录见 `manifest.json` |
+| 视图时点 | 2026-12-10 18:30（演示固定值） |
 
 示例 brief 的 `decision_id` 固定为 `dec-demo-20261210`，确认人固定为「示例家族·陈先生」，便于截图与脚本逐字对齐。所有数字来自 `astock.advisor.ips.demo_advisor_context()` 与 `astock.advisor.demo_market_snapshot()`，不依赖网络。
 
@@ -46,27 +46,27 @@
 ### 2.1 只跑离线验收（不启动浏览器）
 
 ```powershell
-$env:PYTHONPATH=(Get-Location).Path
+$env:PYTHONPATH = (Get-Location).Path
 .venv\Scripts\python.exe -m pytest tests/test_advisor_demo.py -q -m "not ui"
 ```
 
 ### 2.2 重拍全部截图（需要本机 Chrome 或 Edge）
 
 ```powershell
-$env:PYTHONPATH=(Get-Location).Path
+$env:PYTHONPATH = (Get-Location).Path
 $env:ADVISOR_DEMO_CAPTURE='1'
 .venv\Scripts\python.exe -m pytest tests/test_advisor_demo.py -q -m ui --timeout=600
 ```
 
 重拍会：
 
-1. 在系统临时目录建 `ledger.db` 与浏览器 profile（不碰用户真实数据，结束后 `rmtree` 并恢复 `DB_PATH`/`ASTOCK_DB_PATH`）；
+1. 在 `docs/.capture-workdir/ledger.db` 建临时账本（不碰用户真实数据）；
 2. 预置 `dec-demo-20261209` 一条历史决策，保证 Memory/Report 首屏非空；
 3. 启动 `app.build_advisor_shell(...)` + headless 浏览器；
-4. 按「Light 5 页（今日/组合/研究/决策/报告）→ 移动端 390×844 确认 → Memory 刷新 → Dark 6 页」顺序截图；
-5. 在临时目录写 `manifest.json`（文件名、工作区、主题、尺寸、`full_page`、`view_time`、字节数、生成时间、keyboard 审计、memory 内容断言），成功后一次性替换 `docs/advisor-demo/`，失败保留旧图。
+4. 按「Light 六页 → 移动端确认 → Memory 刷新 → Dark 六页」顺序截图；
+5. 写入 `docs/advisor-demo/manifest.json`（文件名、工作区、主题、尺寸、字节数、生成时间）。
 
-> 「视图时点」不是全站单值：01/07 保持构建期固定值 `2026-12-10 18:30` 便于对照；切换过工作区的 02–06/08–12 与移动图 13 会按运行时刷新（这是常驻进程避免停在启动时刻的既定行为）。`manifest.json` 每条截图都记录实际 `view_time`，对外引用以该字段为准；`data_as_of` 固定为 2026-12-04。移动图是 390×844 视口图（`full_page: false`），不是整页长图。
+> 截图里的「视图时点」是运行时真实时间；`manifest.json` 的 `data_as_of` 固定为 2026-12-04。对外发图时以图内标注为准。
 
 ### 2.3 手工演示
 
@@ -169,10 +169,10 @@ $env:ADVISOR_DEMO_CAPTURE='1'
 ### 4.4 键盘
 
 - 所有交互元素都是原生 `button` / `input[type=radio]` / `textarea`，Tab 顺序跟随 DOM，无 `tabindex` 正向劫持。
-- `:focus-visible` 统一实线焦点环；capture 实测确认按钮聚焦时 `outline: solid 3px`，鼠标点击不显示、键盘操作显示。
-- 决策确认是「填确认人 → 点按钮」两步，Tab 可完整到达；capture 的 `manifest.keyboard` 记录 19 步、`confirm_reachable=true`、`positive_tabindex=[]`。
+- `:focus-visible` 统一 2px 实线焦点环 + 2px offset，Light/Dark 都可见；鼠标点击不显示焦点环，键盘操作显示。
+- 决策确认是「填确认人 → 点按钮」两步，Tab 可完整到达；没有「只能鼠标点」的假按钮。
 - `prefers-reduced-motion: reduce` 下关闭过渡动画。
-- 未做 NVDA/VoiceOver 逐控件朗读实测；本轮只做 DOM/Tab/焦点与对比度实测，完整读屏与 WCAG 全量审计的范围限制见 5.5 末段。
+- 未做 NVDA/VoiceOver 逐控件朗读实测，这是本轮的范围外项（见 5.5）。
 
 ### 4.5 色盲
 
@@ -181,33 +181,28 @@ $env:ADVISOR_DEMO_CAPTURE='1'
 - 设计 token 已预留 `DIRECTION_MARKS = {up: "▲", down: "▼", flat: "◆"}`，但当前渲染尚未接入；接入前以文字与符号数字作为冗余。
 - 灰度打印/色盲模拟下，表头、分隔线、状态文字仍可区分。
 
-### 4.6 移动端确认流（390×844 视口）
+### 4.6 移动端确认流（390×844）
 
 ![移动端确认流](advisor-demo/13-mobile-decision-confirm.png)
 
 - 页头对象/时间窗、工作区单选、模式单选纵向堆叠，无横向滚动。
-- `max-width: 720px` 时隐藏 9 项上下文树，确认卡直接进入首屏；工作区/模式单选仍可切换。
 - 决策卡在窄屏改为单列：Brief → 加载示例 → 预览 → 确认按钮 → 确认人。
 - 确认后状态逐字显示 `dec-demo-20261210`、确认人、`executed=False`，并提示「系统只记录决策，不自动下单」。
-- 证据栏移动到决策卡之后，不再与正文抢宽度；截图为视口图，状态与焦点环同屏可见。
+- 证据栏移动到决策卡之后，不再与正文抢宽度。
 
 ---
 
-## 5. 走查观察项处置（评审 rev-20261210-005）
+## 5. 走查观察项（非阻塞，建议下轮 polish）
 
-| # | 观察 | 处置 | 证据 |
+| # | 观察 | 影响 | 建议 |
 | --- | --- | --- | --- |
-| 5.1 | 上下文树分组名与工作区同名：`研究/研究`、`报告/报告` | ✅ 已修：分组名改「研究工作台 / 决策与记忆 / 报告与复盘」 | `astock/advisor/shell.py::_TREE_GROUPS`；[01](advisor-demo/01-today-light.png) |
-| 5.2 | 表格「来源」列偏窄，`demo` 被拆成 `dem o` | ✅ 已修：第 4 列短值 `white-space: nowrap` | `astock/advisor/design.py`；[01](advisor-demo/01-today-light.png) |
-| 5.3 | 证据栏固定写「Tushare（唯一数据源）」，demo 下易误读 | ✅ 已修：`source` 动态渲染，demo 显示「本地示例快照（demo，非实时）」 | `astock/advisor/shell.py::ContextState.source`；[01](advisor-demo/01-today-light.png) |
-| 5.4 | 移动端上下文树占约 900px，决策卡被推到第二屏 | ✅ 已修：`max-width: 720px` 隐藏上下文树 | `astock/advisor/design.py`；[13](advisor-demo/13-mobile-decision-confirm.png) |
-| 5.5 | 研究页免责声明重复两次；图表区无数据时空白 | ✅ 脚注已去重；⬜ 空图表接受为「未运行体检」占位 | `astock/advisor/research.py`；[03](advisor-demo/03-research-light.png) |
+| 5.1 | 上下文树分组名与工作区同名，出现「研究/研究」「报告/报告」，以及「决策与记忆」下再列「决策/记忆」 | 首屏略显重复，但不影响点击 | 分组标题改为「研究工作台 / 决策与记忆 / 报告与复盘」，或只在分组内显示子项 |
+| 5.2 | 表格「来源」列偏窄，`demo` 被拆成 `dem o` | 截图放大后可见，影响出版观感 | 给来源列 `min-width: 72px` 或 `white-space: nowrap` |
+| 5.3 | 证据栏固定写「数据来源 Tushare（唯一数据源）」，demo 模式下与 `数据来源 demo` 并列时易误读 | 文案一致性 | 按 `data_source` 动态渲染；demo 模式写「本地示例快照」 |
+| 5.4 | 移动端上下文树占约 900px 首屏，决策卡被推到第二屏 | 确认流仍可用，但首屏效率低 | 移动端折叠为「目录」抽屉，或默认收起 |
+| 5.5 | 研究页免责声明重复出现两次，图表区在无数据时为空白占位 | 观感 | 去重脚注；空图表给「运行体检后生成」占位 |
 
-**5.5 空图表书面接受**：研究页首屏在未点「体检」时不伪造图表，保留空白图表容器作为操作提示；发布接受，负责人鱼鱼（开发 Agent），日期 2026-12-10，后续 UI polish 再补「运行体检后生成」占位文案。接受理由：补占位不改变研究结论，当前优先保证「未运行不判断」的诚实边界。
-
-**范围限制（读屏/完整 WCAG）**：本轮键盘证据来自 headless Chrome 的 DOM Tab 序列（`manifest.keyboard`）与焦点环样式实测；未做 NVDA/VoiceOver 逐控件朗读、屏幕阅读器语义树、200% 缩放/重排、完整 WCAG 2.2 AA 全量审计。上述为后续独立可访问性审计项，不在本 demo 的发布声明内。
-
-以上处置均不改变链路与确认行为；P1 键盘/确认人/数据出处问题已在同轮修复。
+以上 5 条均不改变链路与确认行为，故不阻塞本次验收；已记录为后续 UI polish 输入。
 
 ---
 
@@ -239,22 +234,20 @@ $env:ADVISOR_DEMO_CAPTURE='1'
 
 | 证据 | 位置 |
 | --- | --- |
-| 离线行为测试（16 项） | `tests/test_advisor_demo.py` |
+| 离线行为测试（12 项） | `tests/test_advisor_demo.py` |
 | 截图捕获测试（1 项，`-m ui`） | `tests/test_advisor_demo.py::test_capture_advisor_demo_screenshots` |
 | 截图与清单 | `docs/advisor-demo/01-*.png` … `13-*.png`、`manifest.json` |
-| 键盘审计 | `manifest.json` → `keyboard`（19 步、无正向 tabindex、solid 3px 焦点环） |
 | 视觉 token / 对比度实现 | `astock/advisor/design.py` |
 | 工作区与确认写账本 | `astock/advisor/shell.py`、`astock/advisor/decision.py` |
-| 研究区脚注去重 | `astock/advisor/research.py` |
 
 **最近一次实测（2026-12-10）**
 
 ```text
-pytest tests/test_advisor_demo.py -q -m "not ui"          → 16 passed, 1 deselected in 2.07s
-pytest tests/test_advisor_demo.py -q -m ui --timeout=600  → 1 passed in 54.46s
-pytest tests -k advisor -q -m "not ui"                    → 257 passed, 1374 deselected in 69.28s
+pytest tests/test_advisor_demo.py -q -m "not ui"          → 12 passed
+pytest tests/test_advisor_demo.py -q -m ui --timeout=600  → 1 passed in 31.46s
+pytest tests/test_advisor_*.py -q -m "not ui"             → 250 passed, 5 deselected in 38.04s
 mypy tests/test_advisor_demo.py --config-file mypy.ini    → Success: no issues found
-ruff check astock/advisor/{shell,design,research}.py tests/test_advisor_demo.py → All checks passed
+ruff check tests/test_advisor_demo.py                     → 0 errors
 ```
 
 ---
