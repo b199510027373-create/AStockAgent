@@ -39,7 +39,12 @@ from astock.advisor import (
     resolve_object_target,
 )
 from astock.advisor.design import rgba
-from astock.advisor.ips import AllocationPolicy, IpsBook, build_advisor_context
+from astock.advisor.ips import (  # noqa: E402
+    AllocationPolicy,
+    IpsBook,
+    build_advisor_context,
+    demo_advisor_context,
+)
 from astock.advisor.model import MarketSnapshot, Quote, SecuritiesBook
 from astock.advisor.portfolio import (
     MarketData,
@@ -724,8 +729,19 @@ def _advisor_workspace_markdown() -> dict[str, str]:
     """把 Today / Portfolio 的真实计算结果渲染进 Shell 工作区（ADR-019）。
 
     数据只来自 Tushare；没有配置账本时不展示任何示例数字，而是给出可执行的
-    接入说明，避免把虚构持仓当成用户资产。
+    接入说明，避免把虚构持仓当成用户资产。设置 ``ASTOCK_ADVISOR_DEMO=1``
+    时显式进入演示模式，用 ``demo_advisor_context()`` 的虚构家族数据。
     """
+
+    if os.getenv("ASTOCK_ADVISOR_DEMO", "").strip() == "1":
+        context = demo_advisor_context()
+        today = build_today(context)
+        portfolio = build_portfolio_review(context, allow_demo=True)
+        notice = "> **演示模式**：以下为示例家族虚构资产，不是真实账户，也不能作为投资建议。\n\n"
+        return {
+            "today": notice + today.to_markdown(),
+            "portfolio": notice + portfolio.to_markdown(),
+        }
 
     book_path = os.getenv("ASTOCK_ADVISOR_BOOK", "").strip()
     ips_path = os.getenv("ASTOCK_ADVISOR_IPS", "").strip()
