@@ -222,7 +222,6 @@ def context_bar_fields(state: ContextState) -> list[tuple[str, str, bool]]:
         ("对象", f"{state.obj_kind} · {state.obj}", False),
         ("数据时点", state.data_as_of, True),
         ("视图时点", state.view_time, True),
-        ("模式", state.mode, False),
     ]
 
 
@@ -256,11 +255,13 @@ def render_brand_html() -> str:
 
 
 def _metric(label: str, caption: str) -> str:
+    """Folio KPI 行：标签/数字/口径放在同一条 hairline 账目里，不是卡片。"""
     return (
-        '<div class="ad-card ad-metric">'
-        f'<div class="ad-metric-label">{_e(label)}</div>'
-        '<div class="ad-metric-value">—</div>'
-        f'<div class="ad-metric-caption">{_e(caption)}</div>'
+        '<div class="ad-kpi">'
+        f'<span class="ad-kpi-label">{_e(label)}</span>'
+        '<span class="ad-kpi-value">—</span>'
+        '<span class="ad-kpi-meta">口径</span>'
+        f'<span class="ad-kpi-note">{_e(caption)}</span>'
         "</div>"
     )
 
@@ -288,9 +289,9 @@ def _page_head(title: str, subtitle: str, tag: str) -> str:
 
 _TODAY_HTML = (
     _page_head("今日", "今天我的证券资产怎么样、目标差多少、风险在哪、今天要决策什么。", "观察")
-    + '<div class="ad-grid-3">'
+    + '<div class="ad-kpi-row">'
     + _metric("组合净值", "口径：Tushare 日线 · 前复权信号")
-    + _metric("今日盈亏", "含已实现与未实现，待组合数据接入")
+    + _metric("今日盈亏", "含已实现与未实现；导入账本后自动计算")
     + _metric("目标缺口", "对照 IPS 目标配置，非收益承诺")
     + "</div>"
     + '<div class="ad-grid-2 ad-mt">'
@@ -308,7 +309,7 @@ _TODAY_HTML = (
 
 _PORTFOLIO_HTML = (
     _page_head("组合", "配置、风险 X 光、压力测试、归因与再平衡。", "分析")
-    + '<div class="ad-grid-3">'
+    + '<div class="ad-kpi-row">'
     + _metric("证券市值", "仅证券资产：A 股/ETF/指数/公募基金")
     + _metric("最大回撤", "历史回撤，不代表未来")
     + _metric("跟踪误差", "相对 IPS 基准")
@@ -326,7 +327,7 @@ _PORTFOLIO_HTML = (
     + _card(
         "风险 X 光",
         '<ul class="ad-list">'
-        "<li>集中度、行业暴露、风格暴露待持仓数据接入。</li>"
+        "<li>导入持仓后，集中度、行业暴露、风格暴露会自动计算。</li>"
         "<li>压力测试只做情景假设，不预测市场。</li>"
         "<li>非证券资产（房产/私募/保险/信托）不在范围内。</li>"
         "</ul>",
@@ -596,7 +597,7 @@ def evidence_items(workspace_id: str, state: ContextState | None = None) -> list
     ]
     extra: dict[str, list[tuple[str, str, str]]] = {
         "today": [("反证", "尚未加载反证；无结论时不显示方向性措辞", "muted")],
-        "portfolio": [("风险", "集中度/行业/风格暴露待持仓接入", "muted")],
+        "portfolio": [("风险", "导入持仓后显示集中度与行业/风格暴露", "muted")],
         "research": [("证据要求", "证据/反证/参数/代码版本缺一不可", "muted")],
         "decision": [
             ("置信度", "—", "mono"),
@@ -611,11 +612,10 @@ def evidence_items(workspace_id: str, state: ContextState | None = None) -> list
 
 def _rail_item(label: str, value: str, tone: str) -> str:
     css = "ad-mono" if tone == "mono" else ""
-    tag = ' <span class="ad-tag">待接入</span>' if tone == "muted" else ""
     return (
         '<div class="ad-rail-item">'
         f'<div class="ad-rail-label">{_e(label)}</div>'
-        f'<div class="ad-rail-value {css}">{_e(value)}{tag}</div>'
+        f'<div class="ad-rail-value {css}">{_e(value)}</div>'
         "</div>"
     )
 
@@ -624,7 +624,7 @@ def render_evidence_html(workspace_id: str, state: ContextState | None = None) -
     items = "".join(_rail_item(label, value, tone) for label, value, tone in evidence_items(workspace_id, state))
     return (
         '<div class="ad-rail-title">证据栏</div>'
-        '<div class="ad-rail-label">来源、时间、口径、反证、置信度</div>'
+        '<div class="ad-rail-label">来源 · 时点 · 口径 · 反证</div>'
         f"{items}"
     )
 
@@ -1098,7 +1098,7 @@ def build_advisor_shell(
             with gr.Column(scale=2, min_width=220, elem_classes=["ad-rail"]):
                 evidence_html = gr.HTML(render_evidence_html(base.workspace, base), elem_id="ad-evidence")
 
-        with gr.Accordion("作品与引用 · Artifact Tray", open=False, elem_id="ad-artifact-tray"):
+        with gr.Accordion("作品与引用", open=False, elem_id="ad-artifact-tray"):
             artifact_html = gr.HTML(render_artifact_tray_html(), elem_id="ad-artifacts")
 
         gr.HTML(f'<div class="ad-disclaimer">{_e(DISCLAIMER)}</div>')
@@ -1237,6 +1237,28 @@ def advisor_js() -> str:
     return """
 <script>
 (() => {
+  // Gradio 的 100vh 容器会在应用 CSS 之后再注入自己的高度/overflow；静态 @media
+  // 在真实移动端会被它压住，导致确认区不可达。这里在 head 末尾补一张同规则的
+  // 移动端样式表，并等 load 后再补一次，保证容器链回到文档流。
+  const ensureMobileFlow = () => {
+    if (document.getElementById('ad-mobile-flow')) return;
+    const style = document.createElement('style');
+    style.id = 'ad-mobile-flow';
+    style.textContent = '@media (max-width: 760px) {'
+      + 'html body:has(#advisor-shell),'
+      + 'html body:has(#advisor-shell) .gradio-container,'
+      + 'html body:has(#advisor-shell) .gradio-container .main {'
+      + 'height: auto !important; min-height: 100vh !important;'
+      + 'overflow: visible !important; }'
+      + 'html body:has(#advisor-shell) #advisor-shell { min-height: 100vh !important; }'
+      + '}';
+    document.head.appendChild(style);
+  };
+  ensureMobileFlow();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', ensureMobileFlow, {once: true});
+  }
+  window.addEventListener('load', ensureMobileFlow, {once: true});
   let scheduled = false;
   const syncWorkspaces = () => {
     const box = document.querySelector('#ad-workspaces');
@@ -1361,8 +1383,10 @@ def advisor_js() -> str:
   const flattenChrome = () => {
     // Gradio 的 block/container 会在不同版本把白底挂在 topbar 的祖父层；
     // 逐层清掉，避免“顶部一张白纸”破坏 Folio 的连续纸面。
+    // 到 #advisor-shell 就停：壳层必须保留自己的 canvas token，否则 Dark 会
+    // 透到 Gradio 写死的 light body 背景上（2026-12-10 截图走查）。
     let node = document.querySelector('.ad-context-bar');
-    for (let i = 0; node && i < 24; i += 1) {
+    for (let i = 0; node && node.id !== 'advisor-shell' && i < 24; i += 1) {
       node.style.setProperty('background', 'transparent', 'important');
       node.style.setProperty('background-color', 'transparent', 'important');
       node.style.setProperty('box-shadow', 'none', 'important');
@@ -1371,7 +1395,7 @@ def advisor_js() -> str:
     }
     const topbar = document.querySelector('.ad-context-bar');
     if (topbar) {
-      topbar.style.setProperty('border-bottom', '1px solid rgba(71,63,50,.16)', 'important');
+      topbar.style.setProperty('border-bottom', '1px solid var(--ad-border-hairline)', 'important');
     }
     const landing = document.querySelector('#research-landing');
     if (landing) {
@@ -1381,6 +1405,16 @@ def advisor_js() -> str:
   };
   document.addEventListener('DOMContentLoaded', () => { syncWorkspaces(); syncTheme(); flattenChrome(); });
   window.addEventListener('load', () => { observeGradio(); syncWorkspaces(); syncTheme(); flattenChrome(); });
+  // 决策 Brief 是长表单：浏览器在 focus 时会把整张画布滚到输入框，
+  // 导致从其他工作区切进来时页题被顶出视口。focus 前后锁住画布滚动位置。
+  document.addEventListener('focusin', (event) => {
+    const target = event.target;
+    if (!target || !target.closest || !target.closest('#ad-decision-brief, #ad-decision-confirmed-by')) return;
+    const canvas = target.closest('.ad-canvas');
+    if (!canvas) return;
+    const top = canvas.scrollTop;
+    requestAnimationFrame(() => { canvas.scrollTop = top; });
+  });
 })();
 </script>
 <script>
@@ -1451,12 +1485,22 @@ def advisor_js() -> str:
     canvas.addEventListener('scroll', paint, { passive: true });
     paint();
   };
+  const markNumbers = () => {
+    // 账本里的纯数字右对齐、等宽、不拆行；中文/日期保持自然换行。
+    document.querySelectorAll('.ad-workspace-md tbody td').forEach((td) => {
+      if (td.classList.contains('ad-num')) return;
+      const text = (td.textContent || '').trim();
+      if (/^[¥￥+\\-−]?[\\d,.]+(%|万|亿)?$/.test(text)) td.classList.add('ad-num');
+      else if (/^\\d{4}-\\d{2}-\\d{2}$/.test(text)) td.classList.add('ad-date');
+    });
+  };
   const decorate = () => {
     if (queued) return;
     queued = true;
     requestAnimationFrame(() => {
       queued = false;
       document.querySelectorAll('.ad-workspace-md').forEach(wrapOne);
+      markNumbers();
       attachCanvas();
     });
   };

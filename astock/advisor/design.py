@@ -195,7 +195,9 @@ def css_variables(theme: str) -> str:
     if theme == "light":
         selector = ":root"
     elif theme == "dark":
-        selector = '.dark, [data-theme="dark"]'
+        # Gradio 6 把 .dark 挂在 <body>；:root:has(body.dark) 让 <html> 也拿到
+        # 深色 token，避免 overscroll/画布边缘露出浅色（2026-12-10 截图走查）。
+        selector = ':root:has(body.dark), .dark, [data-theme="dark"]'
     else:
         raise KeyError(f"未知主题：{theme}")
     lines = [f"{selector} {{"]
@@ -398,7 +400,7 @@ hr { border: 0; border-top: 1px solid var(--ad-border-hairline); }
 .ad-rail-item:last-child { border-bottom: 0; }
 .ad-rail-label { font-size: var(--ad-text-caption); color: var(--ad-text-muted); }
 .ad-rail-value { font-size: var(--ad-text-small); color: var(--ad-text-primary); }
-.ad-tag { display: inline-block; border: 1px solid var(--ad-border-hairline); border-radius: var(--ad-radius-pill); padding: 1px 8px; font-size: var(--ad-text-caption); color: var(--ad-text-secondary); }
+.ad-tag { display: inline-block; border: 1px solid var(--ad-border-hairline); border-radius: var(--ad-radius-pill); padding: 1px 8px; font-size: var(--ad-text-caption); color: var(--ad-text-secondary); white-space: nowrap; }
 .ad-tag-accent { border-color: var(--ad-accent); color: var(--ad-accent-strong); }
 .ad-tag-positive { border-color: var(--ad-positive); color: var(--ad-positive); }
 .ad-tag-negative { border-color: var(--ad-negative); color: var(--ad-negative); }
@@ -407,8 +409,24 @@ hr { border: 0; border-top: 1px solid var(--ad-border-hairline); }
 .ad-canvas { min-width: 0; }
 #advisor-shell .ad-workspace { display: none; }
 #advisor-shell .ad-workspace.ad-workspace-on { display: flex; }
-#advisor-shell [role="tablist"] { flex-wrap: wrap !important; overflow: visible !important; row-gap: 4px; }
-#advisor-shell [role="tab"] { color: var(--ad-text-secondary) !important; font-size: var(--ad-text-small) !important; }
+/* 旧 Tab 不再铺成墙：收成一行可横向滚动的工具索引，仍可点、仍保留全部挂载。 */
+#advisor-shell [role="tablist"] {
+  flex-wrap: nowrap !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  row-gap: 0 !important;
+  padding-bottom: 2px !important;
+  border-bottom: 1px solid var(--ad-border-hairline) !important;
+  scrollbar-width: thin;
+}
+#advisor-shell [role="tab"] {
+  flex: 0 0 auto !important;
+  color: var(--ad-text-secondary) !important;
+  font-size: 12px !important;
+  padding: 8px 10px !important;
+  border: 0 !important;
+  background: transparent !important;
+}
 #advisor-shell [role="tab"][aria-selected="true"] { color: var(--ad-accent-strong) !important; }
 #advisor-shell [role="tab"][aria-selected="true"]::after,
 #advisor-shell .tab-nav button[aria-selected="true"] { background: var(--ad-accent) !important; border-color: var(--ad-accent) !important; }
@@ -868,6 +886,14 @@ body:has(#advisor-shell) .gradio-container {
   box-shadow: var(--ad-shadow-soft);
 }
 .ad-disclaimer { flex: 0 0 auto; padding-top: 6px; margin-top: 2px; }
+#advisor-shell .ad-disclaimer {
+  flex: 0 0 auto !important;
+  margin: 0 !important;
+  padding: 4px 0 0 !important;
+  border-top: 0 !important;
+  font-size: 10.5px !important;
+  line-height: 1.5 !important;
+}
 
 @media (max-width: 1280px) {
   .ad-body { height: calc(100vh - 184px); gap: 12px; }
@@ -949,7 +975,13 @@ _FOLIO_CSS: Final[str] = """
 .ad-bar-meta { flex: 1 1 auto !important; gap: 20px !important; flex-wrap: wrap !important; }
 .ad-bar-field { padding-right: 18px; border-right: 1px solid var(--ad-border-hairline); }
 .ad-bar-field:last-child { border-right: 0; padding-right: 0; }
-.ad-bar-field .ad-kicker { font-size: 10px !important; letter-spacing: .14em !important; text-transform: uppercase; }
+/* 页眉小标用中文，不做全大写英文装饰（ADR-020 §2.2 / frontend-design）。 */
+.ad-bar-field .ad-kicker {
+  font-size: 11px !important;
+  letter-spacing: .02em !important;
+  text-transform: none !important;
+  color: var(--ad-text-muted) !important;
+}
 .ad-bar-value { font-size: 13px !important; font-family: var(--ad-font-sans) !important; }
 #ad-command-input { flex: 0 1 260px !important; min-width: 190px !important; margin-left: auto !important; }
 #ad-command-input input, #ad-command-input textarea {
@@ -972,7 +1004,8 @@ _FOLIO_CSS: Final[str] = """
   flex: 1 1 auto !important;
   grid-template-columns: 164px minmax(0, 1fr) 216px !important;
   gap: 0 !important;
-  height: calc(100vh - 104px) !important;
+  height: auto !important;
+  flex: 1 1 auto !important;
   min-height: 0 !important;
   border-top: 0 !important;
 }
@@ -997,28 +1030,39 @@ _FOLIO_CSS: Final[str] = """
   overflow-y: auto !important;
 }
 .ad-rail { padding: 18px 0 12px 18px !important; border-left: 1px solid var(--ad-border-hairline) !important; }
+/* 页边证据是一列账目，不是第二排小卡：无底色、无圆角，只用 hairline 分行。 */
 .ad-rail .ad-rail-item {
-  padding: 12px 14px !important;
-  margin: 0 0 8px !important;
-  border: 1px solid color-mix(in srgb, var(--ad-border-hairline) 72%, transparent) !important;
-  border-radius: 10px !important;
-  background: color-mix(in srgb, var(--ad-bg-elevated) 48%, transparent) !important;
+  padding: 12px 0 13px !important;
+  margin: 0 !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--ad-border-hairline) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
 }
-.ad-rail .ad-rail-item:last-child { border-bottom: 1px solid color-mix(in srgb, var(--ad-border-hairline) 72%, transparent) !important; }
+.ad-rail .ad-rail-item:last-child { border-bottom: 0 !important; }
 .ad-rail .ad-rail-value { line-height: 1.65 !important; }
 .ad-tree .ad-rail-title, .ad-rail .ad-rail-title {
   font-family: var(--ad-font-sans) !important;
-  font-size: 10px !important;
-  letter-spacing: .18em !important;
-  text-transform: uppercase;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  letter-spacing: .02em !important;
+  text-transform: none !important;
+  color: var(--ad-text-secondary) !important;
+  padding: 0 0 10px !important;
+}
+.ad-rail > .ad-rail-label {
+  font-size: 11px !important;
+  line-height: 1.55 !important;
+  letter-spacing: 0 !important;
   color: var(--ad-text-muted) !important;
-  padding: 0 0 14px !important;
+  max-width: 30ch;
+  padding-bottom: 8px !important;
 }
 .ad-tree .ad-group-title {
   display: none !important;
   padding: 8px 0 2px !important;
-  font-size: 10px !important;
-  letter-spacing: .12em !important;
+  font-size: 11px !important;
+  letter-spacing: .02em !important;
   color: var(--ad-text-muted) !important;
 }
 #advisor-shell .ad-tree button,
@@ -1028,41 +1072,46 @@ _FOLIO_CSS: Final[str] = """
   width: 100% !important;
   max-width: 100% !important;
   box-sizing: border-box !important;
-  margin: 4px 0 !important;
-  padding: 10px 12px !important;
-  border: 1px solid color-mix(in srgb, var(--ad-border-hairline) 78%, transparent) !important;
+  margin: 3px 0 !important;
+  padding: 9px 11px !important;
+  border: 1px solid transparent !important;
   border-left: 2px solid transparent !important;
-  border-radius: 9px !important;
-  background: color-mix(in srgb, var(--ad-bg-elevated) 52%, transparent) !important;
+  border-radius: 6px !important;
+  background: transparent !important;
   box-shadow: none !important;
   text-align: left !important;
   font-family: var(--ad-font-sans) !important;
   font-size: 13px !important;
   line-height: 1.45 !important;
   color: var(--ad-text-secondary) !important;
+  transition: color var(--ad-motion), background-color var(--ad-motion),
+    border-color var(--ad-motion) !important;
 }
 #advisor-shell .ad-tree button:hover,
 #advisor-shell .ad-tree-link button:hover,
 #advisor-shell button.ad-tree-link:hover {
   color: var(--ad-accent-strong) !important;
-  border-left-color: var(--ad-accent) !important;
+  border: 0 !important;
+  border-left: 2px solid var(--ad-accent) !important;
+  border-radius: 0 4px 4px 0 !important;
   background: color-mix(in srgb, var(--ad-accent) 4%, transparent) !important;
 }
 #advisor-shell .ad-tree button.is-active,
 #advisor-shell .ad-tree-link button.is-active,
 #advisor-shell button.ad-tree-link.is-active {
   color: var(--ad-accent-strong) !important;
+  border: 0 !important;
   border-left: 2px solid var(--ad-accent) !important;
-  border-color: color-mix(in srgb, var(--ad-accent) 34%, var(--ad-border-hairline)) !important;
+  border-radius: 0 4px 4px 0 !important;
   font-weight: 500 !important;
-  background: color-mix(in srgb, var(--ad-accent) 7%, var(--ad-bg-elevated)) !important;
+  background: color-mix(in srgb, var(--ad-accent) 6%, transparent) !important;
 }
 .ad-tree-foot { display: none !important; }
 .ad-canvas {
   height: 100% !important;
   min-height: 0 !important;
   overflow-y: auto !important;
-  padding: 18px 30px 48px !important;
+  padding: 22px 36px 56px !important;
   border: 0 !important;
   border-right: 1px solid var(--ad-border-hairline) !important;
   border-radius: 0 !important;
@@ -1071,12 +1120,13 @@ _FOLIO_CSS: Final[str] = """
   scrollbar-gutter: stable;
 }
 .ad-scroll-progress { display: none !important; }
-.ad-workspace-md { max-width: 78ch !important; }
-.ad-page-head { margin: 0 0 20px !important; padding-bottom: 18px; border-bottom: 1px solid var(--ad-border-hairline); }
+.ad-workspace-md { max-width: 72ch !important; }
+.ad-workspace-md p, .ad-workspace-md li { max-width: 72ch; }
+.ad-page-head { margin: 0 0 24px !important; padding-bottom: 20px; border-bottom: 1px solid var(--ad-border-hairline); }
 .ad-page-title {
   font-family: var(--ad-font-serif) !important;
-  font-size: clamp(34px, 3vw, 44px) !important;
-  font-weight: 400 !important;
+  font-size: clamp(32px, 2.7vw, 42px) !important;
+  font-weight: 500 !important;
   line-height: 1.08 !important;
   letter-spacing: -.035em !important;
 }
@@ -1086,21 +1136,53 @@ _FOLIO_CSS: Final[str] = """
   font-weight: 500 !important;
   letter-spacing: -.025em !important;
   font-size: 24px !important;
-  line-height: 1.25 !important;
-  margin: 28px 0 10px !important;
+  line-height: 1.28 !important;
+  margin: 30px 0 10px !important;
 }
+.ad-workspace-md h2 { font-size: 19px !important; }
+/* 章节小标是页边批注的语气：中文、正常大小写、无英文大写装饰。 */
 .ad-workspace-md h3, .ad-section-title {
   font-family: var(--ad-font-sans) !important;
-  font-weight: 500 !important;
-  font-size: 12px !important;
-  letter-spacing: .12em !important;
-  text-transform: uppercase;
-  color: var(--ad-text-muted) !important;
-  margin: 20px 0 6px !important;
+  font-weight: 600 !important;
+  font-size: 13px !important;
+  letter-spacing: .01em !important;
+  text-transform: none !important;
+  color: var(--ad-text-secondary) !important;
+  margin: 22px 0 6px !important;
 }
 .ad-workspace-md h4 { font-family: var(--ad-font-sans) !important; font-size: 15px !important; font-weight: 600 !important; }
 .ad-workspace-md p, .ad-workspace-md li { font-size: 14px !important; line-height: 1.72 !important; }
-.ad-workspace-md > section { margin-bottom: 24px !important; }
+.ad-workspace-md > section { margin-bottom: 26px !important; }
+/* 卡片在 Folio 里降级为 hairline section：不再有盒子、圆角、阴影。 */
+#advisor-shell .ad-card {
+  padding: 18px 0 22px !important;
+  border: 0 !important;
+  border-top: 1px solid var(--ad-border-hairline) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+#advisor-shell .ad-card .ad-card-title {
+  font-family: var(--ad-font-sans) !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  letter-spacing: .01em !important;
+  color: var(--ad-text-secondary) !important;
+  margin: 0 0 8px !important;
+}
+#advisor-shell .ad-empty {
+  padding: 10px 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  text-align: left !important;
+  background: transparent !important;
+  color: var(--ad-text-muted) !important;
+}
+.ad-workspace.ad-workspace-on { animation: ad-page-enter 220ms cubic-bezier(0.2, 0, 0, 1) both; }
+@keyframes ad-page-enter {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
 .ad-bento, .ad-workspace-md.ad-bento { gap: 0 28px !important; }
 .ad-bento-card, .ad-bento-card--hero {
   grid-column: span 6;
@@ -1115,6 +1197,7 @@ _FOLIO_CSS: Final[str] = """
 }
 .ad-bento-card:hover { transform: none !important; border-color: var(--ad-border-hairline) !important; }
 .ad-bento-card[data-span="12"] { grid-column: span 12; }
+.ad-bento-card:first-child { border-top: 0 !important; padding-top: 4px !important; }
 .ad-bento-card > h2, .ad-bento-card > h3 { margin-top: 0 !important; }
 .ad-kpi-row {
   display: block !important;
@@ -1138,19 +1221,22 @@ _FOLIO_CSS: Final[str] = """
 .ad-kpi-label {
   grid-column: 1 !important;
   grid-row: 1 !important;
-  padding-top: 6px;
-  font-size: 10px !important;
-  letter-spacing: .12em !important;
-  text-transform: uppercase;
+  padding-top: 5px;
+  font-family: var(--ad-font-sans) !important;
+  font-size: 11px !important;
+  letter-spacing: .01em !important;
+  text-transform: none !important;
+  color: var(--ad-text-muted) !important;
 }
 .ad-kpi-value {
   grid-column: 2 !important;
   grid-row: 1 !important;
-  font-family: var(--ad-font-serif) !important;
-  font-size: clamp(22px, 2vw, 28px) !important;
+  font-family: var(--ad-font-mono) !important;
+  font-size: clamp(20px, 1.7vw, 26px) !important;
   font-weight: 400 !important;
-  letter-spacing: -.03em !important;
-  line-height: 1.16 !important;
+  letter-spacing: -.02em !important;
+  line-height: 1.18 !important;
+  font-variant-numeric: tabular-nums !important;
   white-space: normal !important;
   overflow: visible !important;
   text-overflow: clip !important;
@@ -1158,14 +1244,18 @@ _FOLIO_CSS: Final[str] = """
 .ad-kpi-meta {
   grid-column: 1 !important;
   grid-row: 2 !important;
-  font-size: 10px !important;
+  font-family: var(--ad-font-mono) !important;
+  font-size: 10.5px !important;
+  letter-spacing: 0 !important;
+  color: var(--ad-text-muted) !important;
 }
 .ad-kpi-note {
   grid-column: 2 !important;
   grid-row: 2 !important;
   margin-top: 2px !important;
-  font-size: 11px !important;
-  line-height: 1.45 !important;
+  font-size: 12px !important;
+  line-height: 1.55 !important;
+  color: var(--ad-text-secondary) !important;
 }
 .ad-kpi--risk .ad-kpi-value {
   font-family: var(--ad-font-sans) !important;
@@ -1175,9 +1265,64 @@ _FOLIO_CSS: Final[str] = """
   white-space: normal !important;
   overflow: visible !important;
 }
-.ad-research-landing { border: 0 !important; border-top: 1px solid var(--ad-border-hairline) !important; border-radius: 0 !important; background: transparent !important; padding: 18px 0 4px !important; }
+.ad-research-landing { border: 0 !important; border-radius: 0 !important; background: transparent !important; padding: 0 0 4px !important; }
+/* 研究 landing 的标的抽屉并回连续纸面：只有一条收束发丝线，没有独立白卡/圆角。 */
+#research-landing .ad-instrument-drawer,
+.ad-instrument-drawer {
+  border: 0 !important;
+  border-bottom: 1px solid var(--ad-border-hairline) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 14px 0 20px !important;
+  margin: 0 0 22px !important;
+}
+#research-landing .ad-drawer-action {
+  border-radius: 0 !important;
+  background: transparent !important;
+}
+#research-landing .ad-drawer-action:hover {
+  border-color: transparent !important;
+  background: transparent !important;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--ad-accent);
+}
+/* 抽屉不再重复一遍 13 项能力墙；能力索引只保留下方按工作流分组的两列账目。 */
+#research-landing .ad-drawer-actions { display: none !important; }
 .ad-drawer-actions { border-top: 1px solid var(--ad-border-hairline); margin-top: 14px; padding-top: 14px; }
 .ad-research-boundary { border-top: 0 !important; color: var(--ad-text-muted) !important; }
+/* 研究能力索引：两列账目，不做 13 个等权按钮墙。 */
+#research-landing .ad-research-nav {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 0 36px !important;
+  margin: 2px 0 20px !important;
+}
+#research-landing .ad-research-group { padding: 0 0 14px !important; border: 0 !important; }
+#research-landing .ad-research-group h3 {
+  font-family: var(--ad-font-sans) !important;
+  font-size: 10.5px !important;
+  font-weight: 600 !important;
+  letter-spacing: .06em !important;
+  color: var(--ad-text-muted) !important;
+  margin: 0 0 6px !important;
+}
+#research-landing .ad-research-links { display: grid !important; grid-template-columns: 1fr !important; gap: 0 !important; }
+#research-landing .ad-research-link {
+  display: grid !important;
+  grid-template-columns: 86px minmax(0, 1fr) !important;
+  gap: 10px !important;
+  align-items: baseline !important;
+  padding: 7px 0 !important;
+  border: 0 !important;
+  border-bottom: 1px solid color-mix(in srgb, var(--ad-border-hairline) 70%, transparent) !important;
+  background: transparent !important;
+  text-decoration: none !important;
+}
+#research-landing .ad-research-link-label { font-size: 12px !important; font-weight: 500 !important; color: var(--ad-text-primary) !important; }
+#research-landing .ad-research-link-hint { font-size: 11px !important; line-height: 1.45 !important; color: var(--ad-text-muted) !important; }
+#research-landing .ad-research-link:hover .ad-research-link-label { color: var(--ad-accent-strong) !important; }
 #ad-artifact-tray {
   border: 0 !important;
   border-top: 1px solid var(--ad-border-hairline) !important;
@@ -1186,26 +1331,48 @@ _FOLIO_CSS: Final[str] = """
   box-shadow: none !important;
   margin-top: 10px !important;
 }
-#ad-artifact-tray .label-wrap { font-family: var(--ad-font-sans) !important; font-size: 10px !important; letter-spacing: .12em; text-transform: uppercase; color: var(--ad-text-muted) !important; }
-.ad-tray-item { border-top: 0 !important; padding-top: 0 !important; }
-#advisor-shell .ad-rail .ad-kicker { font-size: 10px !important; letter-spacing: .14em !important; text-transform: uppercase; }
-#advisor-shell .ad-rail .ad-bar-value, #advisor-shell .ad-rail .ad-bar-field .ad-bar-value { font-size: 13px !important; }
-#advisor-shell .ad-rail .ad-bar-field { padding: 10px 0 !important; border-right: 0 !important; border-bottom: 1px solid color-mix(in srgb, var(--ad-border-hairline) 60%, transparent); }
-#advisor-shell .ad-rail .ad-bar-field:last-child { border-bottom: 0; }
-#advisor-shell .ad-rail .ad-bar-field {
-  padding: 12px 14px !important;
-  margin: 0 0 8px !important;
-  border: 1px solid color-mix(in srgb, var(--ad-border-hairline) 72%, transparent) !important;
-  border-radius: 10px !important;
-  background: color-mix(in srgb, var(--ad-bg-elevated) 48%, transparent) !important;
+#ad-artifact-tray .label-wrap {
+  font-family: var(--ad-font-sans) !important;
+  font-size: 11px !important;
+  letter-spacing: .02em !important;
+  text-transform: none !important;
+  color: var(--ad-text-muted) !important;
 }
+.ad-tray-item { border-top: 0 !important; padding-top: 0 !important; }
+#advisor-shell .ad-rail .ad-kicker {
+  font-size: 10.5px !important;
+  letter-spacing: .02em !important;
+  text-transform: none !important;
+  color: var(--ad-text-muted) !important;
+}
+#advisor-shell .ad-rail .ad-bar-value, #advisor-shell .ad-rail .ad-bar-field .ad-bar-value { font-size: 13px !important; }
+#advisor-shell .ad-rail .ad-bar-field {
+  padding: 12px 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  border-bottom: 1px solid color-mix(in srgb, var(--ad-border-hairline) 72%, transparent) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+}
+#advisor-shell .ad-rail .ad-bar-field:last-child { border-bottom: 0 !important; }
 #advisor-shell .ad-rail .ad-bar-field .ad-bar-value { line-height: 1.6 !important; }
-.gradio-container,
+/* Gradio 主题的 light body 背景不会跟随 .dark class；这里用壳层 token 强制同步，
+   否则 flattenChrome 把 #advisor-shell 置透明后会露出白底（2026-12-10 截图走查）。 */
+html, body, body .gradio-container, body gradio-app {
+  background: var(--ad-bg-canvas) !important;
+  background-image: none !important;
+  color: var(--ad-text-primary);
+}
+body:has(#advisor-shell) { background: var(--ad-bg-canvas) !important; }
 body .gradio-container {
   background: var(--ad-bg-canvas) !important;
   box-shadow: none !important;
 }
-#advisor-shell,
+#advisor-shell {
+  background: var(--ad-bg-canvas) !important;
+  background-image: none !important;
+  padding-bottom: 16px !important;
+}
 #advisor-shell > *,
 #advisor-shell > * > * {
   background-color: transparent !important;
@@ -1216,9 +1383,11 @@ body .gradio-container {
 #advisor-shell .ad-command button {
   background: var(--ad-surface-muted) !important;
 }
-#advisor-shell .ad-context-bar *,
-#advisor-shell > .block:first-child *,
-#research-landing * {
+#advisor-shell .ad-context-bar .block,
+#advisor-shell .ad-context-bar .form,
+#advisor-shell .ad-context-bar .wrap,
+#advisor-shell > .block:first-child > .block,
+#research-landing .block {
   background-color: transparent !important;
   background-image: none !important;
   box-shadow: none !important;
@@ -1245,11 +1414,99 @@ body .gradio-container {
 }
 #advisor-shell button.primary:hover, #advisor-shell .ad-btn-primary:hover { background: var(--ad-accent-strong) !important; border-color: var(--ad-accent-strong) !important; }
 #advisor-shell .ad-tabs, #advisor-shell .tab-nav { border-color: var(--ad-border-hairline) !important; }
+/* 研究/报告表格：无竖线、发丝横线、数字右对齐等宽。 */
+#advisor-shell table {
+  width: 100% !important;
+  table-layout: fixed !important;
+  border-collapse: collapse !important;
+  font-size: 12px !important;
+}
+#advisor-shell .ad-workspace-md td,
+#advisor-shell .ad-workspace-md th {
+  padding: 8px 3px !important;
+  white-space: normal !important;
+  overflow-wrap: anywhere !important;
+  word-break: normal !important;
+  line-height: 1.45 !important;
+  vertical-align: top !important;
+}
+#advisor-shell thead th {
+  padding: 8px 8px !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--ad-border-hairline) !important;
+  background: transparent !important;
+  color: var(--ad-text-muted) !important;
+  font-family: var(--ad-font-sans) !important;
+  font-size: 11px !important;
+  font-weight: 500 !important;
+  letter-spacing: .01em !important;
+  text-align: left !important;
+}
+#advisor-shell tbody td {
+  padding: 9px 8px !important;
+  border: 0 !important;
+  border-bottom: 1px solid color-mix(in srgb, var(--ad-border-hairline) 70%, transparent) !important;
+  background: transparent !important;
+  color: var(--ad-text-secondary) !important;
+  font-size: 13px !important;
+}
+#advisor-shell tbody tr:last-child td { border-bottom: 0 !important; }
+#advisor-shell td.ad-num, #advisor-shell th.ad-num {
+  text-align: right !important;
+  white-space: nowrap !important;
+  font-family: var(--ad-font-mono) !important;
+  font-size: 9.5px !important;
+  letter-spacing: -.02em !important;
+  font-variant-numeric: tabular-nums !important;
+}
+#advisor-shell td.ad-date {
+  white-space: nowrap !important;
+  font-family: var(--ad-font-mono) !important;
+  font-size: 10.5px !important;
+  color: var(--ad-text-secondary) !important;
+  font-variant-numeric: tabular-nums !important;
+}
+/* 引用：正文里的链接用金色下划线，不用按钮化。 */
+.ad-workspace-md a, #advisor-shell .ad-canvas a {
+  color: var(--ad-accent-strong) !important;
+  text-decoration: underline !important;
+  text-decoration-thickness: 1px !important;
+  text-underline-offset: 3px !important;
+  text-decoration-color: color-mix(in srgb, var(--ad-accent) 55%, transparent) !important;
+}
+.ad-workspace-md a:hover, #advisor-shell .ad-canvas a:hover { text-decoration-color: var(--ad-accent) !important; }
+/* 底部作品栏比正文更安静：一条线 + 小字。 */
+#ad-artifact-tray { margin-top: 18px !important; }
+#ad-artifact-tray .label-wrap { padding: 10px 0 !important; }
+.ad-tray-grid { gap: 18px !important; }
+.ad-tray-item .ad-kicker { color: var(--ad-text-muted) !important; }
+#advisor-shell .ad-rail { scrollbar-width: thin; }
+@media (max-width: 1280px) {
+  .ad-body { grid-template-columns: 150px minmax(0, 1fr) 200px !important; }
+  .ad-canvas { padding: 20px 28px 48px !important; }
+}
 @media (max-width: 1100px) {
   .ad-body { grid-template-columns: 150px minmax(0, 1fr) !important; }
   .ad-rail { display: none !important; }
 }
 @media (max-width: 760px) {
+  html:has(#advisor-shell), body:has(#advisor-shell) {
+    height: auto !important;
+    overflow: visible !important;
+    /* 表格数字对齐会改变行高；禁用滚动锚定，避免截屏/确认时视口被拉走。 */
+    overflow-anchor: none !important;
+  }
+  body:has(#advisor-shell) .gradio-container,
+  body:has(#advisor-shell) .gradio-container .main {
+    height: auto !important;
+    min-height: 100vh !important;
+    overflow: visible !important;
+  }
+  #ad-decision-status {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
   #advisor-shell { padding: 10px 12px 0 !important; }
   .ad-context-bar { flex-wrap: wrap; gap: 10px !important; }
   .ad-bar-field:nth-child(n+4) { display: none !important; }
@@ -1257,6 +1514,30 @@ body .gradio-container {
   .ad-body { display: block !important; height: auto !important; }
   .ad-tree { border-right: 0 !important; border-bottom: 1px solid var(--ad-border-hairline); padding-right: 0 !important; }
   .ad-canvas { border-right: 0 !important; padding: 16px 0 40px !important; overflow: visible !important; height: auto !important; }
+  .ad-page-title { font-size: 30px !important; }
+  .ad-kpi { grid-template-columns: 96px minmax(0, 1fr) !important; column-gap: 12px !important; }
+  .ad-kpi-value { font-size: 20px !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ad-workspace.ad-workspace-on { animation: none !important; }
+}
+/* 移动端最后一道覆盖：Gradio 的 100vh 容器是固定高度的独立滚动盒，
+   body 的 auto 不足以让它长高；容器链的改写在 advisor_js 里运行时注入
+   （Gradio 会在应用 CSS 之后再补自己的容器样式，静态规则压不住）。 */
+@media (max-width: 760px) {
+  /* 390px 确认流：Gradio 的 CodeMirror/Row 会撑出视口，页面被横向裁切。
+     宽度锁在壳内，代码编辑器自己横向滚动，不把整页顶宽。 */
+  #advisor-shell { overflow-x: hidden !important; }
+  #advisor-shell,
+  #advisor-shell .ad-canvas,
+  #advisor-shell .ad-workspace,
+  #advisor-shell .ad-workspace-md,
+  #advisor-shell .ad-workspace-md > * { max-width: 100% !important; min-width: 0 !important; }
+  #advisor-shell .cm-editor,
+  #advisor-shell .cm-scroller { max-width: 100% !important; }
+  #advisor-shell .cm-scroller { overflow-x: auto !important; }
+  #advisor-shell .row, #advisor-shell .form { flex-wrap: wrap !important; }
+  #advisor-shell textarea { max-width: 100% !important; }
 }
 """
 

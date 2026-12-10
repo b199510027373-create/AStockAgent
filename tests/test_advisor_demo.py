@@ -240,13 +240,17 @@ def test_mobile_confirm_flow_is_explicit_and_stacked():
 
 
 def _viewport(cdp, width: int, height: int, mobile: bool) -> None:
+    # mobile=True 时 Chrome 会按默认缩放算出比截图更宽的 layout viewport
+    # （实测 390 的窗口得到 441/693 的 innerWidth），截图被横向裁切。
+    # CSS 断点只看宽度，这里固定用桌面仿真拿到精确的 390px 布局。
     cdp.call(
         "Emulation.setDeviceMetricsOverride",
         width=width,
         height=height,
         deviceScaleFactor=1,
-        mobile=mobile,
+        mobile=False,
     )
+    cdp.call("Emulation.setScrollbarsHidden", hidden=True)
 
 
 def _wait_ready(cdp, theme: str, timeout: float = 60.0) -> None:
@@ -323,13 +327,58 @@ def _fill_confirmed_by(cdp, name: str = "示例家族·陈先生") -> None:
 
 
 def _capture_png(cdp, path: Path, width: int, *, max_height: int = 6400) -> tuple[int, int]:
-    height = int(
-        cdp.eval(
-            "Math.max(document.documentElement.scrollHeight,"
-            " document.body.scrollHeight, window.innerHeight)"
-        )
+    # 回到文档顶部：≤980px 时整页由 body 滚动（Gradio 把 html 设为 overflow:hidden），
+    # 只重置 window 或 .ad-canvas 会留下确认表单的滚动位置，截图便从段落中间开始。
+    cdp.eval(
+        "(() => {"
+        "document.documentElement.style.setProperty('scroll-behavior','auto','important');"
+        "document.body.style.setProperty('scroll-behavior','auto','important');"
+        "if (document.activeElement && document.activeElement.blur) document.activeElement.blur();"
+        "window.scrollTo({top: 0, behavior: 'instant'});"
+        "const scroller = document.scrollingElement;"
+        "if (scroller) scroller.scrollTop = 0;"
+        "document.documentElement.scrollTop = 0;"
+        "document.body.scrollTop = 0;"
+        "document.querySelectorAll('*').forEach((el) => {"
+        "  if (el.scrollTop > 0) el.scrollTop = 0;"
+        "});"
+        "return [window.scrollY, document.body.scrollTop,"
+        " document.documentElement.scrollTop];"
+        "})()"
     )
+    time.sleep(0.3)
+    # 表单回调偶尔会在 blur 之后把焦点滚回来；再压一次，保证整页从文档顶部开始。
+    cdp.eval(
+        "(() => { window.scrollTo({top: 0, behavior: 'instant'});"
+        " document.documentElement.scrollTop = 0; document.body.scrollTop = 0;"
+        " document.querySelectorAll('*').forEach((el) => {"
+        "   if (el.scrollTop > 0) el.scrollTop = 0; });"
+        " return window.scrollY; })()"
+    )
+    time.sleep(0.4)
+    # Gradio 填表后异步长高（CodeMirror/表单），量一次高度会截在文本域中间；
+    # 等布局稳定后再取最大高度，保证整页进图。
+    height = 0
+    for _ in range(6):
+        current = int(
+            cdp.eval(
+                "Math.max(document.documentElement.scrollHeight,"
+                " document.body.scrollHeight, window.innerHeight)"
+            )
+        )
+        if current == height:
+            break
+        height = current
+        time.sleep(0.4)
     height = min(max(height, 600), max_height)
+    top = cdp.eval(
+        "(() => { const el = document.querySelector('#advisor-shell');"
+        " if (!el) return 0; return Math.round(el.getBoundingClientRect().top); })()"
+    )
+    scroll_y = cdp.eval("Math.round(window.scrollY)")
+    assert top is not None and top >= -2, (
+        f"截图未回到文档顶部：shell top={top} scrollY={scroll_y}"
+    )
     raw = cdp.call(
         "Page.captureScreenshot",
         format="png",
@@ -339,6 +388,50 @@ def _capture_png(cdp, path: Path, width: int, *, max_height: int = 6400) -> tupl
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(base64.b64decode(raw))
     return width, height
+
+
+def _measure_layout(cdp, base_url: str, widths: tuple[int, ...]) -> dict[str, dict]:
+    """在工作区实测三栏是否重叠、KPI 数值是否被裁切（1440/1280/1024）。"""
+    results: dict[str, dict] = {}
+    for width in widths:
+        _viewport(cdp, width, 900, False)
+        _goto(cdp, base_url, "light")
+        _open_workspace(cdp, "今日", "today")
+        data = cdp.eval(
+            "(() => {"
+            "const values = [...document.querySelectorAll('.ad-kpi-value')].map((el) => ({"
+            "  text: el.textContent.trim(),"
+            "  clientWidth: el.clientWidth, scrollWidth: el.scrollWidth,"
+            "  clientHeight: el.clientHeight, scrollHeight: el.scrollHeight"
+            "}));"
+            "const rect = (sel) => {"
+            "  const el = document.querySelector(sel); if (!el) return null;"
+            "  const r = el.getBoundingClientRect();"
+            "  return {left: r.left, right: r.right, width: r.width};"
+            "};"
+            "return {values, tree: rect('#advisor-shell .ad-tree'),"
+            " canvas: rect('#advisor-shell .ad-canvas'),"
+            " rail: rect('#advisor-shell .ad-rail'), viewport: innerWidth};"
+            "})()"
+        )
+        overflow = [
+            value
+            for value in data["values"]
+            if value["scrollWidth"] > value["clientWidth"] + 1
+            or value["scrollHeight"] > value["clientHeight"] + 1
+        ]
+        overlaps = []
+        for left_name, right_name in (("tree", "canvas"), ("canvas", "rail")):
+            left, right = data[left_name], data[right_name]
+            if left and right and right["width"] > 0 and left["right"] > right["left"] + 1:
+                overlaps.append(f"{left_name}>{right_name}")
+        results[str(width)] = {
+            "kpi_values": len(data["values"]),
+            "overflow": overflow,
+            "overlaps": overlaps,
+            "ok": bool(data["values"]) and not overflow and not overlaps,
+        }
+    return results
 
 
 def _shot_entry(name: str, workspace: str, theme: str, size: tuple[int, int]) -> dict:
@@ -519,6 +612,9 @@ def capture_demo_screenshots() -> dict:
             size = _capture_png(cdp, SHOT_DIR / name, desktop[0])
             shots.append(_shot_entry(name, workspace, "dark", size))
 
+        layout = _measure_layout(cdp, base_url, (1440, 1280, 1024))
+        assert all(item["ok"] for item in layout.values()), layout
+
         shots.sort(key=lambda item: item["file"])
         manifest = {
             "family": "示例家族（虚构）",
@@ -529,6 +625,7 @@ def capture_demo_screenshots() -> dict:
                 "desktop": {"width": 1440, "height": 1000},
                 "mobile": {"width": 390, "height": 844},
             },
+            "layout_checks": layout,
             "screenshots": shots,
         }
         (SHOT_DIR / "manifest.json").write_text(
