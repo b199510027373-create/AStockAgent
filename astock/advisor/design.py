@@ -75,12 +75,12 @@ FONT_MONO: Final[str] = (
 FONT_SIZES: Final[dict[str, int]] = {
     "caption": 12,
     "small": 13,
-    "body": 15,
-    "lead": 17,
-    "h3": 20,
-    "h2": 26,
-    "h1": 34,
-    "display": 44,
+    "body": 14,
+    "lead": 16,
+    "h3": 18,
+    "h2": 22,
+    "h1": 30,
+    "display": 38,
 }
 
 #: 行高 1.5–1.7；标题压缩到 1.22，正文 1.65，长文 1.75。
@@ -101,8 +101,9 @@ SPACING: Final[dict[str, int]] = {
     "2xl": 48,
 }
 
-#: 卡片圆角 8–10；大圆角属于“消费级 App”，这里禁止。
-RADII: Final[dict[str, int]] = {"card": 8, "control": 8, "pill": 10}
+#: Bento 卡片 14、控件 10、胶囊 999；比消费级 App 克制，但保留玻璃卡片的
+#: 圆角层次（ADR-020 §2.4，2026-12-10 重设计）。
+RADII: Final[dict[str, int]] = {"card": 14, "control": 10, "pill": 999}
 
 MOTION: Final[dict[str, str]] = {"duration": "180ms", "easing": "cubic-bezier(0.2, 0, 0, 1)"}
 
@@ -110,13 +111,12 @@ MOTION: Final[dict[str, str]] = {"duration": "180ms", "easing": "cubic-bezier(0.
 DIRECTION_MARKS: Final[dict[str, str]] = {"up": "▲", "down": "▼", "flat": "◆"}
 
 #: 旧蓝白工具的特征色/写法；shell 与 app.py 命中即视为回退。
+#: 2026-12-10：玻璃拟态/Bento 是 ADR-020 的新基线，``backdrop-filter`` 与
+#: 低对比渐变不再属于“旧工具特征”，只保留蓝白主色。
 FORBIDDEN_HINTS: Final[tuple[str, ...]] = (
     "#3b82f6",
     "#2563eb",
     "#1d4ed8",
-    "linear-gradient",
-    "backdrop-filter",
-    "glassmorphism",
 )
 
 
@@ -324,9 +324,61 @@ hr { border: 0; border-top: 1px solid var(--ad-border-hairline); }
 /* ---------- 三栏 ---------- */
 .ad-body { align-items: flex-start; gap: var(--ad-space-md); }
 .ad-tree, .ad-rail {
-  border: 1px solid var(--ad-border-hairline); border-radius: var(--ad-radius-card);
-  background: var(--ad-bg-surface); padding: var(--ad-space-sm);
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
+.ad-tree .ad-rail-title, .ad-tree .ad-group-title { padding-left: 8px; }
+#advisor-shell .ad-tree button,
+#advisor-shell .ad-tree-link button,
+#advisor-shell button.ad-tree-link {
+  width: 100%; justify-content: flex-start; text-align: left;
+  background: color-mix(in srgb, var(--ad-bg-elevated) 58%, transparent) !important;
+  border: 1px solid var(--ad-hairline-soft) !important;
+  color: var(--ad-text-secondary) !important;
+  box-shadow: none !important;
+  font-size: var(--ad-text-small) !important; padding: 7px 10px !important;
+  border-radius: 10px !important;
+  min-height: 34px !important; height: auto !important;
+  margin-bottom: 5px;
+  -webkit-backdrop-filter: blur(14px) saturate(1.06);
+  backdrop-filter: blur(14px) saturate(1.06);
+  transition: transform .18s ease, border-color .18s ease, background .18s ease;
+}
+#advisor-shell .ad-tree button:hover,
+#advisor-shell .ad-tree-link button:hover,
+#advisor-shell button.ad-tree-link:hover {
+  color: var(--ad-accent-strong) !important;
+  border-color: color-mix(in srgb, var(--ad-accent) 45%, var(--ad-hairline-soft)) !important;
+  transform: translateX(3px);
+}
+.ad-rail-title { margin: 0 0 4px; padding: 0 4px; }
+.ad-rail > .ad-rail-label { padding: 0 4px; margin-bottom: 10px; }
+.ad-rail-item {
+  padding: 11px 13px;
+  border: 1px solid var(--ad-hairline-soft);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ad-bg-elevated) 66%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(1.06);
+  backdrop-filter: blur(16px) saturate(1.06);
+  margin-bottom: 8px;
+}
+.ad-rail-item:last-child { border-bottom: 1px solid var(--ad-hairline-soft); }
+.ad-tree-foot {
+  margin-top: auto;
+  padding: 14px;
+  border: 1px solid var(--ad-hairline-soft);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--ad-bg-elevated) 62%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.08);
+  backdrop-filter: blur(18px) saturate(1.08);
+}
+.ad-tree-foot-name { font-family: var(--ad-font-serif); font-size: 17px; color: var(--ad-text-primary); margin: 4px 0 4px; }
+.ad-tree-foot-meta { font-size: 11px; line-height: 1.5; color: var(--ad-text-muted); }
 .ad-group-title { font-size: var(--ad-text-caption); color: var(--ad-text-muted); letter-spacing: 0.08em; margin: var(--ad-space-sm) 0 var(--ad-space-2xs); }
 #advisor-shell .ad-tree button,
 #advisor-shell .ad-tree-link button,
@@ -524,6 +576,317 @@ button.secondary { background: transparent !important; border: 1px solid var(--a
 """
 
 
+_BENTO_CSS: Final[str] = """
+/* =====================================================================
+   2026-12-10 Bento / Glass Shell
+   - 视口锁高，正文只在 canvas 内滚动；树/证据栏 sticky。
+   - Bento 卡片由 advisor_js 按 Markdown 的 h2/h3 分组包装。
+   - 玻璃只做层次，不用高饱和蓝；背景光斑随滚动产生轻微视差。
+   ===================================================================== */
+:root {
+  --ad-glass: color-mix(in srgb, var(--ad-bg-surface) 72%, transparent);
+  --ad-glass-strong: color-mix(in srgb, var(--ad-bg-elevated) 84%, transparent);
+  --ad-hairline-soft: color-mix(in srgb, var(--ad-border-hairline) 68%, transparent);
+  --ad-shadow-soft: 0 22px 60px rgba(26, 26, 26, 0.07), 0 2px 8px rgba(26, 26, 26, 0.04);
+  --ad-glow-gold: color-mix(in srgb, var(--ad-accent) 16%, transparent);
+}
+.dark, [data-theme="dark"] {
+  --ad-shadow-soft: 0 24px 70px rgba(0, 0, 0, 0.38), 0 2px 8px rgba(0, 0, 0, 0.22);
+  --ad-glow-gold: color-mix(in srgb, var(--ad-accent) 22%, transparent);
+}
+body:has(#advisor-shell) { overflow: hidden !important; }
+body:has(#advisor-shell) .gradio-container {
+  max-width: none !important;
+  height: 100vh !important;
+  padding: 0 22px !important;
+  overflow: hidden !important;
+}
+#advisor-shell {
+  position: relative;
+  height: 100vh;
+  min-height: 640px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 0 8px;
+  overflow: hidden;
+}
+#advisor-shell::before {
+  content: "";
+  position: fixed;
+  inset: -18% -10% auto -10%;
+  height: 72vh;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(42% 56% at 14% 18%, var(--ad-glow-gold), transparent 68%),
+    radial-gradient(36% 44% at 84% 8%, color-mix(in srgb, var(--ad-info) 10%, transparent), transparent 70%),
+    radial-gradient(46% 52% at 58% 88%, color-mix(in srgb, var(--ad-bg-elevated) 60%, transparent), transparent 72%);
+  filter: blur(28px);
+  opacity: .9;
+  transform: translate3d(0, var(--ad-parallax, 0px), 0);
+  animation: ad-breathe 18s ease-in-out infinite alternate;
+}
+#advisor-shell > * { position: relative; z-index: 1; }
+@keyframes ad-breathe {
+  from { opacity: .72; transform: translate3d(0, 0, 0) scale(1); }
+  to { opacity: 1; transform: translate3d(0, 14px, 0) scale(1.025); }
+}
+.ad-context-bar {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 14px;
+  margin: 2px 0 0;
+  padding: 10px 16px;
+  border: 1px solid var(--ad-hairline-soft);
+  border-radius: 16px;
+  background: var(--ad-glass);
+  -webkit-backdrop-filter: blur(26px) saturate(1.18);
+  backdrop-filter: blur(26px) saturate(1.18);
+  box-shadow: var(--ad-shadow-soft);
+}
+.ad-brand-mark {
+  width: 38px; height: 38px; border-radius: 12px;
+  background: linear-gradient(145deg, var(--ad-bg-elevated), color-mix(in srgb, var(--ad-accent) 12%, var(--ad-bg-surface)));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 72%, transparent);
+}
+#ad-command-input input, #ad-command-input textarea {
+  min-height: 38px;
+  background: color-mix(in srgb, var(--ad-bg-elevated) 62%, transparent) !important;
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+}
+#ad-command-input:focus-within {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ad-accent) 18%, transparent);
+  border-radius: 12px;
+}
+.ad-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: calc(100vh - 176px);
+  align-items: stretch;
+  gap: 16px;
+}
+.ad-tree, .ad-rail {
+  position: sticky;
+  top: 0;
+  align-self: stretch;
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--ad-hairline-soft);
+  border-radius: 16px;
+  background: var(--ad-glass);
+  -webkit-backdrop-filter: blur(22px) saturate(1.12);
+  backdrop-filter: blur(22px) saturate(1.12);
+  box-shadow: var(--ad-shadow-soft);
+  padding: 16px 14px;
+}
+.ad-canvas {
+  position: relative;
+  display: block;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 2px 18px 64px;
+  border-radius: 16px;
+}
+.ad-canvas::-webkit-scrollbar { width: 10px; }
+.ad-canvas::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--ad-text-muted) 32%, transparent);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+.ad-canvas::-webkit-scrollbar-track { background: transparent; }
+.ad-scroll-progress {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  height: 2px;
+  margin: -2px 0 14px;
+  background: transparent;
+  pointer-events: none;
+}
+.ad-scroll-progress > i {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--ad-accent), color-mix(in srgb, var(--ad-accent) 22%, transparent));
+  transition: width .08s linear;
+}
+.ad-canvas.is-scrolling .ad-workspace-md { filter: saturate(1.03); }
+#advisor-shell .ad-workspace.ad-workspace-on { display: flex; flex-direction: column; width: 100%; min-height: 100%; }
+.ad-page-head { margin-top: 6px; }
+.ad-page-title { font-size: clamp(30px, 2.3vw, 34px); }
+.ad-page-sub { max-width: 74ch; }
+
+/* Bento：Markdown 的 h2/h3 分组由 JS 包成 section.ad-bento-card。 */
+.ad-workspace-md { max-width: none; width: 100%; }
+.ad-bento, .ad-workspace-md.ad-bento {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.ad-bento-card {
+  grid-column: span 6;
+  min-width: 0;
+  border: 1px solid var(--ad-hairline-soft);
+  border-radius: 14px;
+  background: var(--ad-glass);
+  -webkit-backdrop-filter: blur(18px) saturate(1.08);
+  backdrop-filter: blur(18px) saturate(1.08);
+  box-shadow: var(--ad-shadow-soft);
+  padding: 16px 18px 14px;
+  transition: transform .22s ease, box-shadow .22s ease, border-color .22s ease;
+}
+.ad-bento-card[data-span="12"] { grid-column: span 12; }
+.ad-bento-card[data-span="4"] { grid-column: span 4; }
+.ad-bento-card[data-span="8"] { grid-column: span 8; }
+.ad-bento-card:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--ad-accent) 38%, var(--ad-hairline-soft)); }
+.ad-bento-card > :first-child { margin-top: 0 !important; }
+.ad-bento-card > h2, .ad-bento-card > h3 {
+  font-size: var(--ad-text-h3) !important;
+  font-weight: 500 !important;
+  letter-spacing: -0.015em;
+  margin-bottom: 8px !important;
+}
+.ad-bento-card > p, .ad-bento-card > ul, .ad-bento-card > ol { margin-top: 6px !important; }
+.ad-bento-card table { margin-top: 8px; width: 100%; table-layout: fixed; }
+.ad-bento-card table th, .ad-bento-card table td { word-break: break-word; }
+/* 顶栏压成一条：品牌 / 工作区 / 模式 / 命令，不再折成四行。 */
+.ad-context-bar {
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  gap: 12px !important;
+  padding: 10px 14px !important;
+  border: 1px solid var(--ad-hairline-soft);
+  border-radius: 16px;
+  background: var(--ad-glass-strong);
+  -webkit-backdrop-filter: blur(26px) saturate(1.14);
+  backdrop-filter: blur(26px) saturate(1.14);
+  box-shadow: var(--ad-shadow-soft);
+}
+.ad-context-bar > div { min-width: 0 !important; }
+.ad-context-bar > div:first-child { flex: 0 0 360px !important; display: flex !important; flex-direction: row !important; align-items: center !important; gap: 14px !important; }
+.ad-brand { min-width: 148px !important; gap: 8px !important; }
+.ad-brand-mark { width: 30px !important; height: 30px !important; font-size: 16px !important; }
+.ad-brand-sub { display: none !important; }
+.ad-bar-meta { flex-wrap: nowrap !important; gap: 14px !important; }
+.ad-bar-field { min-width: auto !important; }
+#ad-workspaces { flex: 1 1 500px !important; min-width: 0 !important; overflow: visible !important; }
+#ad-workspaces .wrap { flex-wrap: nowrap !important; gap: 0 !important; overflow: visible !important; }
+#ad-workspaces label { padding: 4px 7px !important; font-size: 12px !important; white-space: nowrap; }
+#ad-modes { display: none !important; }
+.ad-bar-meta .ad-bar-field:nth-child(n+4) { display: none !important; }
+#ad-command-input { flex: 1 1 190px !important; min-width: 150px !important; }
+.ad-brand-name { font-size: 16px !important; }
+.ad-brand-sub { font-size: 11px !important; }
+.ad-bar-meta { gap: 12px !important; }
+.ad-bar-value { font-size: 12px !important; }
+.ad-bento-card--hero {
+  background:
+    linear-gradient(145deg, color-mix(in srgb, var(--ad-bg-elevated) 90%, transparent), var(--ad-glass-strong)),
+    var(--ad-glass-strong);
+}
+/* KPI：Today 一屏概览不铺大表，改成 5 个可扫读的玻璃指标卡。 */
+.ad-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+}
+.ad-kpi {
+  min-width: 0;
+  border: 1px solid var(--ad-hairline-soft);
+  border-radius: 12px;
+  padding: 12px 13px 11px;
+  background: color-mix(in srgb, var(--ad-bg-elevated) 72%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(1.06);
+  backdrop-filter: blur(14px) saturate(1.06);
+}
+.ad-kpi-label { font-size: var(--ad-text-caption); color: var(--ad-text-muted); letter-spacing: .04em; }
+.ad-kpi-value { font-family: var(--ad-font-mono); font-size: clamp(15px, 1.1vw, 18px); line-height: 1.2; letter-spacing: -0.03em; color: var(--ad-text-primary); margin: 7px 0 4px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ad-kpi-meta { font-family: var(--ad-font-mono); font-size: 11px; color: var(--ad-text-muted); }
+.ad-kpi-note { font-size: 12px; line-height: 1.4; color: var(--ad-text-secondary); margin-top: 6px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.ad-kpi--warning { border-color: color-mix(in srgb, var(--ad-warning) 42%, var(--ad-hairline-soft)); }
+.ad-kpi--risk .ad-kpi-value {
+  font-family: var(--ad-font-sans); font-size: 13px; line-height: 1.45;
+  letter-spacing: 0; white-space: normal; overflow: visible;
+}
+@media (max-width: 1100px) { .ad-kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* 顶栏/树/按钮：更克制的 hover 与焦点，不再“铺一排默认按钮”。 */
+#ad-workspaces label {
+  border-radius: 999px !important;
+  padding: 5px 11px !important;
+  letter-spacing: .01em;
+}
+#ad-workspaces label:has(input:checked) {
+  background: linear-gradient(145deg, var(--ad-bg-elevated), color-mix(in srgb, var(--ad-accent) 12%, var(--ad-bg-surface))) !important;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--ad-accent) 14%, transparent);
+}
+#advisor-shell button {
+  transition: transform .18s ease, background .18s ease, border-color .18s ease, box-shadow .18s ease;
+}
+#advisor-shell button:hover { transform: translateY(-1px); }
+#advisor-shell button.primary, #advisor-shell .ad-primary {
+  background: linear-gradient(145deg, var(--ad-accent), var(--ad-accent-strong)) !important;
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--ad-accent) 24%, transparent);
+}
+.ad-tree-link button, button.ad-tree-link { border-radius: 10px !important; }
+.ad-tree-link button:hover, button.ad-tree-link:hover {
+  background: color-mix(in srgb, var(--ad-bg-elevated) 52%, transparent) !important;
+}
+.ad-rail-item { padding: 9px 0; }
+.ad-tag { border-radius: 999px; }
+.ad-instrument-drawer {
+  background: var(--ad-glass-strong);
+  -webkit-backdrop-filter: blur(18px) saturate(1.08);
+  backdrop-filter: blur(18px) saturate(1.08);
+  border-color: var(--ad-hairline-soft);
+  box-shadow: var(--ad-shadow-soft);
+}
+.ad-drawer-action { border-radius: 10px; }
+.ad-drawer-action:hover {
+  transform: translateY(-1px);
+  background: color-mix(in srgb, var(--ad-bg-elevated) 58%, transparent);
+}
+#ad-artifact-tray {
+  flex: 0 0 auto;
+  border-color: var(--ad-hairline-soft);
+  background: var(--ad-glass);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+  box-shadow: var(--ad-shadow-soft);
+}
+.ad-disclaimer { flex: 0 0 auto; padding-top: 6px; margin-top: 2px; }
+
+@media (max-width: 1280px) {
+  .ad-body { height: calc(100vh - 184px); gap: 12px; }
+  .ad-bento-card { grid-column: span 12; }
+}
+@media (max-width: 980px) {
+  body:has(#advisor-shell) { overflow: auto !important; }
+  #advisor-shell { height: auto; min-height: 100vh; overflow: visible; }
+  .ad-body { height: auto; flex-direction: column; }
+  .ad-tree, .ad-rail { position: relative; max-height: none; }
+  .ad-canvas { overflow: visible; height: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #advisor-shell::before { animation: none !important; }
+  .ad-bento-card, #advisor-shell button { transition: none !important; }
+}
+"""
+
+
 def advisor_css() -> str:
     """完整样式表：Light/Dark token + 组件基线。"""
     return "\n".join(
@@ -533,6 +896,7 @@ def advisor_css() -> str:
             _dark_media_block(),
             _scale_variables(),
             _COMPONENT_CSS.strip(),
+            _BENTO_CSS.strip(),
             "",
         ]
     )
