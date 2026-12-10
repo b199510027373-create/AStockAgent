@@ -1,0 +1,341 @@
+{
+  "schema": "product-doc-facts/2",
+  "as_of": "2026-12-10",
+  "window": {
+    "start": "2026-11-02",
+    "end": "2026-12-10",
+    "days": 20
+  },
+  "ledger": {
+    "runs_total": 86,
+    "runs_live_total": 51,
+    "items_total": 418,
+    "evidence_total": 1107,
+    "tracking_total": 900
+  },
+  "window_ledger": {
+    "runs_live": 34,
+    "dates": [
+      "2026-11-02",
+      "2026-11-03",
+      "2026-11-04",
+      "2026-11-05",
+      "2026-11-06",
+      "2026-11-19",
+      "2026-11-23",
+      "2026-11-24",
+      "2026-11-25",
+      "2026-11-26",
+      "2026-11-27",
+      "2026-11-30",
+      "2026-12-01",
+      "2026-12-02",
+      "2026-12-03",
+      "2026-12-04",
+      "2026-12-07",
+      "2026-12-08",
+      "2026-12-09",
+      "2026-12-10"
+    ],
+    "items": 170,
+    "evidence": 688,
+    "tracking": 330
+  },
+  "t1": {
+    "settled_dates": 18,
+    "top2_mean_excess_pct": -0.48,
+    "rest_mean_excess_pct": -0.47,
+    "diff_pp": -0.01,
+    "nw_p": 0.9742,
+    "top5_hit_rate": 55.6,
+    "per_date": [
+      {
+        "data_as_of": "2026-11-02",
+        "tradable_from": "2026-11-04",
+        "run_id": "rec_20261103T105558_a3adf0d6",
+        "n": 5,
+        "top2_excess_pct": -3.69,
+        "rest_excess_pct": -3.19,
+        "diff_pp": -0.51
+      },
+      {
+        "data_as_of": "2026-11-03",
+        "tradable_from": "2026-11-04",
+        "run_id": "rec_20261103T164000_66f9cf7a",
+        "n": 5,
+        "top2_excess_pct": -4.01,
+        "rest_excess_pct": -2.23,
+        "diff_pp": -1.78
+      },
+      {
+        "data_as_of": "2026-11-04",
+        "tradable_from": "2026-11-05",
+        "run_id": "rec_20261104T164000_1e816b71",
+        "n": 5,
+        "top2_excess_pct": 1.42,
+        "rest_excess_pct": 1.43,
+        "diff_pp": -0.01
+      },
+      {
+        "data_as_of": "2026-11-05",
+        "tradable_from": "2026-11-06",
+        "run_id": "rec_20261105T202834_482fdcab",
+        "n": 5,
+        "top2_excess_pct": 0.17,
+        "rest_excess_pct": 0.12,
+        "diff_pp": 0.05
+      },
+      {
+        "data_as_of": "2026-11-06",
+        "tradable_from": "2026-11-09",
+        "run_id": "rec_20261106T191603_25249956",
+        "n": 5,
+        "top2_excess_pct": -0.12,
+        "rest_excess_pct": 0.19,
+        "diff_pp": -0.31
+      },
+      {
+        "data_as_of": "2026-11-19",
+        "tradable_from": "2026-11-20",
+        "run_id": "rec_20261119T190458_3e4bedd4",
+        "n": 5,
+        "top2_excess_pct": 0.2,
+        "rest_excess_pct": -0.38,
+        "diff_pp": 0.58
+      },
+      {
+        "data_as_of": "2026-11-23",
+        "tradable_from": "2026-11-24",
+        "run_id": "rec_20261123T183047_27090202",
+        "n": 5,
+        "top2_excess_pct": 3.41,
+        "rest_excess_pct": 4.67,
+        "diff_pp": -1.26
+      },
+      {
+        "data_as_of": "2026-11-24",
+        "tradable_from": "2026-11-25",
+        "run_id": "rec_20261124T165821_552f72ac",
+        "n": 5,
+        "top2_excess_pct": 1.73,
+        "rest_excess_pct": 0.78,
+        "diff_pp": 0.94
+      },
+      {
+        "data_as_of": "2026-11-25",
+        "tradable_from": "2026-11-26",
+        "run_id": "rec_20261125T171611_68e0f264",
+        "n": 5,
+        "top2_excess_pct": -5.32,
+        "rest_excess_pct": -3.79,
+        "diff_pp": -1.53
+      },
+      {
+        "data_as_of": "2026-11-26",
+        "tradable_from": "2026-11-27",
+        "run_id": "rec_20261126T183546_05832bfc",
+        "n": 5,
+        "top2_excess_pct": -7.33,
+        "rest_excess_pct": -7.16,
+        "diff_pp": -0.17
+      },
+      {
+        "data_as_of": "2026-11-27",
+        "tradable_from": "2026-11-30",
+        "run_id": "rec_20261127T191718_8a3d6229",
+        "n": 5,
+        "top2_excess_pct": -1.14,
+        "rest_excess_pct": -0.44,
+        "diff_pp": -0.71
+      },
+      {
+        "data_as_of": "2026-11-30",
+        "tradable_from": "2026-12-01",
+        "run_id": "rec_20261130T164516_abd7682e",
+        "n": 5,
+        "top2_excess_pct": 0.51,
+        "rest_excess_pct": 0.09,
+        "diff_pp": 0.41
+      },
+      {
+        "data_as_of": "2026-12-01",
+        "tradable_from": "2026-12-03",
+        "run_id": "rec_20261202T221505_1a56e031",
+        "n": 5,
+        "top2_excess_pct": 1.25,
+        "rest_excess_pct": 0.4,
+        "diff_pp": 0.85
+      },
+      {
+        "data_as_of": "2026-12-02",
+        "tradable_from": "2026-12-03",
+        "run_id": "rec_20261202T224507_48d0f1ae",
+        "n": 5,
+        "top2_excess_pct": 1.24,
+        "rest_excess_pct": 2.55,
+        "diff_pp": -1.31
+      },
+      {
+        "data_as_of": "2026-12-03",
+        "tradable_from": "2026-12-04",
+        "run_id": "rec_20261203T164513_7e6cdea5",
+        "n": 5,
+        "top2_excess_pct": 4.16,
+        "rest_excess_pct": 0.75,
+        "diff_pp": 3.41
+      },
+      {
+        "data_as_of": "2026-12-04",
+        "tradable_from": "2026-12-07",
+        "run_id": "rec_20261204T164521_95a1ca14",
+        "n": 5,
+        "top2_excess_pct": -0.48,
+        "rest_excess_pct": 0.61,
+        "diff_pp": -1.09
+      },
+      {
+        "data_as_of": "2026-12-07",
+        "tradable_from": "2026-12-08",
+        "run_id": "rec_20261207T164511_1f0fe7af",
+        "n": 5,
+        "top2_excess_pct": -1.2,
+        "rest_excess_pct": -1.33,
+        "diff_pp": 0.13
+      },
+      {
+        "data_as_of": "2026-12-08",
+        "tradable_from": "2026-12-09",
+        "run_id": "rec_20261208T164515_dfd27cac",
+        "n": 5,
+        "top2_excess_pct": 0.58,
+        "rest_excess_pct": -1.53,
+        "diff_pp": 2.11
+      }
+    ]
+  },
+  "latest": {
+    "run_id": "rec_20261210T164511_77c56245",
+    "data_as_of": "2026-12-10",
+    "tradable_from": "2026-12-11",
+    "generated_at": "2026-12-10T16:45:11",
+    "candidate_n": 15,
+    "weights": {
+      "technical": 0.65,
+      "event": 0.35
+    },
+    "top5": [
+      {
+        "rank": 1,
+        "code": "600887.SH",
+        "name": "伊利股份",
+        "industry": "乳制品",
+        "composite": 89.2,
+        "technical": 98.0,
+        "event": 73.0,
+        "close": 34.55,
+        "ret20": 11.45,
+        "rsi": 69.1
+      },
+      {
+        "rank": 2,
+        "code": "600519.SH",
+        "name": "贵州茅台",
+        "industry": "白酒",
+        "composite": 84.8,
+        "technical": 98.0,
+        "event": 60.4,
+        "close": 1525.52,
+        "ret20": 8.17,
+        "rsi": 65.1
+      },
+      {
+        "rank": 3,
+        "code": "000858.SZ",
+        "name": "五 粮 液",
+        "industry": "白酒",
+        "composite": 83.0,
+        "technical": 91.9,
+        "event": 66.4,
+        "close": 79.24,
+        "ret20": 9.1,
+        "rsi": 73.2
+      },
+      {
+        "rank": 4,
+        "code": "688256.SH",
+        "name": "寒武纪",
+        "industry": "半导体",
+        "composite": 81.7,
+        "technical": 85.3,
+        "event": 75.1,
+        "close": 1019.39,
+        "ret20": 4.77,
+        "rsi": 53.3
+      },
+      {
+        "rank": 5,
+        "code": "002415.SZ",
+        "name": "海康威视",
+        "industry": "IT设备",
+        "composite": 81.2,
+        "technical": 98.0,
+        "event": 50.0,
+        "close": 35.49,
+        "ret20": 4.75,
+        "rsi": 59.5
+      }
+    ],
+    "evidence": 21
+  },
+  "demo": {
+    "family": "示例家族（虚构）",
+    "as_of": "2026-12-04",
+    "total_value": 5689000.0,
+    "invested_value": 5101500.0,
+    "cash_value": 587500.0,
+    "invested_ratio": 89.67,
+    "target_return": 0.07,
+    "risk_capacity": 4,
+    "risk_willingness": 3,
+    "max_drawdown": 0.18,
+    "saa_targets": {
+      "equity": 0.6,
+      "fixed_income": 0.3,
+      "cash": 0.1,
+      "other": 0.0
+    },
+    "rebalance_trigger": "最大偏离 0.50% < 阈值 5.00%",
+    "ips_check": {
+      "passed": true,
+      "liquidity_coverage": 1.175
+    },
+    "goals": [
+      {
+        "name": "家庭流动性",
+        "target": 2000000.0,
+        "funded": 409500.0,
+        "progress": 20.47,
+        "remaining": 1590500.0,
+        "target_date": "2027-12-31"
+      },
+      {
+        "name": "退休储备",
+        "target": 20000000.0,
+        "funded": 852000.0,
+        "progress": 4.26,
+        "remaining": 19148000.0,
+        "target_date": "2038-12-31"
+      },
+      {
+        "name": "子女教育",
+        "target": 3000000.0,
+        "funded": 4427500.0,
+        "progress": 147.58,
+        "remaining": 0.0,
+        "target_date": "2032-09-01"
+      }
+    ],
+    "source": "astock.advisor.ips.demo_advisor_context()"
+  },
+  "generated_at": "2026-12-10T21:14:46"
+}
