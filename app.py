@@ -47,12 +47,7 @@ from astock.advisor.portfolio import (
     build_portfolio_review,
 )
 from astock.advisor.research import (
-    CAPABILITIES,
-    RESEARCH_LENSES,
     InstrumentDrawer,
-    ResearchBoard,
-    ResearchCard,
-    current_code_version,
     render_research_landing_html,
 )
 from astock.advisor.today import build_today
@@ -501,10 +496,7 @@ _SHELL: dict[str, object] = {}
 
 
 def _build_research_landing() -> str:
-    """研究区首屏：标的抽屉 + 13 能力导航 + 一张明确的占位研究卡片。
-
-    占位卡片不是投资结论，只证明 ResearchCard 的必填来源信息已接入真实渲染路径。
-    """
+    """研究区首屏：标的抽屉 + 能力导航；不做“入口已装配”式自证。"""
     codes = list(load_stocks())
     code = codes[0] if codes else "全市场"
     drawer = InstrumentDrawer(
@@ -513,18 +505,7 @@ def _build_research_landing() -> str:
         kind="股票" if codes else "市场",
         data_as_of=_data_as_of_label(),
     )
-    card = ResearchCard(
-        title="研究入口已装配",
-        conclusion="从标的抽屉或 13 项能力进入具体研究；尚未运行研究时不做任何判断。",
-        instrument=code,
-        data_as_of=_data_as_of_label(),
-        params={"capabilities": len(CAPABILITIES), "lenses": len(RESEARCH_LENSES)},
-        evidence=("13 项旧 Tab 能力已注册到 Research", "标的抽屉覆盖全部能力的统一入口"),
-        counter_evidence=("尚未运行具体研究；此卡片不是投资结论", "数据时点来自本地缓存，可能滞后"),
-        code_version=current_code_version(),
-    )
-    board = ResearchBoard().add(card)
-    landing = render_research_landing_html(drawer=drawer, cards=board.cards)
+    landing = render_research_landing_html(drawer=drawer)
     _RESEARCH_LANDING["html"] = landing
     return landing
 

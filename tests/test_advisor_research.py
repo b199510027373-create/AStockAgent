@@ -449,7 +449,7 @@ def test_legacy_routes_can_roll_back_via_argument_or_env() -> None:
     assert by_arg.tab == "backtest"
     assert by_arg.redirected is False
     assert by_arg.legacy is True
-    assert by_arg.workspace_title == "旧版 Tab"
+    assert by_arg.workspace_title == "兼容视图"
 
     by_env = resolve_route("回测", environ={"ASTOCK_LEGACY_REDIRECT": "0"})
     assert by_env.workspace == LEGACY_WORKSPACE
@@ -518,13 +518,14 @@ def test_legacy_tab_aliases_are_single_sourced() -> None:
 
 
 def test_app_mounts_research_landing_before_legacy_tabs() -> None:
-    """首屏必须真实装配抽屉、卡片与 13 能力导航，而不只是模型层单测。"""
+    """首屏必须真实装配抽屉与能力导航，且不出现“入口已装配”式自证卡片。"""
     import app as app_module
 
     markup = app_module._RESEARCH_LANDING["html"]
     assert "ad-research-landing" in markup
     assert "ad-instrument-drawer" in markup
-    assert "ad-research-card" in markup
+    assert "ad-research-card" not in markup
+    assert "研究结论" in markup
     assert markup.count('data-research-tool="') >= 26
     config = app_module.app.get_config_file()
     elem_ids = {component.get("props", {}).get("elem_id") for component in config["components"]}
