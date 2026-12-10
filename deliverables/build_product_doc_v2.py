@@ -1,4 +1,4 @@
-"""生成《AStockAgent 私人证券研究台 · 产品文档 v2.0》PDF。
+"""生成《AStockAgent 私人证券研究台 · 产品文档 v2.1》PDF。
 
 数据：deliverables/product_facts_20261210_20d.json（近 20 个交易日窗口 + demo）
 截图：docs/advisor-demo/01–06、13（真实浏览器拍摄）
@@ -32,7 +32,7 @@ from reportlab.platypus import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "deliverables" / "AStockAgent_产品文档_v2.0.pdf"
+OUT = ROOT / "deliverables" / "AStockAgent_产品文档_v2.1.pdf"
 SHOTS = ROOT / "docs" / "advisor-demo"
 FACTS = json.loads((ROOT / "deliverables" / "product_facts_20261210_20d.json").read_text("utf-8"))
 
@@ -135,6 +135,24 @@ def shot(name: str, caption: str, st, *, max_h: float = 8.4 * cm, crop_box: tupl
     return [Image(str(path), width=width, height=height), p(caption, st["caption"])]
 
 
+
+def wide_shot(name: str, caption: str, st, *, bottom: int) -> list:
+    """整页截图按内容切首屏，显式给宽高（避免 ReportLab 用原始文件比例）。"""
+    cache = ROOT / "deliverables" / "_v2_shots"
+    cache.mkdir(exist_ok=True)
+    src = SHOTS / name
+    out = cache / f"{Path(name).stem}_wide_{bottom}.png"
+    with PILImage.open(src) as im:
+        im.crop((0, 0, min(im.width, 1440), min(im.height, bottom))).save(out)
+    with PILImage.open(out) as im:
+        w, h = im.size
+    width = CONTENT_W - 0.8 * cm
+    height = width * h / w
+    img = Image(str(out), width=width, height=height)
+    img.hAlign = "LEFT"
+    return [p(caption, st["caption"]), Spacer(1, 0.15 * cm), img]
+
+
 def kpi_band(items: list[tuple[str, str]], st) -> Table:
     top = [p(v, ParagraphStyle("v", fontName="Sans-Bold", fontSize=17, leading=21, textColor=colors.white,
                                alignment=TA_CENTER)) for v, _ in items]
@@ -160,7 +178,7 @@ def on_page(canvas, doc):
     canvas.rect(0, 0, A4[0], A4[1], stroke=0, fill=1)
     canvas.setFillColor(MUTED)
     canvas.setFont("Sans", 7.6)
-    canvas.drawString(2 * cm, 1.35 * cm, f"AStockAgent 产品文档 v2.0 · {WIN['end']}")
+    canvas.drawString(2 * cm, 1.35 * cm, f"AStockAgent 产品文档 v2.1 · {WIN['end']}")
     canvas.drawRightString(A4[0] - 2 * cm, 1.35 * cm, f"第 {doc.page} 页")
     canvas.restoreState()
 
@@ -173,7 +191,7 @@ def build() -> None:
     # ---------- 封面 ----------
     flow.append(Spacer(1, 5.2 * cm))
     flow.append(p("AStockAgent", st["title"]))
-    flow.append(p("私人证券研究台 · 产品文档 v2.0", ParagraphStyle(
+    flow.append(p("私人证券研究台 · 产品文档 v2.1", ParagraphStyle(
         "t2", fontName="Sans-Bold", fontSize=19, leading=26, textColor=GOLD)))
     flow.append(Spacer(1, 0.5 * cm))
     flow.append(p("把「今天该看什么 → 为什么 → 证据 → 决定了什么 → 怎么复盘」串成一条可追溯的链路",
@@ -211,7 +229,7 @@ def build() -> None:
     flow.append(table([
         ["项目", "内容"],
         ["文档", "AStockAgent 私人证券研究台 · 产品文档"],
-        ["版本 / 日期", "v2.0 · 2026-12-10"],
+        ["版本 / 日期", "v2.1 · 2026-12-10"],
         ["适用对象", "产品/技术评审、面试讲解、真实用户试用"],
         ["范围", "定位、信息架构、示例家族链路、近 20 个交易日实测、架构、取舍、边界、复现"],
         ["不包含", "收益承诺、投资建议、全 A 覆盖结论、多租户方案"],
@@ -234,8 +252,9 @@ def build() -> None:
         ["10", "可靠性与运维"],
         ["11", "复现与自测"],
         ["12", "路线图"],
-        ["附录 A", "真实截图索引"],
-        ["附录 B", "口径与版本"],
+        ["附录 A", "真实界面（全幅截图）"],
+        ["附录 B", "截图索引"],
+        ["附录 C", "口径与版本"],
     ]
     flow.append(table(toc, st, widths=[2.2 * cm, CONTENT_W - 2.2 * cm]))
     flow.append(PageBreak())
@@ -604,11 +623,27 @@ def build() -> None:
     flow.append(table([
         ["阶段", "内容", "状态"],
         ["已完成", "Advisor Shell 六工作区、决策 Brief/写账本、demo 家族与截图、20 日窗口统计", "2026-12"],
-        ["本阶段", "产品文档 v2.0、面试教学材料、真实截图与复现步骤", "2026-12-10"],
+        ["本阶段", "产品文档 v2.1、面试教学材料、真实截图与复现步骤", "2026-12-10"],
         ["下一步", "真实账本接入（BOOK/IPS/POLICY 配置向导）、T+5/T+20 样本累积、UI polish 5 条", "待排期"],
         ["之后", "数据健康夜间任务、PIT/统计扩展、报告导出 PDF", "计划中"],
     ], st, widths=[2.2 * cm, 10.4 * cm, CONTENT_W - 12.6 * cm]))
-    flow.append(p("附录 A. 真实截图索引", st["h1"]))
+    flow.append(PageBreak())
+    flow.append(p("附录 A. 真实界面（全幅截图）", st["h1"]))
+    flow.append(p(
+        "以下六张为 1440 宽的整页截图（按内容切成首屏段），不是示意图；页面上的对象/时间窗/数据时点、"
+        "目标缺口、决策状态都可以在运行中的界面里逐一核对。", st["body"]))
+    full = [
+        ("01-today-light.png", "A1 今日：对象/时间窗/数据时点/视图时点 + 目标缺口 + 今日 3 件事", 1500),
+        ("02-portfolio-light.png", "A2 组合：SAA vs 实际、账户/币种/成员、风险与再平衡", 1500),
+        ("03-research-light.png", "A3 研究：13 项能力入口，未运行具体研究时不做判断", 1500),
+        ("04-decision-light.png", "A4 决策：Brief JSON → 预览 → 确认人 → 写 ledger（executed=False）", 1445),
+        ("05-memory-light.png", "A5 记忆：决策账本 dec-demo-20261210，谁确认、何时、结果", 1490),
+        ("06-reports-light.png", "A6 报告：复用同一份 briefing/portfolio/memory，数字同源", 1500),
+    ]
+    for name, cap, bottom in full:
+        flow += wide_shot(name, cap, st, bottom=bottom)
+        flow.append(PageBreak())
+    flow.append(p("附录 B. 截图索引", st["h1"]))
     flow.append(table([
         ["#", "文件", "内容"],
         ["1", "docs/advisor-demo/01-today-light.png", "今日驾驶舱：四件套、目标缺口、今日 3 件事"],
@@ -620,7 +655,7 @@ def build() -> None:
         ["7", "docs/advisor-demo/13-mobile-decision-confirm.png", "移动端确认流（390×844）"],
     ], st, widths=[0.9 * cm, 7.6 * cm, CONTENT_W - 8.5 * cm]))
     flow.append(Spacer(1, 0.3 * cm))
-    flow.append(p("附录 B. 口径与版本", st["h1"]))
+    flow.append(p("附录 C. 口径与版本", st["h1"]))
     flow += bullets([
         "综合分 = 0.65×技术 + 0.35×事件；技术分 = 0.45×绝对规则 + 0.55×候选池排名分位；",
         "批次：一次生成写一条 runs（run_id、data_as_of、tradable_from、generated_at、source、diagnostics），"  # noqa: ISC004
@@ -634,6 +669,7 @@ def build() -> None:
         ["版本", "日期", "变更"],
         ["v1.5", "2026-12-08", "13-Tab 版产品说明，保留最新交易日案例"],
         ["v2.0", "2026-12-10", "重构为私人证券研究台：六工作区、四模式、示例家族链路、近 20 个交易日实测、架构/取舍/边界"],
+        ["v2.1", "2026-12-10", "附录 A 增加六工作区全幅真实截图（1440 宽整页首屏）"],
     ], st, widths=[1.6 * cm, 2.6 * cm, CONTENT_W - 4.2 * cm]))
     flow.append(Spacer(1, 0.3 * cm))
     flow.append(p("免责声明：本项目仅用于技术学习与研究，所有输出均不构成投资建议。示例家族为虚构；"
@@ -642,7 +678,7 @@ def build() -> None:
     doc = SimpleDocTemplate(
         str(OUT), pagesize=A4,
         leftMargin=2 * cm, rightMargin=2 * cm, topMargin=1.9 * cm, bottomMargin=1.9 * cm,
-        title="AStockAgent 产品文档 v2.0", author="AStockAgent",
+        title="AStockAgent 产品文档 v2.1", author="AStockAgent",
     )
     doc.build(flow, onFirstPage=on_page, onLaterPages=on_page)
     print(f"PDF -> {OUT} ({OUT.stat().st_size} bytes)")
