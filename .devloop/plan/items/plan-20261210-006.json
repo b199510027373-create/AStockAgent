@@ -1,0 +1,43 @@
+{
+  "id": "plan-20261210-006",
+  "title": "本地小模型接入与基线（可选 provider）",
+  "description": "单用户私密版完成后，在服务器/本机接入可选本地小模型（Ollama/vLLM + 14B/32B），把 LLM provider 抽象成可切换；DeepSeek API 保持默认，本地模型只作为可选/降级，不直接接管主会话。重点记录显存、延迟、工具调用失败类型，为后续可靠性评测提供基线。",
+  "status": "todo",
+  "priority": "P1",
+  "milestone": "ms-saas",
+  "owner": "human",
+  "start": "2026-12-12",
+  "due": "2026-12-14",
+  "estimateH": 12,
+  "progress": 0,
+  "acceptance": [
+    "Ollama/vLLM 本地起 14B/32B，OpenAI-compatible 可调用；记录显存/首 token/吞吐",
+    "配置可切换 provider，DeepSeek API 仍为默认；本地失败可回退",
+    "10 条 smoke 覆盖单轮问答/摘要/工具调用/引用，记录失败类型",
+    "本地 key 与数据不出本机；日志/截图不回显",
+    "文档记录模型、量化、显存、启动命令与限制"
+  ],
+  "tags": [
+    "local-llm",
+    "provider",
+    "ollama",
+    "vllm",
+    "after-single-user"
+  ],
+  "deps": [
+    "plan-20261210-004"
+  ],
+  "links": {
+    "adr": [
+      "adr-0021"
+    ],
+    "files": [
+      ".env.example",
+      "astock/llm.py",
+      "docs/本地模型接入.md"
+    ],
+    "module": []
+  },
+  "createdAt": "2026-12-10T10:54:07.875Z",
+  "updatedAt": "2026-12-10T10:54:07.875Z"
+}

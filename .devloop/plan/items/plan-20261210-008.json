@@ -1,0 +1,41 @@
+{
+  "id": "plan-20261210-008",
+  "title": "小模型微调/训练（后置，先评测再投入）",
+  "description": "后置训练/微调计划：在本地小模型可靠性评测完成后，才评估 LoRA/QLoRA 微调或领域继续预训练。数据只用公开/合成/用户授权样本，排除真实持仓与未公开研报；先做小规模可复现实验，不承诺效果。只有评测不劣于基线才进入候选，训练失败不阻塞产品。",
+  "status": "backlog",
+  "priority": "P2",
+  "milestone": "ms-saas",
+  "owner": "human",
+  "start": null,
+  "due": null,
+  "estimateH": 40,
+  "progress": 0,
+  "acceptance": [
+    "构建只含公开/合成/用户授权的训练集，排除隐私持仓与未公开研报",
+    "LoRA/QLoRA 可复现训练脚本与基线对比；记录显存/时间/成本",
+    "训练后模型在可靠性评测集上不劣于基线，才允许进入候选",
+    "授权/许可证/数据来源与删除机制写清"
+  ],
+  "tags": [
+    "local-llm",
+    "training",
+    "lora",
+    "backlog",
+    "after-reliability"
+  ],
+  "deps": [
+    "plan-20261210-007"
+  ],
+  "links": {
+    "adr": [
+      "adr-0021"
+    ],
+    "files": [
+      "training/README.md",
+      "training/lora_sft.py"
+    ],
+    "module": []
+  },
+  "createdAt": "2026-12-10T10:54:21.363Z",
+  "updatedAt": "2026-12-10T10:54:21.363Z"
+}

@@ -2,7 +2,7 @@
   "id": "plan-20261210-005",
   "title": "多用户 SaaS：认证、租户隔离、BYOK 加密与限流",
   "description": "两步走第二步：只有单用户版稳定后才启动。把当前单用户私密版升级为多用户 SaaS：注册/登录、租户隔离、每用户独立工作区与数据库、BYOK 加密、配额/限流、审计、管理后台、Tushare/DeepSeek 用量与条款检查。不要与单用户版同一天开工；先保证单用户版可交付。",
-  "status": "backlog",
+  "status": "cancelled",
   "priority": "P2",
   "milestone": "ms-saas",
   "owner": "human",
@@ -19,11 +19,10 @@
     "单用户版已有验收全部回归通过"
   ],
   "tags": [
-    "multi-user",
     "saas",
-    "auth",
-    "tenancy",
-    "later"
+    "multi-user",
+    "cancelled",
+    "deferred"
   ],
   "deps": [
     "plan-20261210-004"
@@ -41,5 +40,5 @@
     ]
   },
   "createdAt": "2026-12-10T10:40:25.533Z",
-  "updatedAt": "2026-12-10T10:40:37.235Z"
+  "updatedAt": "2026-12-10T10:53:58.333Z"
 }
