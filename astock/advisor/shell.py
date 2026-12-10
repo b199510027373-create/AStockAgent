@@ -975,6 +975,13 @@ def build_advisor_shell(
                         elem_id=f"ad-tree-{LEGACY_WORKSPACE}",
                     )
                     tree_buttons.append((LEGACY_WORKSPACE, legacy_button))
+                gr.HTML(
+                    '<div class="ad-tree-foot">'
+                    '<div class="ad-kicker">当前对象</div>'
+                    f'<div class="ad-tree-foot-name">{_e(obj)}</div>'
+                    f'<div class="ad-tree-foot-meta">{_e(data_as_of)} · {_e(source)}</div>'
+                    "</div>"
+                )
 
             with gr.Column(scale=8, elem_classes=["ad-canvas"]):
                 columns: dict[str, Any] = {}
@@ -1071,6 +1078,13 @@ def build_advisor_shell(
                                     "</p></div>"
                                 )
                             else:
+                                gr.HTML(
+                                    _page_head(
+                                        "研究",
+                                        "从行情、筛选、因子到策略与回测；研究结论在这里形成，进入决策前补齐证据与反证。",
+                                        "分析",
+                                    )
+                                )
                                 research_banner = research_builder()
                         columns[workspace.id] = column
 
@@ -1342,6 +1356,89 @@ def advisor_js() -> str:
   themeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
   document.addEventListener('DOMContentLoaded', () => { syncWorkspaces(); syncTheme(); });
   window.addEventListener('load', () => { observeGradio(); syncWorkspaces(); syncTheme(); });
+})();
+</script>
+<script>
+/* 2026-12-10：Bento 分组 + 视口内滚动 + 滚动进度/轻微视差。
+   只重组 .ad-workspace-md 的排版，不改业务字段；重复渲染用 data 标记防抖。 */
+(() => {
+  let queued = false;
+  const spanFor = (section) => {
+    const text = (section.textContent || '').replace(/\\s+/g, '');
+    const table = section.querySelector('table');
+    const heading = (section.querySelector('h2,h3')?.textContent || '');
+    if (section.querySelector('h1')) return '12';
+    if (table || text.length > 220 || /证据|归因|持仓|风险|报告|参数/.test(heading)) return '12';
+    return '6';
+  };
+  const wrapOne = (box) => {
+    if (!box) return;
+    const root = box.querySelector(':scope > .prose') || box.querySelector(':scope > .md') || box;
+    if (root.dataset.adBento === '1' && root.querySelector('.ad-bento-card')) return;
+    const kids = Array.from(root.children || []);
+    if (!kids.some((node) => node.matches && node.matches('h2,h3'))) return;
+    root.dataset.adBento = '1';
+    box.dataset.adBento = '1';
+    box.classList.remove('ad-bento');
+    root.classList.add('ad-bento');
+    let section = null;
+    for (const node of kids) {
+      if (node.matches && node.matches('h2,h3')) {
+        section = document.createElement('section');
+        section.className = 'ad-bento-card';
+        root.insertBefore(section, node);
+        section.appendChild(node);
+        continue;
+      }
+      if (!section) {
+        section = document.createElement('section');
+        section.className = 'ad-bento-card';
+        root.insertBefore(section, node);
+      }
+      section.appendChild(node);
+    }
+    root.querySelectorAll(':scope > .ad-bento-card').forEach((card) => {
+      card.dataset.span = spanFor(card);
+      if (card.querySelector('table')) card.dataset.span = '12';
+      if (card.dataset.span === '12') card.classList.add('ad-bento-card--wide');
+      if (card.dataset.span === '4') card.classList.add('ad-bento-card--narrow');
+    });
+  };
+  const attachCanvas = () => {
+    const canvas = document.querySelector('.ad-canvas');
+    if (!canvas || canvas.dataset.adScroll === '1') return;
+    canvas.dataset.adScroll = '1';
+    const bar = document.createElement('div');
+    bar.className = 'ad-scroll-progress';
+    const fill = document.createElement('i');
+    bar.appendChild(fill);
+    canvas.prepend(bar);
+    let timer = 0;
+    const paint = () => {
+      const max = Math.max(1, canvas.scrollHeight - canvas.clientHeight);
+      const ratio = Math.min(1, Math.max(0, canvas.scrollTop / max));
+      fill.style.width = (ratio * 100).toFixed(2) + '%';
+      canvas.style.setProperty('--ad-parallax', (-canvas.scrollTop * 0.035).toFixed(1) + 'px');
+      canvas.classList.add('is-scrolling');
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => canvas.classList.remove('is-scrolling'), 420);
+    };
+    canvas.addEventListener('scroll', paint, { passive: true });
+    paint();
+  };
+  const decorate = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      document.querySelectorAll('.ad-workspace-md').forEach(wrapOne);
+      attachCanvas();
+    });
+  };
+  const observer = new MutationObserver(decorate);
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+  document.addEventListener('DOMContentLoaded', decorate);
+  window.addEventListener('load', decorate);
 })();
 </script>
 """

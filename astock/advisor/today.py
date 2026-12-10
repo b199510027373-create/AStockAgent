@@ -40,11 +40,11 @@ DISCLAIMER = (
     "行情可能延迟，交易决策与后果由用户自行承担。"
 )
 
-MetricStatus = Literal["ok", "stale", "unavailable", "assumption"]
+MetricStatus = Literal["ok", "warning", "stale", "unavailable", "assumption"]
 ActionSeverity = Literal["critical", "high", "medium", "low"]
 RiskLevel = Literal["high", "medium", "low"]
 
-_METRIC_STATUSES = frozenset({"ok", "stale", "unavailable", "assumption"})
+_METRIC_STATUSES = frozenset({"ok", "warning", "stale", "unavailable", "assumption"})
 _SEVERITIES = frozenset({"critical", "high", "medium", "low"})
 _SEVERITY_ORDER: Mapping[str, int] = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 _CURRENCY_SYMBOLS: Mapping[str, str] = {"CNY": "¥", "USD": "$", "HKD": "HK$", "EUR": "€", "JPY": "¥"}
@@ -304,15 +304,20 @@ class TodayBriefing:
             "",
             "## 一屏概览",
             "",
-            "| 指标 | 数值 | 数据时点 | 来源 | 说明 |",
-            "| --- | --- | --- | --- | --- |",
+            '<div class="ad-kpi-row">',
         ]
         for metric in (self.net_assets, self.invested, self.cash, self.goal_completion, self.risk):
+            as_of = metric.data_as_of.isoformat() if metric.data_as_of else "—"
+            risk_class = " ad-kpi--risk" if metric.metric_id == "risk" else ""
             lines.append(
-                f"| {metric.label} | {metric.display} | "
-                f"{metric.data_as_of.isoformat() if metric.data_as_of else '—'} | "
-                f"{metric.source} | {_cell(metric.note) or '—'} |"
+                f'<div class="ad-kpi ad-kpi--{_cell(metric.status)}{risk_class}">'
+                f'<div class="ad-kpi-label">{_cell(metric.label)}</div>'
+                f'<div class="ad-kpi-value">{_cell(metric.display)}</div>'
+                f'<div class="ad-kpi-meta">{as_of} · {_cell(metric.source)}</div>'
+                f'<div class="ad-kpi-note">{_cell(metric.note) or "—"}</div>'
+                "</div>"
             )
+        lines.extend(["</div>"])
 
         lines.extend(["", "## 目标还差多少", ""])
         if self.goals:
@@ -693,7 +698,7 @@ def _risk_metric(context: AdvisorContext, items: tuple[RiskItem, ...]) -> tuple[
         value=float(len(breaches)),
         display=display,
         unit="alerts",
-        status="ok",
+        status="warning" if level != "low" else "ok",
         data_as_of=check.as_of,
         source="ips",
         evidence=evidence,

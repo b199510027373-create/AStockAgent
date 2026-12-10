@@ -1,7 +1,7 @@
 {
   "family": "示例家族（虚构）",
   "data_as_of": "2026-12-04",
-  "generated_at": "2026-12-10T14:27:09.009392+00:00",
+  "generated_at": "2026-12-10T15:56:15.414158+00:00",
   "generator": "tests/test_advisor_demo.py::capture_demo_screenshots",
   "viewports": {
     "desktop": {
@@ -19,104 +19,104 @@
       "workspace": "today",
       "theme": "light",
       "width": 1440,
-      "height": 2499,
-      "bytes": 339931
+      "height": 1000,
+      "bytes": 203035
     },
     {
       "file": "02-portfolio-light.png",
       "workspace": "portfolio",
       "theme": "light",
       "width": 1440,
-      "height": 5580,
-      "bytes": 775837
+      "height": 1000,
+      "bytes": 195605
     },
     {
       "file": "03-research-light.png",
       "workspace": "research",
       "theme": "light",
       "width": 1440,
-      "height": 2379,
-      "bytes": 248489
+      "height": 1000,
+      "bytes": 221827
     },
     {
       "file": "04-decision-light.png",
       "workspace": "decision",
       "theme": "light",
       "width": 1440,
-      "height": 1511,
-      "bytes": 176312
+      "height": 1000,
+      "bytes": 224191
     },
     {
       "file": "05-memory-light.png",
       "workspace": "memory",
       "theme": "light",
       "width": 1440,
-      "height": 1625,
-      "bytes": 181528
+      "height": 1000,
+      "bytes": 183830
     },
     {
       "file": "06-reports-light.png",
       "workspace": "reports",
       "theme": "light",
       "width": 1440,
-      "height": 3725,
-      "bytes": 507762
+      "height": 1000,
+      "bytes": 225534
     },
     {
       "file": "07-today-dark.png",
       "workspace": "today",
       "theme": "dark",
       "width": 1440,
-      "height": 2499,
-      "bytes": 388669
+      "height": 1000,
+      "bytes": 184724
     },
     {
       "file": "08-portfolio-dark.png",
       "workspace": "portfolio",
       "theme": "dark",
       "width": 1440,
-      "height": 5580,
-      "bytes": 909660
+      "height": 1000,
+      "bytes": 166515
     },
     {
       "file": "09-research-dark.png",
       "workspace": "research",
       "theme": "dark",
       "width": 1440,
-      "height": 2379,
-      "bytes": 256215
+      "height": 1000,
+      "bytes": 194450
     },
     {
       "file": "10-decision-dark.png",
       "workspace": "decision",
       "theme": "dark",
       "width": 1440,
-      "height": 1510,
-      "bytes": 187276
+      "height": 1000,
+      "bytes": 202414
     },
     {
       "file": "11-memory-dark.png",
       "workspace": "memory",
       "theme": "dark",
       "width": 1440,
-      "height": 1513,
-      "bytes": 173038
+      "height": 1000,
+      "bytes": 165108
     },
     {
       "file": "12-reports-dark.png",
       "workspace": "reports",
       "theme": "dark",
       "width": 1440,
-      "height": 3725,
-      "bytes": 574274
+      "height": 1000,
+      "bytes": 189263
     },
     {
       "file": "13-mobile-decision-confirm.png",
       "workspace": "decision",
       "theme": "light",
       "width": 390,
-      "height": 3395,
-      "bytes": 185290
+      "height": 2368,
+      "bytes": 76431
     }
   ]
 }
