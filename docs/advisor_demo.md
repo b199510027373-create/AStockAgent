@@ -46,14 +46,14 @@
 ### 2.1 只跑离线验收（不启动浏览器）
 
 ```powershell
-$env:PYTHONPATH='C:\Users\b1995\Documents\AStockAgent'
+$env:PYTHONPATH=(Get-Location).Path
 .venv\Scripts\python.exe -m pytest tests/test_advisor_demo.py -q -m "not ui"
 ```
 
 ### 2.2 重拍全部截图（需要本机 Chrome 或 Edge）
 
 ```powershell
-$env:PYTHONPATH='C:\Users\b1995\Documents\AStockAgent'
+$env:PYTHONPATH=(Get-Location).Path
 $env:ADVISOR_DEMO_CAPTURE='1'
 .venv\Scripts\python.exe -m pytest tests/test_advisor_demo.py -q -m ui --timeout=600
 ```
