@@ -126,7 +126,8 @@ jobs:
       - name: Install CJK fonts for PNG export
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk \
+            || sudo apt-get install -y --no-install-recommends fonts-wqy-zenhei fonts-wqy-microhei
           count=$(fc-list :lang=zh | wc -l)
           echo "cjk_fonts=$count"
           test "$count" -gt 0
