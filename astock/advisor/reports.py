@@ -60,6 +60,7 @@ DISCLAIMER = (
 )
 
 _KINDS = (FACT, INFERENCE)
+_REPORT_ID_RE = re.compile(r"^report-\d{4}Q[1-4]$")
 
 
 class ReportError(ValueError):
@@ -438,7 +439,7 @@ def score_forecasts(
 
     verdicts = _latest_verdicts(outcomes)
     scored = [score_forecast(item, outcome_verdict=verdicts.get(item.decision_id)) for item in records]
-    scored.sort(key=lambda item: (item.due_date, item.created_at, item.forecast_id))
+    scored.sort(key=lambda item: (item.due_date, item.created_at, item.decision_id, item.forecast_id))
     return tuple(scored)
 
 
@@ -459,9 +460,9 @@ class ForecastLedger:
     def __post_init__(self) -> None:
         object.__setattr__(self, "entries", tuple(self.entries))
         object.__setattr__(self, "data_as_of", _day(self.data_as_of, "台账数据时点"))
-        ids = [item.forecast_id for item in self.entries]
-        if len(ids) != len(set(ids)):
-            raise ReportError("预测台账存在重复 forecast_id")
+        keys = [(item.decision_id, item.forecast_id) for item in self.entries]
+        if len(keys) != len(set(keys)):
+            raise ReportError("预测台账存在重复 (decision_id, forecast_id)")
 
     @classmethod
     def from_memory(
@@ -617,7 +618,14 @@ def _nav_facts(
 ) -> tuple[NavBlock, tuple[ReportEntry, ...]]:
     currency = context.portfolio.base_currency
     end_value = briefing.net_assets.value if briefing and briefing.net_assets.status != "unavailable" else None
-    source_label = "today:net_assets" if briefing else "advisor:valuation"
+    if briefing is not None:
+        end_source = "today:net_assets"
+        end_ref = "today.net_assets"
+        end_note = "估值时点值，不是季末交易日收盘净值。"
+    else:
+        end_source = "advisor:valuation"
+        end_ref = "context.portfolio.valuation"
+        end_note = ""
 
     start_value: float | None = None
     period_return: float | None = None
@@ -627,6 +635,9 @@ def _nav_facts(
         if len(in_quarter) >= 2:
             start_value = in_quarter[0].value
             end_value = in_quarter[-1].value
+            end_source = "memory:nav"
+            end_ref = "nav_series[-1]"
+            end_note = f"季内最后一个净值点（{in_quarter[-1].day.isoformat()}），不是估值时点值。"
             if start_value > 0:
                 period_return = end_value / start_value - 1.0
             note = (
@@ -635,6 +646,9 @@ def _nav_facts(
             )
         elif len(in_quarter) == 1:
             end_value = in_quarter[0].value
+            end_source = "memory:nav"
+            end_ref = "nav_series[0]"
+            end_note = f"季内唯一净值点（{in_quarter[0].day.isoformat()}），不是估值时点值。"
             note = f"季度内只有 1 个净值点（{in_quarter[0].day.isoformat()}），不计算季度收益。"
 
     performance = portfolio.performance if portfolio is not None else None
@@ -682,7 +696,7 @@ def _nav_facts(
         coverage=coverage,
         status=status,
         data_as_of=data_as_of,
-        source=source_label,
+        source=end_source,
         note=note,
     )
 
@@ -691,10 +705,10 @@ def _nav_facts(
             "nav-end",
             "期末净资产（估值时点）",
             _money(end_value, currency),
-            source=source_label,
+            source=end_source,
             data_as_of=data_as_of,
-            ref="today.net_assets" if briefing else "context.portfolio.valuation",
-            note="估值时点值，不是季末交易日收盘净值。" if briefing else "",
+            ref=end_ref,
+            note=end_note,
         ),
     ]
     if start_value is not None:
@@ -1061,7 +1075,7 @@ def _ledger_facts(ledger: ForecastLedger, data_as_of: date) -> tuple[ReportEntry
         )
         entries.append(
             _fact(
-                f"ledger-{item.forecast_id}",
+                f"ledger-{item.decision_id}-{item.forecast_id}",
                 f"预测 · {item.statement}",
                 f"置信度 {item.probability:.0%}；截止 {item.due_date.isoformat()}；结果 {result}；"
                 f"误差 {('—' if item.error is None else f'{item.error:+.3f}')}；"
@@ -1195,8 +1209,8 @@ class QuarterlyReport:
             raise ReportError("alpha 未证明声明不得改写或删除")
         if not self.no_auto_trade:
             raise ReportError("报告不得声明自动交易")
-        if not self.report_id.startswith("report-"):
-            raise ReportError("report_id 必须形如 report-YYYYQn")
+        if _REPORT_ID_RE.fullmatch(self.report_id) is None:
+            raise ReportError(f"report_id 必须形如 report-YYYYQn，实际为 {self.report_id!r}")
         entries = self.facts + self.inferences
         ids = [item.entry_id for item in entries]
         if len(ids) != len(set(ids)):
@@ -1752,6 +1766,11 @@ def export_report(
 
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    if (
+        _REPORT_ID_RE.fullmatch(report.report_id) is None
+        or Path(report.report_id).name != report.report_id
+    ):
+        raise ReportExportError(f"report_id 非法，拒绝导出：{report.report_id!r}")
     base_name = f"{report.report_id}-asof-{report.data_as_of.isoformat()}"
     files: dict[str, str] = {}
     digests: dict[str, str] = {}

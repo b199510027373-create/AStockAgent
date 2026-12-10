@@ -204,6 +204,57 @@ def _memory() -> MemorySnapshot:
     )
 
 
+def _cross_decision_memory() -> MemorySnapshot:
+    """两份决策各自使用同一个 forecast_id（ledger 的复合主键允许）。"""
+
+    created = datetime(2026, 10, 2, tzinfo=UTC)
+    hit_a = ForecastRecord(
+        forecast_id="fc-1",
+        decision_id="dec-a",
+        statement="沪深300 四季度不会跌破 4,000 点",
+        probability=0.7,
+        due_date=date(2026, 11, 20),
+        status=ForecastStatus.HIT,
+        resolution="截止日 000300.SH 收 4,120 点，未跌破 4,000",
+        resolved_at=datetime(2026, 11, 20, 15, 30, tzinfo=UTC),
+        created_at=created,
+    )
+    hit_b = ForecastRecord(
+        forecast_id="fc-1",
+        decision_id="dec-b",
+        statement="红利低波 11 月跑赢沪深300",
+        probability=0.6,
+        due_date=date(2026, 11, 25),
+        status=ForecastStatus.HIT,
+        resolution="11 月红利低波 +2.1%，沪深300 +1.5%，跑赢",
+        resolved_at=datetime(2026, 11, 25, 15, 30, tzinfo=UTC),
+        created_at=created,
+    )
+    decisions = tuple(
+        DecisionLogEntry(
+            decision_id=record.decision_id,
+            title=f"{record.decision_id} 的决策",
+            question="测试用决策",
+            status="confirmed",
+            as_of=date(2026, 10, 1),
+            data_as_of="2026-09-30",
+            horizon="3M",
+            recommendation="测试建议",
+            confirmed_by="家主",
+            confirmed_at="2026-10-01T09:00:00+00:00",
+            forecasts=(record,),
+        )
+        for record in (hit_a, hit_b)
+    )
+    forecasts = (hit_a, hit_b)
+    return MemorySnapshot(
+        decisions=decisions,
+        outcomes=(),
+        forecasts=forecasts,
+        calibration=forecast_calibration(list(forecasts)),
+    )
+
+
 @pytest.fixture(scope="module")
 def full_report():
     context = demo_advisor_context()
@@ -266,6 +317,32 @@ def test_report_covers_required_sections_and_marks_data_as_of(full_report) -> No
     assert all(item.kind == "inference" for item in report.inferences)
     assert any("不能推断 alpha" in item.value for item in report.inferences)
     assert ALPHA_STATEMENT not in {item.value for item in report.facts}
+
+
+def test_nav_end_fact_source_follows_memory_nav_when_present(full_report) -> None:
+    briefing_value = build_today(demo_advisor_context()).net_assets.value
+    assert briefing_value != pytest.approx(5_500_000.0)
+
+    nav_end = next(item for item in full_report.facts if item.entry_id == "nav-end")
+    assert full_report.nav.end_value == pytest.approx(5_500_000.0)
+    assert full_report.nav.source == "memory:nav"
+    assert nav_end.source == "memory:nav"
+    assert nav_end.ref == "nav_series[-1]"
+    assert "不是估值时点值" in nav_end.note
+    assert "2026-12-04" in nav_end.note
+
+
+def test_nav_end_fact_source_is_today_when_no_nav_series() -> None:
+    context = demo_advisor_context()
+    report = build_quarterly_report(context, briefing=build_today(context))
+    briefing_value = build_today(context).net_assets.value
+
+    nav_end = next(item for item in report.facts if item.entry_id == "nav-end")
+    assert report.nav.end_value == pytest.approx(briefing_value)
+    assert report.nav.source == "today:net_assets"
+    assert nav_end.source == "today:net_assets"
+    assert nav_end.ref == "today.net_assets"
+    assert "估值时点值" in nav_end.note
 
 
 def test_report_renders_required_sections_in_markdown_and_html(full_report) -> None:
@@ -405,6 +482,28 @@ def test_ledger_without_memory_is_empty_not_invented() -> None:
     assert "暂无预测记录" in ledger.review_markdown()
 
 
+def test_two_decisions_may_reuse_forecast_id(tmp_path: Path) -> None:
+    snapshot = _cross_decision_memory()
+    ledger = ForecastLedger.from_memory(snapshot, data_as_of=AS_OF)
+    assert [(item.decision_id, item.forecast_id) for item in ledger.entries] == [
+        ("dec-a", "fc-1"),
+        ("dec-b", "fc-1"),
+    ]
+
+    report = build_quarterly_report(demo_advisor_context(), memory=snapshot)
+    ledger_facts = [item for item in report.facts if item.entry_id.startswith("ledger-dec-")]
+    assert [item.entry_id for item in ledger_facts] == ["ledger-dec-a-fc-1", "ledger-dec-b-fc-1"]
+    assert [item.ref for item in ledger_facts] == ["dec-a", "dec-b"]
+
+    export = export_report(report, tmp_path, formats=("html",))
+    assert Path(export.files["html"]).is_file()
+    manifest = json.loads(Path(export.files["json"]).read_text(encoding="utf-8"))
+    assert manifest["data_as_of"] == AS_OF.isoformat()
+    html = Path(export.files["html"]).read_text(encoding="utf-8")
+    assert "预测 · 沪深300 四季度不会跌破 4,000 点" in html
+    assert "预测 · 红利低波 11 月跑赢沪深300" in html
+
+
 # ---------------------------------------------------------------------------
 # 导出：HTML / PDF / PNG + 数据时点
 # ---------------------------------------------------------------------------
@@ -528,6 +627,34 @@ def test_export_png_with_real_render(full_report, tmp_path: Path) -> None:
     assert len(data) > 1_000
 
 
+@pytest.mark.png
+def test_export_png_goals_bar_with_real_render(tmp_path: Path) -> None:
+    from astock.advisor.reports import _chart_spec
+
+    context = demo_advisor_context()
+    report = build_quarterly_report(context, briefing=build_today(context))
+    assert report.nav_series == ()
+    assert report.goals
+
+    spec = _chart_spec(report)
+    assert spec is not None
+    assert spec["kind"] == "bar"
+    assert spec["encode"] == {"x": "goal", "y": "progress"}
+    assert spec["data"]["fields"] == ["goal", "progress"]
+    assert spec["data"]["time_semantics"] == "none"
+    assert spec["meta"]["data_as_of"] == AS_OF.isoformat()
+
+    export = export_report(report, tmp_path, formats=("png",), png_mode="require")
+    assert export.png_error is None
+    data = Path(export.files["png"]).read_bytes()
+    assert data.startswith(b"\x89PNG\r\n\x1a\n")
+    assert len(data) > 1_000
+
+    manifest = json.loads(Path(export.files["json"]).read_text(encoding="utf-8"))
+    assert manifest["data_as_of"] == AS_OF.isoformat()
+    assert manifest["export"]["files"]["png"].endswith(".png")
+
+
 # ---------------------------------------------------------------------------
 # 报告不得夸大 / 不得篡改
 # ---------------------------------------------------------------------------
@@ -546,6 +673,19 @@ def test_report_guards_alpha_statement_and_duplicate_entries(full_report) -> Non
         replace(full_report, inferences=(*full_report.inferences, inference_in_inferences))
     with pytest.raises(ReportError):
         replace(full_report, report_id="q4")
+
+
+def test_report_id_must_match_quarter_pattern(full_report, tmp_path: Path) -> None:
+    for bad in ("report-2026Q5", "report-2026Q41", "report-2026Q4-extra", "report-../../x"):
+        with pytest.raises(ReportError, match="report-YYYYQn"):
+            replace(full_report, report_id=bad)
+
+    tampered = replace(full_report, report_id="report-2026Q4")
+    object.__setattr__(tampered, "report_id", "report-../../x")
+    with pytest.raises(ReportError, match="report_id 非法"):
+        export_report(tampered, tmp_path, formats=("html",))
+    assert not (tmp_path.parent.parent / "x-asof-2026-12-04.html").exists()
+    assert not any(tmp_path.iterdir())
 
 
 def test_report_entry_and_nav_point_validation() -> None:
