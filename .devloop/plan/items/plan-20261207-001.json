@@ -6,15 +6,16 @@
   "progress": 35,
   "id": "plan-20261207-001",
   "title": "Advisor Shell 与专业私密设计系统",
-  "description": "实现 ADR-019 的 advisor shell 与 ADR-020 的视觉 token：顶栏 Context Bar、左栏 Context Tree、右栏 Evidence Rail、底部 Artifact Tray、全局命令面板；建立米白/深墨/低饱和金的 Light/Dark 主题与字体/间距/组件基线。旧 13 Tab 路由保留重定向，不一次性删除。",
+  "description": "实现 ADR-019 的 advisor shell 与 ADR-020 的 Folio 视觉系统（2026-12-11 推翻顶栏 Tab+玻璃卡方向）：左侧案卷目录、中间连续文档、右侧页边证据、底部作品抽屉；Noto Serif/宋体标题 + sans 数据；暖米白/深墨/金 token 不变；旧路由保留但入口收进左栏。完成 13 张 demo 截图走查。",
   "start": "2026-12-11",
   "due": "2026-12-17",
   "estimateH": 24,
   "acceptance": [
-    "6 个工作区壳与 Context Bar 可切换，旧路由保留兼容",
-    "Light/Dark token 全部落到主题文件，无硬编码蓝白；Bento 12 列、玻璃卡、粘性顶栏/侧栏落地",
-    "Command Palette 可跳转对象/工作区/最近决策",
-    "截图走查通过：暖米白/深墨/金色、紧凑字阶、Bento 卡片，不像旧蓝白工具"
+    "旧顶栏工作区 Tab 不可见，工作区切换只在左栏案卷目录",
+    "顶部 letterhead/研究 landing 不再出现独立白卡/圆角卡",
+    "KPI 为纵向 ledger，1440/1280/1024 下数值不截断",
+    "13 张 demo 截图重拍且走查通过",
+    "ADR-020 2.8 与文案/测试同步，`133 passed`"
   ],
   "tags": [
     "advisor",
@@ -44,5 +45,5 @@
     ]
   },
   "createdAt": "2026-12-07T17:02:23.000Z",
-  "updatedAt": "2026-12-10T15:54:06.566Z"
+  "updatedAt": "2026-12-10T16:40:33.071Z"
 }

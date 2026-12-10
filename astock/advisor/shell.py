@@ -871,7 +871,7 @@ class AdvisorShell:
 _TREE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("资产", ("today", "portfolio")),
     ("投研", ("research",)),
-    ("决策", ("decision", "memory")),
+    ("决策流", ("decision", "memory")),
     ("交付", ("reports",)),
 )
 
@@ -953,7 +953,7 @@ def build_advisor_shell(
 
         with gr.Row(elem_classes=["ad-body"]):
             with gr.Column(scale=2, min_width=190, elem_classes=["ad-tree"]):
-                gr.HTML('<div class="ad-rail-title">上下文树</div>')
+                gr.HTML('<div class="ad-rail-title">案卷</div>')
                 tree_buttons: list[Any] = []
                 for group, ids in _TREE_GROUPS:
                     gr.HTML(f'<div class="ad-group-title">{_e(group)}</div>')
@@ -1252,6 +1252,12 @@ def advisor_js() -> str:
         column.classList.toggle('ad-workspace-on', want);
       }
     });
+    // 目录是唯一可见的一级导航；同步高亮，避免「点了但不知道在哪」。
+    const activeTree = document.getElementById('ad-tree-' + checked.value);
+    document.querySelectorAll('[id^="ad-tree-"]').forEach((node) => {
+      node.classList.toggle('is-active', node === activeTree);
+    });
+    flattenChrome();
   };
   // 一帧内最多同步一次：首屏/流式输出时 MutationObserver 会密集回调。
   const scheduleSync = () => {
@@ -1354,8 +1360,29 @@ def advisor_js() -> str:
   const themeObserver = new MutationObserver(syncTheme);
   themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
   themeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
-  document.addEventListener('DOMContentLoaded', () => { syncWorkspaces(); syncTheme(); });
-  window.addEventListener('load', () => { observeGradio(); syncWorkspaces(); syncTheme(); });
+  const flattenChrome = () => {
+    // Gradio 的 block/container 会在不同版本把白底挂在 topbar 的祖父层；
+    // 逐层清掉，避免“顶部一张白纸”破坏 Folio 的连续纸面。
+    let node = document.querySelector('.ad-context-bar');
+    for (let i = 0; node && i < 24; i += 1) {
+      node.style.setProperty('background', 'transparent', 'important');
+      node.style.setProperty('background-color', 'transparent', 'important');
+      node.style.setProperty('box-shadow', 'none', 'important');
+      node.style.setProperty('border-radius', '0', 'important');
+      node = node.parentElement;
+    }
+    const topbar = document.querySelector('.ad-context-bar');
+    if (topbar) {
+      topbar.style.setProperty('border-bottom', '1px solid rgba(71,63,50,.16)', 'important');
+    }
+    const landing = document.querySelector('#research-landing');
+    if (landing) {
+      landing.style.setProperty('background', 'transparent', 'important');
+      landing.style.setProperty('box-shadow', 'none', 'important');
+    }
+  };
+  document.addEventListener('DOMContentLoaded', () => { syncWorkspaces(); syncTheme(); flattenChrome(); });
+  window.addEventListener('load', () => { observeGradio(); syncWorkspaces(); syncTheme(); flattenChrome(); });
 })();
 </script>
 <script>
