@@ -38,17 +38,17 @@
       "tests/test_advisor_reports.py"
     ],
     "branch": "feat/plan-20261207-006-reports-forecast-ledger",
-    "commit": "3af4ca9",
+    "commit": "d5f276b",
     "test": [
-      "pytest tests/test_advisor_reports.py -q -m \"not png\" -> 20 passed, 2 deselected",
-      "pytest tests/test_advisor_reports.py -q -m png -> 2 passed, 20 deselected",
+      "pytest tests/test_advisor_reports.py -q -m \"not png\" -> 21 passed, 2 deselected (d5f276b)",
+      "pytest tests/test_advisor_reports.py -q -m png -> 2 passed, 21 deselected (d5f276b)",
       "pytest tests/test_advisor_decision.py -q -m \"not png\" -> 45 passed",
-      "pytest tests -q -m \"not png\" -> 1578 passed, 3 skipped, 8 deselected",
+      "pytest tests -q -m \"not png\" -> 1579 passed, 3 skipped, 8 deselected, 80 subtests passed (489s)",
       "mypy astock/advisor/reports.py tests/test_advisor_reports.py -> Success: no issues found in 2 source files",
       "ruff check astock tests -> All checks passed"
     ]
   },
   "createdAt": "2026-12-07T17:02:23.000Z",
-  "updatedAt": "2026-12-10T09:26:15.075Z",
+  "updatedAt": "2026-12-10T09:48:36.704Z",
   "devSessionId": "session-2875764d-bd4d-4c55-a0d9-7c430020818c"
 }
