@@ -33,11 +33,12 @@
       "ADR-020"
     ],
     "branch": "feat/advisor-calibration",
+    "commit": "8b4fe09",
     "module": "advisor",
     "pr": "104",
-    "test": "tests/test_advisor_shell.py + tests/test_advisor_today.py + tests/test_advisor_research.py = 153 passed (64+32+57); tests/test_advisor_demo.py = 13 passed (含 1440/1280/1024 布局断言); full pytest tests = 1631 passed; ruff check astock tests tools/e2e_object_jump.py = All checks passed; mypy astock app.py = no issues"
+    "test": "tests/test_advisor_shell.py + tests/test_advisor_today.py + tests/test_advisor_research.py = 153 passed (64+32+57); tests/test_advisor_demo.py = 13 passed (含 1440/1280/1024 布局断言); tests/test_advisor_dom.py = 4 passed; full pytest tests = 1643 passed, 4 skipped; ruff check astock tests tools/e2e_object_jump.py = All checks passed; mypy astock app.py = no issues"
   },
   "createdAt": "2026-12-07T17:02:23.000Z",
-  "updatedAt": "2026-12-10T21:22:42.956Z",
+  "updatedAt": "2026-12-10T22:00:14.355Z",
   "devSessionId": "session-d39ba59c-d3c7-4b76-b87d-9311cf4bd1e1"
 }
