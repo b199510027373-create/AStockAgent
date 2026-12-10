@@ -12,6 +12,8 @@ from __future__ import annotations
 import base64
 import json
 import os
+import shutil
+import tempfile
 import time
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -20,7 +22,11 @@ import pytest
 
 from astock import ledger
 from astock.advisor import design, shell
-from astock.advisor.decision import ConfirmationRequired, confirm_decision
+from astock.advisor.decision import (
+    BriefValidationError,
+    ConfirmationRequired,
+    confirm_decision,
+)
 from astock.advisor.ips import demo_advisor_context
 from astock.advisor.memory import memory_snapshot
 from astock.advisor.portfolio import MarketData, build_portfolio_review
@@ -48,16 +54,12 @@ def isolated_ledger(tmp_path, monkeypatch):
 def _demo():
     context = demo_advisor_context()
     today = build_today(context)
-    portfolio = build_portfolio_review(
-        context, MarketData.empty(DEMO_AS_OF, source="demo"), allow_demo=True
-    )
+    portfolio = build_portfolio_review(context, MarketData.empty(DEMO_AS_OF, source="demo"), allow_demo=True)
     return context, today, portfolio
 
 
 def _confirm_demo_decision(decision_id: str = DECISION_ID, day: date = DEMO_AS_OF):
-    brief = parse_decision_brief(
-        decision_sample_json(decision_id=decision_id, as_of=day)
-    )
+    brief = parse_decision_brief(decision_sample_json(decision_id=decision_id, as_of=day))
     return confirm_decision(
         brief,
         confirmed_by="示例家族·陈先生",
@@ -70,9 +72,7 @@ def test_demo_family_covers_today_research_decision_memory_report(isolated_ledge
     _context, today, portfolio = _demo()
     record = _confirm_demo_decision()
     memory = memory_snapshot()
-    report = build_quarterly_report(
-        _context, briefing=today, portfolio=portfolio, memory=memory
-    )
+    report = build_quarterly_report(_context, briefing=today, portfolio=portfolio, memory=memory)
 
     assert today.book_name == "示例家族（虚构）"
     assert today.as_of == DEMO_AS_OF
@@ -115,9 +115,7 @@ def test_portfolio_demo_has_positions_and_risk_language(isolated_ledger):
 
 
 def test_decision_requires_explicit_confirmation(isolated_ledger):
-    brief = parse_decision_brief(
-        decision_sample_json(decision_id=DECISION_ID, as_of=DEMO_AS_OF)
-    )
+    brief = parse_decision_brief(decision_sample_json(decision_id=DECISION_ID, as_of=DEMO_AS_OF))
 
     with pytest.raises(ConfirmationRequired):
         confirm_decision(brief, confirmed_by="示例家族·陈先生", confirm=False)
@@ -133,9 +131,7 @@ def test_decision_requires_explicit_confirmation(isolated_ledger):
 def test_report_reads_decision_memory(isolated_ledger):
     context, today, portfolio = _demo()
     _confirm_demo_decision()
-    report = build_quarterly_report(
-        context, briefing=today, portfolio=portfolio, memory=memory_snapshot()
-    )
+    report = build_quarterly_report(context, briefing=today, portfolio=portfolio, memory=memory_snapshot())
     markdown = report.to_markdown()
 
     assert DECISION_ID in markdown
@@ -178,8 +174,8 @@ def test_design_tokens_cover_light_dark_and_font_fallbacks():
 
     assert "Microsoft YaHei" in design.FONT_SANS
     assert "SimSun" in design.FONT_SERIF
-    assert design.FONT_SANS.rstrip().endswith(("sans-serif", "sans-serif\""))
-    assert design.FONT_SERIF.rstrip().endswith(("serif", "serif\""))
+    assert design.FONT_SANS.rstrip().endswith(("sans-serif", 'sans-serif"'))
+    assert design.FONT_SERIF.rstrip().endswith(("serif", 'serif"'))
     css = design.advisor_css()
     assert design.FONT_SANS in css
     assert design.FONT_SERIF in css
@@ -219,19 +215,75 @@ def test_keyboard_focus_and_reduced_motion_are_visible():
     # 移动端断点必须把并排控件堆叠，确认按钮不能藏在 hover 里。
     assert "@media (max-width" in css
     assert "ad-workspace" in css
+    # 移动端把上下文树让给正文，确认按钮不必先滚过 9 个导航项。
+    assert "ad-tree { display: none !important; }" in css
+    # 第 4 列短值（来源/日期/金额）不得把 demo 拆成 dem o。
+    assert "td:nth-child(4) { white-space: nowrap; }" in css
 
 
-def test_mobile_confirm_flow_is_explicit_and_stacked():
-    css = design.advisor_css()
+def test_confirm_flag_and_blank_confirmed_by_are_rejected(isolated_ledger):
+    """confirm=False、confirm=True+空/空白名都不能写 ledger。"""
+    brief = parse_decision_brief(decision_sample_json(decision_id=DECISION_ID, as_of=DEMO_AS_OF))
 
-    assert "ad-mobile" in css or "@media (max-width" in css
-    assert "min-height" in css
-    # 确认动作是按钮，不是链接；确认人为空时仍然拒绝写入。
-    brief = parse_decision_brief(
-        decision_sample_json(decision_id=DECISION_ID, as_of=DEMO_AS_OF)
-    )
     with pytest.raises(ConfirmationRequired):
-        confirm_decision(brief, confirmed_by="", confirm=False)
+        confirm_decision(brief, confirmed_by="示例家族·陈先生", confirm=False)
+    assert memory_snapshot().decisions == ()
+
+    for blank in ("", "   "):
+        with pytest.raises(BriefValidationError):
+            confirm_decision(brief, confirmed_by=blank, confirm=True)
+        assert memory_snapshot().decisions == ()
+
+
+def test_confirm_with_valid_name_writes_ledger(isolated_ledger):
+    brief = parse_decision_brief(decision_sample_json(decision_id=DECISION_ID, as_of=DEMO_AS_OF))
+    record = confirm_decision(
+        brief,
+        confirmed_by="示例家族·陈先生",
+        confirm=True,
+        confirmed_at=CONFIRMED_AT,
+    )
+    memory = memory_snapshot()
+
+    assert record.confirmed_by == "示例家族·陈先生"
+    assert record.executed is False
+    assert memory.decisions[0].decision_id == DECISION_ID
+    assert memory.decisions[0].confirmed_by == "示例家族·陈先生"
+
+
+def test_demo_evidence_rail_labels_local_snapshot_not_tushare():
+    state = shell.ContextState(
+        workspace="today",
+        data_as_of=DEMO_AS_OF.isoformat(),
+        source="本地示例快照（demo，非实时）",
+    )
+    items = {label: value for label, value, _tone in shell.evidence_items("today", state)}
+    html = shell.render_evidence_html("today", state)
+
+    assert items["数据来源"] == "本地示例快照（demo，非实时）"
+    assert "本地示例快照" in html
+    assert "Tushare（唯一数据源）" not in html
+
+    # 未显式传 source 的真实路径仍保持 Tushare 口径。
+    real = {label: value for label, value, _tone in shell.evidence_items("today")}
+    assert real["数据来源"] == "Tushare（唯一数据源）"
+
+
+def test_research_landing_does_not_repeat_boundary_notice():
+    from astock.advisor.research import InstrumentDrawer, render_research_landing_html
+
+    drawer = InstrumentDrawer(
+        code="600519.SH", name="贵州茅台", data_as_of="2026-12-04"
+    )
+    markup = render_research_landing_html(drawer=drawer)
+    assert markup.count("研究结论仅用于研究") == 1
+    assert render_research_landing_html().count("研究结论仅用于研究") == 1
+
+
+def test_context_tree_group_labels_do_not_repeat_workspace_titles():
+    titles = {workspace.title for workspace in shell.WORKSPACES}
+    for group, _ids in shell._TREE_GROUPS:
+        assert group not in titles, f"分组名与工作区标题重名：{group}"
 
 
 # ---------------------------------------------------------------------------
@@ -322,27 +374,53 @@ def _fill_confirmed_by(cdp, name: str = "示例家族·陈先生") -> None:
     cdp.call("Input.insertText", text=name)
 
 
-def _capture_png(cdp, path: Path, width: int, *, max_height: int = 6400) -> tuple[int, int]:
-    height = int(
-        cdp.eval(
-            "Math.max(document.documentElement.scrollHeight,"
-            " document.body.scrollHeight, window.innerHeight)"
+def _png_size(raw: bytes) -> tuple[int, int]:
+    """PNG IHDR 宽高（bytes 16:24），用于校验实际资产尺寸。"""
+    return int.from_bytes(raw[16:20], "big"), int.from_bytes(raw[20:24], "big")
+
+
+def _capture_png(
+    cdp,
+    path: Path,
+    width: int,
+    *,
+    max_height: int = 6400,
+    viewport_only: bool = False,
+) -> tuple[int, int]:
+    if viewport_only:
+        raw = cdp.call(
+            "Page.captureScreenshot",
+            format="png",
+            captureBeyondViewport=False,
+            fromSurface=True,
+        )["data"]
+    else:
+        height = int(
+            cdp.eval("Math.max(document.documentElement.scrollHeight, document.body.scrollHeight, window.innerHeight)")
         )
-    )
-    height = min(max(height, 600), max_height)
-    raw = cdp.call(
-        "Page.captureScreenshot",
-        format="png",
-        captureBeyondViewport=True,
-        clip={"x": 0, "y": 0, "width": width, "height": height, "scale": 1},
-    )["data"]
+        height = min(max(height, 600), max_height)
+        raw = cdp.call(
+            "Page.captureScreenshot",
+            format="png",
+            captureBeyondViewport=True,
+            clip={"x": 0, "y": 0, "width": width, "height": height, "scale": 1},
+        )["data"]
+    data = base64.b64decode(raw)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(base64.b64decode(raw))
-    return width, height
+    path.write_bytes(data)
+    return _png_size(data)
 
 
-def _shot_entry(name: str, workspace: str, theme: str, size: tuple[int, int]) -> dict:
-    path = SHOT_DIR / name
+def _shot_entry(
+    base: Path,
+    name: str,
+    workspace: str,
+    theme: str,
+    size: tuple[int, int],
+    *,
+    full_page: bool = True,
+) -> dict:
+    path = base / name
     return {
         "file": name,
         "workspace": workspace,
@@ -350,6 +428,52 @@ def _shot_entry(name: str, workspace: str, theme: str, size: tuple[int, int]) ->
         "width": size[0],
         "height": size[1],
         "bytes": path.stat().st_size,
+        "full_page": full_page,
+    }
+
+
+def _keyboard_audit(cdp, *, limit: int = 160) -> dict:
+    """Tab 走一遍 DOM：无正向 tabindex、焦点环可见、移动确认可达。"""
+    positive = cdp.eval(
+        "(() => Array.from(document.querySelectorAll('[tabindex]'))"
+        ".map((el) => Number(el.getAttribute('tabindex')))"
+        ".filter((n) => Number.isFinite(n) && n > 0))()"
+    )
+    cdp.eval("document.activeElement && document.activeElement.blur(); 'ok'")
+    steps: list[dict] = []
+    reached = False
+    for _ in range(limit):
+        for event in ("rawKeyDown", "keyUp"):
+            cdp.call(
+                "Input.dispatchKeyEvent",
+                type=event,
+                key="Tab",
+                code="Tab",
+                windowsVirtualKeyCode=9,
+                nativeVirtualKeyCode=9,
+            )
+        info = cdp.eval(
+            "(() => { const el = document.activeElement;"
+            " const s = getComputedStyle(el);"
+            " return { tag: el.tagName, id: el.id || '',"
+            " confirm: !!el.closest('#ad-decision-confirm'),"
+            " text: (el.innerText || el.value || '').trim().slice(0, 32),"
+            " outline: s.outlineStyle + ' ' + s.outlineWidth,"
+            " tabindex: el.getAttribute('tabindex') }; })()"
+        )
+        steps.append(info)
+        if info["confirm"]:
+            reached = True
+            break
+    assert not positive, f"存在正向 tabindex：{positive}"
+    assert reached, f"Tab {limit} 次仍未到达确认按钮；末项={steps[-1] if steps else None}"
+    focused = steps[-1]
+    assert focused["outline"].startswith("solid"), f"焦点环不可见：{focused}"
+    return {
+        "positive_tabindex": positive,
+        "confirm_reachable": reached,
+        "steps": len(steps),
+        "focused": focused,
     }
 
 
@@ -369,11 +493,11 @@ def capture_demo_screenshots() -> dict:
     if not browser_path:
         pytest.skip("未找到 Chrome/Edge，无法重拍 Advisor demo 截图")
 
-    workdir = SHOT_DIR.parent / ".capture-workdir"
-    workdir.mkdir(parents=True, exist_ok=True)
+    original_db_path = ledger.DB_PATH
+    original_env_db = os.environ.get("ASTOCK_DB_PATH")
+    workdir = Path(tempfile.mkdtemp(prefix="advisor-demo-"))
+    out_dir = Path(tempfile.mkdtemp(prefix="advisor-demo-shots-"))
     db = workdir / "ledger.db"
-    if db.exists():
-        db.unlink()
     ledger.DB_PATH = db
     os.environ["ASTOCK_DB_PATH"] = str(db)
 
@@ -385,9 +509,7 @@ def capture_demo_screenshots() -> dict:
     context, today, portfolio = _demo()
     _confirm_demo_decision("dec-demo-20261209", date(2026, 12, 9))
     memory = memory_snapshot()
-    report = build_quarterly_report(
-        context, briefing=today, portfolio=portfolio, memory=memory
-    )
+    report = build_quarterly_report(context, briefing=today, portfolio=portfolio, memory=memory)
 
     with gr.Blocks(title="AStockAgent 示例家族 Demo") as demo_app:
         app_module.build_advisor_shell(
@@ -403,6 +525,7 @@ def capture_demo_screenshots() -> dict:
             window="近 20 个交易日",
             data_as_of="2026-12-04",
             view_time="2026-12-10 18:30",
+            source="本地示例快照（demo，非实时）",
             workspace_markdown={
                 "today": today.to_markdown(),
                 "portfolio": portfolio.to_markdown(),
@@ -461,8 +584,8 @@ def capture_demo_screenshots() -> dict:
             _open_workspace(cdp, label, workspace)
             if workspace == "decision":
                 _fill_confirmed_by(cdp)
-            size = _capture_png(cdp, SHOT_DIR / name, desktop[0])
-            shots.append(_shot_entry(name, workspace, "light", size))
+            size = _capture_png(cdp, out_dir / name, desktop[0])
+            shots.append(_shot_entry(out_dir, name, workspace, "light", size))
 
         # 移动端 390×844：填 Brief + 确认人 → 点确认 → 状态可读。
         _viewport(cdp, 390, 844, True)
@@ -482,11 +605,26 @@ def capture_demo_screenshots() -> dict:
             "document.querySelector('#ad-decision-status').textContent.includes('已确认')",
             timeout=40,
         )
+        keyboard = _keyboard_audit(cdp)
+        # 390×844 视口图：滚到确认状态，避免整页长图被压成缩略图。
+        cdp.eval("document.querySelector('#ad-decision-status').scrollIntoView({block: 'center'}); 'ok'")
+        time.sleep(0.4)
         size = _capture_png(
-            cdp, SHOT_DIR / "13-mobile-decision-confirm.png", 390, max_height=6000
+            cdp,
+            out_dir / "13-mobile-decision-confirm.png",
+            390,
+            viewport_only=True,
         )
+        assert size == (390, 844), f"移动截图应为 390×844，实际 {size}"
         shots.append(
-            _shot_entry("13-mobile-decision-confirm.png", "decision", "light", size)
+            _shot_entry(
+                out_dir,
+                "13-mobile-decision-confirm.png",
+                "decision",
+                "light",
+                size,
+                full_page=False,
+            )
         )
 
         # 桌面 Memory：页面重载不会重建组件，点“刷新记忆”读取刚写入的 ledger。
@@ -501,8 +639,8 @@ def capture_demo_screenshots() -> dict:
             "document.querySelector('#ad-memory-md').textContent.includes('dec-demo-20261210')",
             timeout=40,
         )
-        size = _capture_png(cdp, SHOT_DIR / "05-memory-light.png", desktop[0])
-        shots.append(_shot_entry("05-memory-light.png", "memory", "light", size))
+        size = _capture_png(cdp, out_dir / "05-memory-light.png", desktop[0])
+        shots.append(_shot_entry(out_dir, "05-memory-light.png", "memory", "light", size))
 
         # Dark：六个工作区（Memory 仍带同一条 ledger 记录）。
         _goto(cdp, base_url, "dark")
@@ -516,8 +654,8 @@ def capture_demo_screenshots() -> dict:
         )
         for name, workspace, label in dark:
             _open_workspace(cdp, label, workspace)
-            size = _capture_png(cdp, SHOT_DIR / name, desktop[0])
-            shots.append(_shot_entry(name, workspace, "dark", size))
+            size = _capture_png(cdp, out_dir / name, desktop[0])
+            shots.append(_shot_entry(out_dir, name, workspace, "dark", size))
 
         shots.sort(key=lambda item: item["file"])
         manifest = {
@@ -529,11 +667,31 @@ def capture_demo_screenshots() -> dict:
                 "desktop": {"width": 1440, "height": 1000},
                 "mobile": {"width": 390, "height": 844},
             },
+            "keyboard": keyboard,
             "screenshots": shots,
         }
-        (SHOT_DIR / "manifest.json").write_text(
+        (out_dir / "manifest.json").write_text(
             json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
+
+        # 原子发布：新图先落在临时目录，成功后再替换 docs/advisor-demo；
+        # 中途失败保留旧图，不留半套资产（评审 iss-mxhgsvk28）。
+        backup = SHOT_DIR.with_name(SHOT_DIR.name + ".bak")
+        if backup.exists():
+            shutil.rmtree(backup)
+        if SHOT_DIR.exists():
+            SHOT_DIR.rename(backup)
+        try:
+            shutil.copytree(out_dir, SHOT_DIR)
+        except Exception:
+            if SHOT_DIR.exists():
+                shutil.rmtree(SHOT_DIR)
+            if backup.exists():
+                backup.rename(SHOT_DIR)
+            raise
+        else:
+            if backup.exists():
+                shutil.rmtree(backup)
         return {"count": len(shots), "manifest": str(SHOT_DIR / "manifest.json")}
     finally:
         if cdp is not None:
@@ -541,6 +699,13 @@ def capture_demo_screenshots() -> dict:
         if browser is not None:
             _stop(browser, name="advisor-demo-browser")
         demo_app.close()
+        shutil.rmtree(workdir, ignore_errors=True)
+        shutil.rmtree(out_dir, ignore_errors=True)
+        ledger.DB_PATH = original_db_path
+        if original_env_db is None:
+            os.environ.pop("ASTOCK_DB_PATH", None)
+        else:
+            os.environ["ASTOCK_DB_PATH"] = original_env_db
 
 
 @pytest.mark.ui
@@ -565,3 +730,9 @@ def test_capture_advisor_demo_screenshots():
     }
     for item in manifest["screenshots"]:
         assert (SHOT_DIR / item["file"]).stat().st_size > 10_000, item["file"]
+    mobile = next(item for item in manifest["screenshots"] if item["file"].startswith("13-"))
+    assert mobile["width"] == 390 and mobile["height"] == 844
+    assert mobile["full_page"] is False
+    assert manifest["keyboard"]["confirm_reachable"] is True
+    assert manifest["keyboard"]["positive_tabindex"] == []
+    assert manifest["keyboard"]["focused"]["outline"].startswith("solid")
