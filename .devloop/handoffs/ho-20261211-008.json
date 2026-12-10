@@ -1,0 +1,76 @@
+{
+  "id": "ho-20261211-008",
+  "role": "developer",
+  "kind": "update",
+  "planItemId": "plan-20261207-001",
+  "threadId": null,
+  "sessionId": "session-d39ba59c-d3c7-4b76-b87d-9311cf4bd1e1",
+  "title": "Advisor Shell 与专业私密设计系统 · CI 全绿",
+  "summary": "PR #104 的 CI 已在 run 48657800028 全绿：test 5m17s、png-export 1m27s；分支 head 28af723（代码 8b4fe09 + devloop 记录）。无新增代码改动，等待 reviewer 按 docs/advisor_ui_2_0_spec.md v2.0 走查。",
+  "requirements": [],
+  "changes": [
+    {
+      "path": ".devloop/handoffs/ho-20261211-008.md",
+      "summary": "相对 ho-20261211-007：无代码改动，仅记录 PR #104 CI（test 5m17s、png-export 1m27s）全绿，run 48657800028",
+      "commit": "28af723"
+    }
+  ],
+  "tests": [
+    {
+      "command": "gh pr checks 104",
+      "result": "test/png-export 双绿",
+      "passed": true,
+      "evidence": "run 48657800028：test pass 5m17s，png-export pass 1m27s"
+    },
+    {
+      "command": "pytest tests -q --no-header",
+      "result": "1643 passed",
+      "passed": true,
+      "evidence": "本地全仓 1643 passed, 4 skipped"
+    },
+    {
+      "command": "pytest tests/test_advisor_shell.py tests/test_advisor_today.py tests/test_advisor_research.py -q --no-header",
+      "result": "153 passed",
+      "passed": true,
+      "evidence": "64+32+57"
+    },
+    {
+      "command": "ADVISOR_DEMO_CAPTURE=1 pytest tests/test_advisor_demo.py -q --no-header",
+      "result": "13 passed",
+      "passed": true,
+      "evidence": "13 张 PNG + manifest"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "GitHub CLI / PR",
+      "reason": "推送并读取 PR #104 CI",
+      "status": "granted"
+    },
+    {
+      "name": "本地 headless Chrome",
+      "reason": "13 张 demo 截图与布局断言",
+      "status": "granted"
+    }
+  ],
+  "delivery": {
+    "branch": "feat/advisor-calibration",
+    "commit": "28af723",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/104",
+    "ci": "passed：test 5m17s / png-export 1m27s（run 48657800028）",
+    "merge": "pending：等待 reviewer approve 后 squash merge",
+    "status": "ci-passed"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261211-007",
+  "next": "请 reviewer 按 docs/advisor_ui_2_0_spec.md v2.0 S1–S14 逐条走查 13 张截图与六工作区；approve 后 squash merge PR #104，合并后把 plan-20261207-001 置 done 并补最终 update handoff。",
+  "createdAt": "2026-12-10T22:06:57.142Z",
+  "markdownPath": ".devloop/handoffs/ho-20261211-008.md"
+}
