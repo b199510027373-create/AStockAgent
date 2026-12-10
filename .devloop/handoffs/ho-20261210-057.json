@@ -1,0 +1,136 @@
+{
+  "id": "ho-20261210-057",
+  "role": "developer",
+  "kind": "update",
+  "planItemId": "plan-20261207-006",
+  "threadId": null,
+  "sessionId": "",
+  "title": "Reports 与预测台账",
+  "summary": "plan-20261207-006 已合并且 main CI 绿。网络恢复后 fetch 到 origin/main 90286c9（plan-005 PR #92 已合入），分支 rebase 到 main（5 提交、0 冲突）；修复 P2 iss-mxhcxhht-b5e3a0（nav 事实 ref 用季内实际索引、nav-end 标题按来源、折线图只取季内点并补季前/季后点用例）。本地 reports 21 非 PNG + 2 PNG、decision 45、全仓 1603 passed、mypy/ruff 全绿；push 分支（重试后成功）→ PR #93（base main）→ CI test 5m5s + png-export 1m9s 全绿 → merge commit cbf2f6b。main 上 CI run 48521240974 success；devloop 记录 cherry-pick 为 eacd1fb。计划项 done。",
+  "requirements": [
+    {
+      "id": "AC1",
+      "text": "季报含净值/归因/决策/风险/目标",
+      "source": "plan-20261207-006 acceptance"
+    },
+    {
+      "id": "AC2",
+      "text": "预测台账可评分、可复盘",
+      "source": "plan-20261207-006 acceptance"
+    },
+    {
+      "id": "AC3",
+      "text": "报告可导出 PDF/HTML/PNG 且带数据时点",
+      "source": "plan-20261207-006 acceptance"
+    },
+    {
+      "id": "AC4",
+      "text": "报告不夸大收益，alpha 未证明必须出现",
+      "source": "plan-20261207-006 acceptance"
+    },
+    {
+      "id": "R5",
+      "text": "跨季度 nav_series 的 ref/标题/图表口径修复并补季前季后点用例",
+      "source": "review iss-mxhcxhht-b5e3a0"
+    }
+  ],
+  "changes": [
+    {
+      "path": "astock/advisor/reports.py",
+      "summary": "季报/预测台账/导出实现，含 P2 修复（nav 引用按季内索引、nav-end 标题按来源、折线图只取季内点）",
+      "commit": "cbf2f6b"
+    },
+    {
+      "path": "tests/test_advisor_reports.py",
+      "summary": "reports 23 条测试（21 非 PNG + 2 真实 PNG），含跨季度 nav 用例",
+      "commit": "cbf2f6b"
+    },
+    {
+      "path": ".devloop/plan/items/plan-20261207-006.json",
+      "summary": "计划项 done、links.test 记录 PR #93/CI/合并证据",
+      "commit": "eacd1fb"
+    }
+  ],
+  "tests": [
+    {
+      "command": "pytest tests/test_advisor_reports.py -q -m \"not png\"",
+      "result": "21 passed, 2 deselected",
+      "passed": true,
+      "evidence": "rebase 后"
+    },
+    {
+      "command": "pytest tests/test_advisor_reports.py -q -m png",
+      "result": "2 passed, 21 deselected",
+      "passed": true,
+      "evidence": "真实 kaleido line + goals bar"
+    },
+    {
+      "command": "pytest tests/test_advisor_decision.py -q -m \"not png\"",
+      "result": "45 passed",
+      "passed": true,
+      "evidence": "rebase 后"
+    },
+    {
+      "command": "pytest tests -q -m \"not png\"",
+      "result": "1603 passed, 3 skipped, 8 deselected, 80 subtests passed in 482.45s",
+      "passed": true,
+      "evidence": "rebase 到 main 90286c9 后"
+    },
+    {
+      "command": "mypy astock/advisor/reports.py tests/test_advisor_reports.py",
+      "result": "Success: no issues found in 2 source files",
+      "passed": true,
+      "evidence": "rebase 后"
+    },
+    {
+      "command": "ruff check astock tests",
+      "result": "All checks passed!",
+      "passed": true,
+      "evidence": "rebase 后"
+    },
+    {
+      "command": "gh pr checks 93",
+      "result": "test pass 5m5s; png-export pass 1m9s",
+      "passed": true,
+      "evidence": "run 48519733902"
+    },
+    {
+      "command": "gh run view 48521240974",
+      "result": "completed, conclusion success",
+      "passed": true,
+      "evidence": "main CI for cbf2f6b"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "network:github.com",
+      "reason": "push、PR、CI、合并",
+      "status": "granted"
+    },
+    {
+      "name": "review:targeted",
+      "reason": "P2 定向复核（可选）",
+      "status": "needed"
+    }
+  ],
+  "delivery": {
+    "branch": "feat/plan-20261207-006-reports-forecast-ledger",
+    "commit": "cbf2f6b",
+    "pr": "https://github.com/b199510027373-create/AStockAgent/pull/93",
+    "ci": "PR #93 test 5m5s + png-export 1m9s pass; main CI run 48521240974 success (cbf2f6b)",
+    "merge": "merged into main via PR #93 (merge commit cbf2f6b); devloop 记录 commit eacd1fb",
+    "status": "merged"
+  },
+  "review": {
+    "roundNo": 0,
+    "verdict": "",
+    "resolved": false,
+    "openP0": 0,
+    "openP1": 0,
+    "issues": []
+  },
+  "previousHandoffId": "ho-20261210-054",
+  "next": "1) 可选：评审对 d5f276b 做 targeted review 以清零 openP2（非阻断）；2) Reports 工作区静态占位另立小项；3) 本计划已 done，无需继续开发。",
+  "createdAt": "2026-12-10T10:10:46.449Z",
+  "markdownPath": ".devloop/handoffs/ho-20261210-057.md"
+}
