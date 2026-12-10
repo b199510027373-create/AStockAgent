@@ -36,6 +36,7 @@ from astock.advisor import (
     plotly_colorway,
     plotly_layout,
     render_context_bar_html,
+    render_research_shelf_html,
     resolve_object_target,
 )
 from astock.advisor.design import rgba
@@ -530,6 +531,7 @@ def build_research_tabs():
     # （评审 iss-mxgbdz92）。
     _RESEARCH_SINGLE["theme_probe"] = theme_probe
     gr.HTML(_build_research_landing(), elem_id="research-landing")
+    gr.HTML(render_research_shelf_html(), elem_id="research-shelf")
     with gr.Tabs():
         # — 单股
         with gr.Tab("🔍 单股"):

@@ -283,27 +283,27 @@ def render_research_shelf_html() -> str:
     groups = (
         (
             "01",
-            "行情与筛选",
-            "单股 · 选股 · 自选 · 每日推荐",
-            "从标的状态、条件筛选与观察池进入；每条结论都带数据时点。",
+            "标的",
+            "单股 · 多周期 · 自选",
+            "一个对象一张版；名称 + 一句用途 + 最近运行时间/状态。",
         ),
         (
             "02",
-            "因子与策略",
-            "因子 IC · 多周期 · 策略实验室 · 参数优化",
-            "假设先行；相关不等于因果，样本外才算验证。",
+            "组合",
+            "组合 · 简报",
+            "多标的的组合与相关性；组合研究不自动写 Decision。",
         ),
         (
             "03",
-            "验证与回测",
-            "回测 · 推荐跟踪 · 简报",
-            "成本、滑点、限价与幸存者偏差必须写进结果。",
+            "信号",
+            "选股 · 每日推荐 · 推荐跟踪",
+            "条件筛选、每日候选与推荐后表现；每条结论都带数据时点。",
         ),
         (
             "04",
-            "研究与产出",
-            "AI 对话 · 组合研究 · 报告",
-            "研究结论只进入决策区候选，不自动写 Decision。",
+            "验证",
+            "回测 · 参数优化 · 因子 IC · 策略实验室 · AI 对话",
+            "成本、滑点、限价与幸存者偏差必须写进结果；样本外才算验证。",
         ),
     )
     rows = "".join(
@@ -436,13 +436,10 @@ _PORTFOLIO_HTML = (
     )
 )
 
-_RESEARCH_INTRO_HTML = (
-    _page_head(
-        "研究",
-        "从行情与筛选，到因子、策略与回测；研究结论在这里形成，进入决策前补齐证据与反证。",
-        "分析",
-    )
-    + render_research_shelf_html()
+_RESEARCH_INTRO_HTML = _page_head(
+    "研究",
+    "从标的、组合与信号到验证；研究结论在这里形成，进入决策前补齐证据与反证。",
+    "分析",
 )
 
 _LEGACY_HTML = (
@@ -1211,11 +1208,10 @@ def build_advisor_shell(
                                 gr.HTML(
                                     _page_head(
                                         "研究",
-                                        "从行情、筛选、因子到策略与回测；研究结论在这里形成，进入决策前补齐证据与反证。",
+                                        "从标的、组合与信号到验证；研究结论在这里形成，进入决策前补齐证据与反证。",
                                         "分析",
                                         "research",
                                     )
-                                    + render_research_shelf_html()
                                 )
                                 research_banner = research_builder()
                         columns[workspace.id] = column
@@ -1299,7 +1295,7 @@ def build_advisor_shell(
     workspace_switch.change(_on_workspace, workspace_switch, workspace_outputs)
     mode_switch.change(_on_mode, [mode_switch, workspace_state], context_html)
     for workspace_id, button in tree_buttons:
-        button.click(lambda value=workspace_id: _jump(value), None, workspace_switch)
+        button.click(lambda value=workspace_id: gr.update(value=value), None, workspace_switch)
     command_box.submit(_on_command_submit, command_box, command_outputs)
     command_box.input(_on_command_hint, command_box, [command_hint])
 
@@ -1477,6 +1473,15 @@ def advisor_js() -> str:
     if (inWorkspaceSwitch(event)) scheduleSync();
     const target = event.target;
     if (!target || !target.closest) return;
+    // 左栏案卷目录是唯一可见的一级导航；Gradio Button 的队列回调若被遮罩
+    // 吞掉，直接同步隐藏 radio，保证「点了就一定切」。
+    const tree = target.closest('[id^="ad-tree-"]');
+    if (tree && tree.id) {
+      const workspaceId = tree.id.slice('ad-tree-'.length);
+      const radio = document.querySelector(
+        `#ad-workspaces input[value="${workspaceId}"]`);
+      if (radio && !radio.checked) radio.click();
+    }
     for (const { trigger, chart } of staleClearTargets) {
       if (target.closest(trigger)) { clearChartsStale(chart); break; }
     }

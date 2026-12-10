@@ -182,10 +182,12 @@ def test_each_workspace_renders_a_page_head(workspace_id):
 
 def test_research_workspace_states_product_boundary():
     html = workspace_html("research")
-    assert "从行情与筛选" in html
+    assert "从标的、组合与信号" in html
     assert "证据与反证" in html
     assert "旧 13 Tab" not in html
     assert "旧入口不会失效" not in html
+    # 工具架由 app.build_research_tabs 接在标的护照之后，不能重复塞进 intro。
+    assert "TOOL SHELF" not in html
 
 
 def test_decision_workspace_always_offers_do_nothing_option():
@@ -273,11 +275,11 @@ def test_folio_research_landing_drawer_is_not_a_white_card():
 
 
 def test_folio_research_capability_wall_is_a_single_index():
-    """研究区只保留一条能力索引：抽屉里的 13 项 action 墙不再重复渲染。"""
-    css = design._FOLIO_CSS
+    """研究区只保留一条能力账目：旧 13 项两列索引隐藏，改由 TOOL SHELF 承担。"""
+    css = design.advisor_css()
+    assert "#research-landing .ad-research-nav { display: none !important; }" in css
     assert "#research-landing .ad-drawer-actions { display: none !important; }" in css
-    nav = css.split(".ad-research-nav {", 1)[1].split("}", 1)[0]
-    assert "grid-template-columns: repeat(2, minmax(0, 1fr))" in nav
+    assert ".ad-shelf-row" in css
 
 
 def test_folio_tables_are_fixed_and_never_overlap():
@@ -468,8 +470,8 @@ def test_calibration_desk_uses_cool_paper_grotesk_and_no_global_gold():
     assert "#2E6A5E" in css
     assert "#B23A2E" in css
     assert "--ad-font-display:" in css
-    # 全局标题回到 sans；衬线只允许在报告/图录类里出现。
-    assert design._CALIBRATION_CSS.count("font-family: var(--ad-font-serif)") <= 1
+    # 全局标题回到 sans；衬线只允许在报告印张与图录版式里出现（≤2 组规则）。
+    assert design._CALIBRATION_CSS.count("font-family: var(--ad-font-serif)") <= 2
     assert "#c6a15b" not in css.lower()
 
 
@@ -489,11 +491,15 @@ def test_page_head_renders_plate_and_workspace_title():
 
 def test_research_shelf_has_four_groups_and_thirteen_tool_names():
     html = render_research_shelf_html()
-    for group in ("行情与筛选", "因子与策略", "验证与回测", "研究与产出"):
+    for group in ("标的", "组合", "信号", "验证"):
         assert group in html
-    for tool in ("单股", "选股", "自选", "每日推荐", "因子 IC", "多周期", "策略实验室", "回测", "简报", "AI 对话"):
+    for tool in (
+        "单股", "多周期", "自选", "组合", "简报", "选股", "每日推荐",
+        "推荐跟踪", "回测", "参数优化", "因子 IC", "策略实验室", "AI 对话",
+    ):
         assert tool in html
     assert "4 组 · 13 项能力" in html
+    assert "行情与筛选" not in html
 
 
 def test_decision_phases_are_four_steps_with_sign_not_auto_order():

@@ -1292,6 +1292,14 @@ _FOLIO_CSS: Final[str] = """
   padding: 14px 0 20px !important;
   margin: 0 0 22px !important;
 }
+/* v2.0：研究首屏只留标的护照与研究报告，能力导航由下方 TOOL SHELF 承担。 */
+#research-landing .ad-research-nav { display: none !important; }
+#advisor-shell #research-shelf { margin-top: 0 !important; }
+#advisor-shell #research-landing { margin-bottom: 0 !important; }
+#advisor-shell .ad-shelf.ad-mt { margin-top: 0 !important; }
+#advisor-shell .ad-shelf-row { padding: 4px 0 !important; }
+#advisor-shell .ad-shelf-row p { line-height: 1.35 !important; }
+#advisor-shell .ad-shelf-head { margin-bottom: 4px !important; }
 #research-landing .ad-drawer-action {
   border-radius: 0 !important;
   background: transparent !important;
@@ -1309,7 +1317,7 @@ _FOLIO_CSS: Final[str] = """
 .ad-research-boundary { border-top: 0 !important; color: var(--ad-text-muted) !important; }
 /* 研究能力索引：两列账目，不做 13 个等权按钮墙。 */
 #research-landing .ad-research-nav {
-  display: grid !important;
+  display: none !important;
   grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   gap: 0 36px !important;
   margin: 2px 0 20px !important;
@@ -1780,9 +1788,9 @@ body:has(#advisor-shell) .gradio-container,
   letter-spacing: 0.06em !important; color: var(--ad-ink-3) !important;
 }
 #advisor-shell .ad-shelf-row {
-  display: grid !important; grid-template-columns: 34px 160px minmax(0, 1.1fr) minmax(0, 1.4fr) !important;
-  gap: 4px 16px !important; align-items: baseline !important;
-  padding: 12px 0 !important; border-bottom: 1px solid var(--ad-rule) !important;
+  display: grid !important; grid-template-columns: 34px 96px minmax(0, 34%) minmax(0, 1fr) !important;
+  gap: 2px 14px !important; align-items: baseline !important;
+  padding: 4px 0 !important; border-bottom: 1px solid var(--ad-rule) !important;
 }
 #advisor-shell .ad-shelf-no { color: var(--ad-verdigris) !important; font-size: 12px !important; }
 #advisor-shell .ad-shelf-name { font-family: var(--ad-font-display) !important; font-size: 17px !important; color: var(--ad-ink) !important; }
@@ -1830,6 +1838,31 @@ body:has(#advisor-shell) .gradio-container,
 }
 #advisor-shell .ad-colophon .ad-colophon-source { color: var(--ad-ink-2) !important; }
 #advisor-shell .ad-disclaimer { display: none !important; }
+
+/* 栅格：1440 书脊 88 / 正文 720 / 证据 260；1280 72/流式/220；1024 64/流式 */
+#advisor-shell .ad-context-bar { min-height: 56px !important; }
+#advisor-shell .ad-body {
+  grid-template-columns: 88px minmax(0, 720px) 260px !important;
+  justify-content: center !important;
+}
+@media (max-width: 1180px) {
+  #advisor-shell .ad-body { grid-template-columns: 72px minmax(0, 1fr) 220px !important; }
+}
+@media (max-width: 1100px) {
+  #advisor-shell .ad-body { grid-template-columns: 64px minmax(0, 1fr) !important; }
+  #advisor-shell .ad-rail { display: none !important; }
+}
+#advisor-shell #ad-workspace-reports .ad-workspace-md h1,
+#advisor-shell #ad-workspace-reports .ad-workspace-md h2,
+#advisor-shell #ad-workspace-reports .ad-workspace-md h3 {
+  font-family: var(--ad-font-serif) !important;
+  font-weight: 400 !important;
+  letter-spacing: -0.01em !important;
+}
+#advisor-shell #ad-workspace-reports .ad-workspace-md p,
+#advisor-shell #ad-workspace-reports .ad-workspace-md li {
+  font-family: var(--ad-font-serif) !important;
+}
 
 /* 移动端：底部操作条与 44px 触控 */
 @media (max-width: 767px) {
