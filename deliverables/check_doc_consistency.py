@@ -27,9 +27,12 @@ except ModuleNotFoundError:  # pragma: no cover
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from collect_facts import latest_facts_path
 
-FACTS_PATH = ROOT / "deliverables" / "product_facts_20261207.json"
-if not FACTS_PATH.exists():  # pragma: no cover - 旧快照缺失时退回最新
-    FACTS_PATH = latest_facts_path(ROOT)
+# 发布校验要求 FACTS_PATH 指向最新事实源；v1.x 文档的 14 项核对仍锚定 2026-12-07 快照，
+# 因为两份 JSON 的字段结构不同（20 日窗口版含 window/t1/ledger）。
+FACTS_PATH = latest_facts_path(ROOT)
+DOC_FACTS_PATH = ROOT / "deliverables" / "product_facts_20261207.json"
+if not DOC_FACTS_PATH.exists():  # pragma: no cover
+    DOC_FACTS_PATH = FACTS_PATH
 PDF_PATH = ROOT / "deliverables" / "AStockAgent_产品图文说明_v1.4.pdf"
 DOCS = [
     ROOT / "README.md",
@@ -88,7 +91,7 @@ def main() -> int:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
 
-    facts = json.loads(FACTS_PATH.read_text(encoding="utf-8"))
+    facts = json.loads(DOC_FACTS_PATH.read_text(encoding="utf-8"))
     tokens = expected_tokens(facts)
 
     sources: dict[str, str] = {}

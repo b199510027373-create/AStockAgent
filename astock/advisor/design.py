@@ -421,6 +421,8 @@ hr { border: 0; border-top: 1px solid var(--ad-border-hairline); }
 table { width: 100%; border-collapse: collapse; font-size: var(--ad-text-small); }
 thead th { text-align: left; font-weight: 500; font-size: var(--ad-text-caption); color: var(--ad-text-muted); border-bottom: 1px solid var(--ad-border-hairline); padding: 8px 10px; }
 tbody td { border-bottom: 1px solid var(--ad-border-hairline); padding: 8px 10px; color: var(--ad-text-secondary); }
+/* 第 4 列是来源/日期/金额等短值；禁止断词，避免 demo 被拆成 dem o。 */
+tbody td:nth-child(4) { white-space: nowrap; }
 tbody tr:last-child td { border-bottom: 0; }
 td.ad-num, th.ad-num { text-align: right; font-family: var(--ad-font-mono); font-variant-numeric: tabular-nums; }
 input, textarea, select { border-radius: var(--ad-radius-control) !important; }
@@ -500,6 +502,10 @@ button.secondary { background: transparent !important; border: 1px solid var(--a
 }
 @media (max-width: 900px) {
   .ad-grid-3, .ad-grid-2, .ad-tray-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 720px) {
+  /* 移动端把 9 项上下文树让给正文；工作区/模式单选仍可切换。 */
+  .ad-tree { display: none !important; }
 }
 
 /* ---------- 动效与减少动效 ---------- */

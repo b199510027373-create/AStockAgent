@@ -180,6 +180,7 @@ class ContextState:
     window: str = "近 20 个交易日"
     data_as_of: str = "—"
     view_time: str = "—"
+    source: str = "Tushare（唯一数据源）"
 
     @property
     def title(self) -> str:
@@ -199,6 +200,7 @@ def state_for_workspace(
     window: str = "近 20 个交易日",
     data_as_of: str = "—",
     view_time: str = "—",
+    source: str = "Tushare（唯一数据源）",
 ) -> ContextState:
     """切换工作区时生成新状态；模式跟随工作区默认值。"""
     ws = get_workspace(normalize_workspace(value))
@@ -210,6 +212,7 @@ def state_for_workspace(
         window=window,
         data_as_of=data_as_of,
         view_time=view_time,
+        source=source,
     )
 
 
@@ -588,7 +591,7 @@ def evidence_items(workspace_id: str, state: ContextState | None = None) -> list
     """（标签, 值, 语气）：来源/口径/反证/置信度，一屏可扫。"""
     state = state or ContextState(workspace=normalize_workspace(workspace_id))
     base = [
-        ("数据来源", "Tushare（唯一数据源）", "neutral"),
+        ("数据来源", state.source, "neutral"),
         ("数据时点", state.data_as_of, "mono"),
         ("口径", "信号 qfq · 成交原始价 · ST 5%", "neutral"),
         ("时间窗", state.window, "neutral"),
@@ -883,6 +886,7 @@ def build_advisor_shell(
     window: str = "近 20 个交易日",
     data_as_of: str = "—",
     view_time: str = "—",
+    source: str = "Tushare（唯一数据源）",
     workspace_markdown: Mapping[str, str] | None = None,
 ) -> AdvisorShell:
     """在调用方的 ``gr.Blocks`` 上下文里装配整个 Advisor Shell。
@@ -907,6 +911,7 @@ def build_advisor_shell(
         window=window,
         data_as_of=data_as_of,
         view_time=view_time,
+        source=source,
     )
 
     with gr.Column(elem_id="advisor-shell"):
@@ -1051,6 +1056,10 @@ def build_advisor_shell(
                                 elem_classes=["ad-workspace-md"],
                                 elem_id=f"ad-workspace-md-{workspace.id}",
                             )
+                        elif workspace.id == "research" and not legacy_mode:
+                            # 研究区由 research_builder() 提供完整首屏；再渲染静态骨架
+                            # 会出现重复标题（评审 iss-mxhgsvk6）。
+                            pass
                         else:
                             gr.HTML(workspace_html(workspace.id))
                         if workspace.id == "research":
@@ -1090,6 +1099,7 @@ def build_advisor_shell(
             window=window,
             data_as_of=data_as_of,
             view_time=_now_label(),
+            source=source,
         )
         return [
             render_context_bar_html(state),
@@ -1122,6 +1132,7 @@ def build_advisor_shell(
             window=window,
             data_as_of=data_as_of,
             view_time=_now_label(),
+            source=source,
         )
         return [
             gr.update(value=state.workspace),
