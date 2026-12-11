@@ -1,0 +1,221 @@
+﻿<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AStockAgent · 演示工作台</title>
+<meta name="description" content="AStockAgent 私人证券研究台的可操作演示：虚构家族、六工作区、不连接实盘。">
+<link rel="icon" href="assets/icon-192.png">
+<link rel="stylesheet" href="demo.css?v=10">
+<script>document.documentElement.dataset.theme = localStorage.getItem('ad-demo-theme') || 'light';</script>
+</head>
+<body>
+<a class="skip" href="#workspace">跳到内容</a>
+<div class="app">
+  <aside class="rail" aria-label="案卷目录">
+    <a class="brand" href="index.html" aria-label="返回展示封面">
+      <span class="brand-mark">A</span>
+      <span class="brand-name">AStockAgent</span>
+    </a>
+    <div class="rail-eyebrow">案卷 / CASE</div>
+    <nav class="nav" id="nav">
+      <button class="nav-btn" data-go="today"><span>01</span>今日</button>
+      <button class="nav-btn" data-go="portfolio"><span>02</span>组合</button>
+      <button class="nav-btn" data-go="research"><span>03</span>研究</button>
+      <button class="nav-btn" data-go="decision"><span>04</span>决策</button>
+      <button class="nav-btn" data-go="memory"><span>05</span>记忆</button>
+      <button class="nav-btn" data-go="reports"><span>06</span>报告</button>
+    </nav>
+    <div class="rail-note">
+      <p>演示模式</p>
+      <span>示例家族 · 虚构资产</span>
+      <span>不连接账户 · 不构成建议</span>
+    </div>
+    <div class="rail-actions">
+      <button class="text-btn" data-open="guide">演示脚本</button>
+      <a class="text-btn" href="index.html">返回导览 ↗</a>
+    </div>
+  </aside>
+
+  <main class="workspace" id="workspace">
+    <header class="topbar">
+      <div class="crumb"><span id="crumb">今日 / 驾驶舱</span><em>演示数据 · 2026-12-04</em></div>
+      <div class="top-actions">
+        <span class="demo-pill"><i></i>DEMO</span>
+        <button class="ghost" id="themeBtn" title="切换明暗">明 / 暗</button>
+        <button class="ghost" id="resetBtn" title="清空演示记录">重置</button>
+      </div>
+    </header>
+
+    <div class="views" id="views">
+      <!-- 01 TODAY -->
+      <section class="view" id="view-today" aria-labelledby="t-title">
+        <div class="page-head">
+          <div>
+            <p class="eyebrow">01 / 今日驾驶舱</p>
+            <h1 id="t-title">先看今天，<br>再看远方。</h1>
+            <p class="lede">资产、目标、风险与待办在一页里对齐；每个数字都带数据时点。</p>
+          </div>
+          <div class="head-note"><span>数据时点</span><strong>2026-12-04</strong><small>本地缓存 · 交易日</small></div>
+        </div>
+
+        <div class="ledger" id="today-ledger">
+          <div class="ledger-row"><span>净资产</span><strong class="num" id="t-net">¥5,689,000</strong><small>按 demo 收盘价估值</small></div>
+          <div class="ledger-row"><span>证券市值</span><strong class="num" id="t-sec">¥5,101,500</strong><small id="t-sec-note">6 只证券 · 占净资产 89.67%</small></div>
+          <div class="ledger-row"><span>现金</span><strong class="num" id="t-cash">¥587,500</strong><small>3 个现金账户 · 折算 CNY</small></div>
+          <div class="ledger-row"><span>目标完成度</span><strong class="num" id="t-goal">22.76%</strong><small>3 个目标 · 按各资金来源汇总</small></div>
+          <div class="ledger-row"><span>风险</span><strong class="risk-low" id="t-risk">低 · 1 项待复核</strong><small>流动性覆盖率 1.18× · IPS 有效</small></div>
+        </div>
+
+        <div class="split">
+          <section class="block">
+            <div class="block-head"><h2>今天要处理的三件事</h2><button class="text-btn" data-go="decision">去决策 →</button></div>
+            <ol class="tasks">
+              <li><button data-asset="600519.SH"><b>600519.SH</b><span>单票权重 15.8%，超过 15% 上限</span><em>复核</em></button></li>
+              <li><button data-go="research"><b>组合久期</b><span>利率敏感度较上季上升，需补一条反证</span><em>研究</em></button></li>
+              <li><button data-go="portfolio"><b>现金 10.3%</b><span>高于流动性目标下限，存在再平衡空间</span><em>组合</em></button></li>
+            </ol>
+          </section>
+          <section class="block">
+            <div class="block-head"><h2>目标进度</h2><button class="text-btn" data-go="portfolio">看组合 →</button></div>
+            <div class="goal-row"><span>家庭流动性</span><div class="bar"><i style="width:20%"></i></div><b>20%</b></div>
+            <div class="goal-row"><span>退休储备</span><div class="bar"><i style="width:4%"></i></div><b>4%</b></div>
+            <div class="goal-row"><span>子女教育</span><div class="bar"><i style="width:100%"></i></div><b>148%</b></div>
+            <p class="footnote">目标缺口不是“收益承诺”，只是当前路径与假设的差距。</p>
+          </section>
+        </div>
+
+        <section class="block">
+          <div class="block-head"><h2>持仓一页</h2><button class="text-btn" data-go="portfolio">全部资产 →</button></div>
+          <div class="table-wrap"><table class="ledger-table"><thead><tr><th>标的</th><th>账户</th><th class="r">市值</th><th class="r">权重</th><th>状态</th></tr></thead><tbody id="today-holdings"></tbody></table></div>
+        </section>
+      </section>
+
+      <!-- 02 PORTFOLIO -->
+      <section class="view" id="view-portfolio" aria-labelledby="p-title" hidden>
+        <div class="page-head">
+          <div><p class="eyebrow">02 / 组合</p><h1 id="p-title">组合不是清单，<br>是一组约束。</h1><p class="lede">配置、集中度、风险与再平衡放在同一张案卷上。</p></div>
+          <div class="head-note"><span>风险预算</span><strong>稳健 / 平衡</strong><small>IPS 2026-11 版</small></div>
+        </div>
+        <div class="grid-2">
+          <section class="block">
+            <div class="block-head"><h2>资产配置</h2><span class="muted">按市值</span></div>
+            <div class="alloc" id="alloc"></div>
+          </section>
+          <section class="block">
+            <div class="block-head"><h2>风险 X 光</h2><span class="muted">演示估算</span></div>
+            <div class="stat-list">
+              <div><span>年化波动</span><b>11.8%</b></div>
+              <div><span>最大回撤（近 3 年）</span><b>-8.4%</b></div>
+              <div><span>权益暴露</span><b>68.2%</b></div>
+              <div><span>单一标的最大</span><b>15.8%</b></div>
+              <div><span>流动性覆盖率</span><b class="ok">1.18×</b></div>
+            </div>
+            <button class="primary" id="rebalanceBtn">生成再平衡建议</button>
+          </section>
+        </div>
+        <section class="block">
+          <div class="block-head"><h2>持仓明细</h2><span class="muted">点击行查看证据</span></div>
+          <div class="table-wrap"><table class="ledger-table"><thead><tr><th>标的</th><th>资产类</th><th class="r">市值</th><th class="r">权重</th><th class="r">目标</th><th>偏离</th></tr></thead><tbody id="portfolio-rows"></tbody></table></div>
+        </section>
+      </section>
+
+      <!-- 03 RESEARCH -->
+      <section class="view" id="view-research" aria-labelledby="r-title" hidden>
+        <div class="page-head">
+          <div><p class="eyebrow">03 / 研究</p><h1 id="r-title">研究，是给决策<br>准备可反驳的证据。</h1><p class="lede">标的、因子、回测与反证在同一页；结论先不写成建议。</p></div>
+          <div class="head-note"><span>工作区</span><strong>研究 / Research</strong><small>只研究，不下结论</small></div>
+        </div>
+        <div class="research-bar">
+          <label class="field"><span>标的</span><input id="ticker" value="600519.SH" autocomplete="off"></label>
+          <div class="chips" id="chips"></div>
+          <button class="ghost" id="watchBtn">加入观察</button>
+        </div>
+        <section class="block">
+          <div class="block-head"><h2 id="r-name">贵州茅台 · 600519.SH</h2><span class="muted" id="r-meta">消费 / 白酒 · 数据时点 2026-12-10</span></div>
+          <div class="quote"><b class="num" id="r-price">¥1,486.20</b><span class="up" id="r-chg">+1.24%</span><span class="muted">演示行情</span></div>
+          <div class="chart-wrap"><svg id="chart" viewBox="0 0 720 220" role="img" aria-label="价格走势示意图"></svg></div>
+          <div class="tabs" id="r-tabs">
+            <button data-tab="overview" class="active">概览</button>
+            <button data-tab="factors">因子</button>
+            <button data-tab="backtest">回测</button>
+            <button data-tab="bear">反证</button>
+          </div>
+          <div id="r-panel" class="tab-panel"></div>
+        </section>
+        <section class="block ai-demo-block">
+          <div class="block-head"><h2>AI 对话演示</h2><span class="muted">30 秒 · 工具调用 + 证据</span></div>
+          <p>问一句“今天为什么提示复核？”，看 Agent 如何把答案拆成数据、证据、反证和边界。</p>
+          <button class="ghost" data-open="ai">▶ 播放 AI 对话</button>
+        </section>
+      </section>
+
+      <!-- 04 DECISION -->
+      <section class="view" id="view-decision" aria-labelledby="d-title" hidden>
+        <div class="page-head">
+          <div><p class="eyebrow">04 / 决策</p><h1 id="d-title">决策不是预测，<br>是承担哪一种代价。</h1><p class="lede">三个方案，包括“什么都不做”；确认后写入记忆。</p></div>
+          <div class="head-note"><span>决策状态</span><strong>待确认</strong><small>决策权归你 · 不自动交易</small></div>
+        </div>
+        <div class="decision-grid" id="decision-options"></div>
+        <div class="grid-2">
+          <section class="block"><div class="block-head"><h2>证据 / 反证</h2><span class="muted">演示</span></div><ul class="evidence" id="evidence"></ul></section>
+          <section class="block"><div class="block-head"><h2>决策前提</h2><span class="muted">IPS</span></div><ul class="evidence"><li>单票不超过 15%，超过需复核。</li><li>流动性覆盖率不低于 1.0×。</li><li>不接受超过 12% 的组合波动预算。</li></ul></section>
+        </div>
+        <div class="decision-foot"><span id="decision-hint">先选一个方案</span><button class="primary" id="confirmBtn" disabled>确认决策</button></div>
+      </section>
+
+      <!-- 05 MEMORY -->
+      <section class="view" id="view-memory" aria-labelledby="m-title" hidden>
+        <div class="page-head">
+          <div><p class="eyebrow">05 / 记忆</p><h1 id="m-title">记住为什么，<br>而不只是做了什么。</h1><p class="lede">决策、反证与结果复盘放在同一条时间线上。</p></div>
+          <div class="head-note"><span>记录</span><strong id="mem-count">0 条</strong><small>演示记录 · 本地保存</small></div>
+        </div>
+        <div class="memory-list" id="memory-list"></div>
+      </section>
+
+      <!-- 06 REPORTS -->
+      <section class="view" id="view-reports" aria-labelledby="rep-title" hidden>
+        <div class="page-head">
+          <div><p class="eyebrow">06 / 报告</p><h1 id="rep-title">把一季的决策，<br>装订成一页。</h1><p class="lede">事实、归因、决策与预测台账；打印即是一份家族简报。</p></div>
+          <div class="head-note"><span>报告期</span><strong>2026 Q4</strong><small>演示 · 可打印</small></div>
+        </div>
+        <section class="report" id="report">
+          <div class="report-head"><div><p class="eyebrow">ASTOCKAGENT / FAMILY BRIEF</p><h2>示例家族 · 2026 年第四季度简报</h2></div><span class="demo-pill">DEMO</span></div>
+          <div class="report-kpis"><div><span>净资产</span><b>¥5,689,000</b></div><div><span>季度变化</span><b class="up">+2.8%</b></div><div><span>决策</span><b id="rep-decisions">1 条</b></div><div><span>待复核</span><b>1 项</b></div></div>
+          <div class="report-body">
+            <h3>本季事实</h3><p>证券资产 89.67%，现金 10.33%；权益暴露 68.2%。单一标的最大 15.8%，略高于 IPS 上限，已列入待复核。组合流动性覆盖率 1.18×，高于 1.0× 下限。</p>
+            <h3>归因与风险</h3><p>收益主要来自核心权益与黄金 ETF；美元账户受汇率影响。波动 11.8%，最大回撤 -8.4%，仍在“稳健 / 平衡”风险预算内。未证明 alpha，不把短期结果写成能力。</p>
+            <h3>决策记录</h3><div id="rep-memory" class="report-memory"></div>
+            <h3>下一季要回答</h3><ul><li>600519.SH 权重是否回到 15% 以下，还是调整 IPS？</li><li>现金 10.3% 是防御，还是等待机会？</li><li>美元资产的对冲比例是否需要调整？</li></ul>
+          </div>
+          <div class="report-foot"><span>数据时点 2026-12-04 · 演示数据</span><button class="ghost" id="printBtn">打印 / 存 PDF</button></div>
+        </section>
+      </section>
+    </div>
+  </main>
+
+  <aside class="context" id="context" aria-label="证据栏">
+    <h2>本案卷</h2>
+    <div class="ctx-item"><span>对象</span><b>组合 · 示例家族（虚构）</b></div>
+    <div class="ctx-item"><span>数据时点</span><b>2026-12-04 · 本地缓存</b></div>
+    <div class="ctx-item"><span>口径</span><b>信号 qfq · 成交原始价 · ST 5%</b></div>
+    <div class="ctx-item"><span>演示边界</span><b>不连接实盘 · 不自动交易 · 不构成建议</b></div>
+    <button class="text-btn" data-open="guide">打开演示脚本 →</button>
+  </aside>
+</div>
+
+<dialog id="modal" aria-modal="true">
+  <form method="dialog" class="modal-card" id="modalCard">
+    <button class="modal-x" value="cancel" aria-label="关闭">×</button>
+    <div id="modalBody"></div>
+  </form>
+</dialog>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="demo.js?v=10"></script>
+</body>
+</html>
+
+
+
+
+

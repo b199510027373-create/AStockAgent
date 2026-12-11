@@ -1,0 +1,17 @@
+{
+  "name": "AStockAgent · 私人证券研究台",
+  "short_name": "AStockAgent",
+  "description": "把研究，变成可审计的决策。AStockAgent 私人证券研究台展示卷。",
+  "lang": "zh-CN",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#F2EEE5",
+  "theme_color": "#F2EEE5",
+  "icons": [
+    { "src": "./assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "./assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "./assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
