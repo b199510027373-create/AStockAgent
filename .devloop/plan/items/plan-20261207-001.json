@@ -1,21 +1,21 @@
 {
-  "status": "doing",
+  "status": "in_review",
   "priority": "P1",
   "milestone": "ms-advisor",
   "owner": "human",
-  "progress": 35,
+  "progress": 95,
   "id": "plan-20261207-001",
   "title": "Advisor Shell 与专业私密设计系统",
-  "description": "实现 ADR-019 的 advisor shell 与 ADR-020 的 Folio 视觉系统（2026-12-11 推翻顶栏 Tab+玻璃卡方向）：左侧案卷目录、中间连续文档、右侧页边证据、底部作品抽屉；Noto Serif/宋体标题 + sans 数据；暖米白/深墨/金 token 不变；旧路由保留但入口收进左栏。完成 13 张 demo 截图走查。",
+  "description": "按 docs/advisor_ui_2_0_spec.md v2.0（2026-12-11，用户确认）实现 Calibration Desk：冷纸 #E9E7DF / 墨 #15181A / 铜绿 #2E6A5E / 印章红 #B23A2E；Instrument Sans + Instrument Serif（仅报告/图录）+ IBM Plex Mono；56px 顶栏护照六字段；88/720/260 栅格（1280 72/流式/220，1024 64/流式）；左栏案卷目录、中间连续文档、右侧页边证据、底部作品抽屉；研究页护照→工具架（标的/组合/信号/验证 4 组 13 能力）；决策 Frame→Contest→Red Team→Sign；报告走衬线印张。旧路由保留但只从左栏进入。13 张 demo 截图已重拍并逐张走查。",
   "start": "2026-12-11",
   "due": "2026-12-17",
   "estimateH": 24,
   "acceptance": [
     "旧顶栏工作区 Tab 不可见，工作区切换只在左栏案卷目录",
-    "顶部 letterhead/研究 landing 不再出现独立白卡/圆角卡",
-    "KPI 为纵向 ledger，1440/1280/1024 下数值不截断",
-    "13 张 demo 截图重拍且走查通过",
-    "ADR-020 2.8 与文案/测试同步，`133 passed`"
+    "顶栏为对象护照，产品页标题无衬线、数据 mono，无白卡/玻璃/圆角/渐变",
+    "KPI 为纵向 ledger，1440/1280/1024 下数值不截断且三栏不重叠",
+    "Light/Dark 六工作区 + 390 手机确认页走查通过，13 张 demo 截图重拍",
+    "ADR-020 §2.9 与文案/测试同步，tests/test_advisor_shell.py + test_advisor_today.py + test_advisor_research.py = 153 passed"
   ],
   "tags": [
     "advisor",
@@ -32,18 +32,13 @@
       "ADR-019",
       "ADR-020"
     ],
-    "module": [
-      "advisor_shell",
-      "advisor_design"
-    ],
-    "files": [
-      "astock/advisor/shell.py",
-      "astock/advisor/design.py",
-      "astock/ui.py",
-      "app.py",
-      "tests/test_advisor_shell.py"
-    ]
+    "branch": "feat/advisor-calibration",
+    "commit": "8b4fe09",
+    "module": "advisor",
+    "pr": "104",
+    "test": "tests/test_advisor_shell.py + tests/test_advisor_today.py + tests/test_advisor_research.py = 153 passed (64+32+57); tests/test_advisor_demo.py = 13 passed (含 1440/1280/1024 布局断言); tests/test_advisor_dom.py = 4 passed; full pytest tests = 1643 passed, 4 skipped; ruff check astock tests tools/e2e_object_jump.py = All checks passed; mypy astock app.py = no issues"
   },
   "createdAt": "2026-12-07T17:02:23.000Z",
-  "updatedAt": "2026-12-10T16:40:33.071Z"
+  "updatedAt": "2026-12-10T22:00:14.355Z",
+  "devSessionId": "session-d39ba59c-d3c7-4b76-b87d-9311cf4bd1e1"
 }

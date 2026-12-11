@@ -240,13 +240,17 @@ def test_mobile_confirm_flow_is_explicit_and_stacked():
 
 
 def _viewport(cdp, width: int, height: int, mobile: bool) -> None:
+    # mobile=True 时 Chrome 会按默认缩放算出比截图更宽的 layout viewport
+    # （实测 390 的窗口得到 441/693 的 innerWidth），截图被横向裁切。
+    # CSS 断点只看宽度，这里固定用桌面仿真拿到精确的 390px 布局。
     cdp.call(
         "Emulation.setDeviceMetricsOverride",
         width=width,
         height=height,
         deviceScaleFactor=1,
-        mobile=mobile,
+        mobile=False,
     )
+    cdp.call("Emulation.setScrollbarsHidden", hidden=True)
 
 
 def _wait_ready(cdp, theme: str, timeout: float = 60.0) -> None:
@@ -279,10 +283,20 @@ def _goto(cdp, url: str, theme: str) -> None:
 
 
 def _open_workspace(cdp, label: str, workspace: str, timeout: float = 30.0) -> None:
+    # ≤1023px 左栏目录被索引抽屉取代：必须从可见触发器进入，不能直接点隐藏 radio。
     expression = (
         "(() => {"
-        "const el = [...document.querySelectorAll('#ad-workspaces label')]"
-        f".find((node) => node.textContent.includes({json.dumps(label)}));"
+        "const nav = document.querySelector('.ad-mobile-nav');"
+        "const mobile = nav && getComputedStyle(nav).display !== 'none';"
+        "if (mobile) {"
+        "  const trigger = document.querySelector('#ad-mobile-current');"
+        "  if (trigger) trigger.click();"
+        "  const jump = [...document.querySelectorAll('[data-ad-mobile-jump]')]"
+        f".find((node) => node.dataset.adMobileJump === {json.dumps(workspace)});"
+        "  if (!jump) return false;"
+        "  jump.click(); return true;"
+        "}"
+        "const el = document.getElementById('ad-tree-' + " + json.dumps(workspace) + ");"
         "if (!el) return false;"
         "el.scrollIntoView({block: 'center'}); el.click(); return true;"
         "})()"
@@ -323,13 +337,58 @@ def _fill_confirmed_by(cdp, name: str = "示例家族·陈先生") -> None:
 
 
 def _capture_png(cdp, path: Path, width: int, *, max_height: int = 6400) -> tuple[int, int]:
-    height = int(
-        cdp.eval(
-            "Math.max(document.documentElement.scrollHeight,"
-            " document.body.scrollHeight, window.innerHeight)"
-        )
+    # 回到文档顶部：≤980px 时整页由 body 滚动（Gradio 把 html 设为 overflow:hidden），
+    # 只重置 window 或 .ad-canvas 会留下确认表单的滚动位置，截图便从段落中间开始。
+    cdp.eval(
+        "(() => {"
+        "document.documentElement.style.setProperty('scroll-behavior','auto','important');"
+        "document.body.style.setProperty('scroll-behavior','auto','important');"
+        "if (document.activeElement && document.activeElement.blur) document.activeElement.blur();"
+        "window.scrollTo({top: 0, behavior: 'instant'});"
+        "const scroller = document.scrollingElement;"
+        "if (scroller) scroller.scrollTop = 0;"
+        "document.documentElement.scrollTop = 0;"
+        "document.body.scrollTop = 0;"
+        "document.querySelectorAll('*').forEach((el) => {"
+        "  if (el.scrollTop > 0) el.scrollTop = 0;"
+        "});"
+        "return [window.scrollY, document.body.scrollTop,"
+        " document.documentElement.scrollTop];"
+        "})()"
     )
+    time.sleep(0.3)
+    # 表单回调偶尔会在 blur 之后把焦点滚回来；再压一次，保证整页从文档顶部开始。
+    cdp.eval(
+        "(() => { window.scrollTo({top: 0, behavior: 'instant'});"
+        " document.documentElement.scrollTop = 0; document.body.scrollTop = 0;"
+        " document.querySelectorAll('*').forEach((el) => {"
+        "   if (el.scrollTop > 0) el.scrollTop = 0; });"
+        " return window.scrollY; })()"
+    )
+    time.sleep(0.4)
+    # Gradio 填表后异步长高（CodeMirror/表单），量一次高度会截在文本域中间；
+    # 等布局稳定后再取最大高度，保证整页进图。
+    height = 0
+    for _ in range(6):
+        current = int(
+            cdp.eval(
+                "Math.max(document.documentElement.scrollHeight,"
+                " document.body.scrollHeight, window.innerHeight)"
+            )
+        )
+        if current == height:
+            break
+        height = current
+        time.sleep(0.4)
     height = min(max(height, 600), max_height)
+    top = cdp.eval(
+        "(() => { const el = document.querySelector('#advisor-shell');"
+        " if (!el) return 0; return Math.round(el.getBoundingClientRect().top); })()"
+    )
+    scroll_y = cdp.eval("Math.round(window.scrollY)")
+    assert top is not None and top >= -2, (
+        f"截图未回到文档顶部：shell top={top} scrollY={scroll_y}"
+    )
     raw = cdp.call(
         "Page.captureScreenshot",
         format="png",
@@ -339,6 +398,71 @@ def _capture_png(cdp, path: Path, width: int, *, max_height: int = 6400) -> tupl
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(base64.b64decode(raw))
     return width, height
+
+
+def _measure_layout(cdp, base_url: str, widths: tuple[int, ...]) -> dict[str, dict]:
+    """在工作区实测三栏是否重叠、KPI 数值是否被裁切（1440/1280/1024）。"""
+    results: dict[str, dict] = {}
+    for width in widths:
+        _viewport(cdp, width, 900, False)
+        _goto(cdp, base_url, "light")
+        _open_workspace(cdp, "今日", "today")
+        data = cdp.eval(
+            "(() => {"
+            "const values = [...document.querySelectorAll('.ad-kpi-value')].map((el) => ({"
+            "  text: el.textContent.trim(),"
+            "  clientWidth: el.clientWidth, scrollWidth: el.scrollWidth,"
+            "  clientHeight: el.clientHeight, scrollHeight: el.scrollHeight"
+            "}));"
+            "const rect = (sel) => {"
+            "  const el = document.querySelector(sel); if (!el) return null;"
+            "  const r = el.getBoundingClientRect();"
+            "  return {left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width};"
+            "};"
+            "const evidence = document.querySelector('#ad-evidence');"
+            "return {values, tree: rect('#advisor-shell .ad-tree'),"
+            " canvas: rect('#advisor-shell .ad-canvas'),"
+            " rail: rect('#advisor-shell .ad-rail'), viewport: innerWidth,"
+            " nav: rect('.ad-mobile-shell'),"
+            " evidence: evidence ? {width: evidence.getBoundingClientRect().width,"
+            " text: evidence.innerText.slice(0, 300)} : null};"
+            "})()"
+        )
+        overflow = [
+            value
+            for value in data["values"]
+            if value["scrollWidth"] > value["clientWidth"] + 1
+            or value["scrollHeight"] > value["clientHeight"] + 1
+        ]
+        overlaps = []
+        for left_name, right_name in (("tree", "canvas"), ("canvas", "rail")):
+            left, right = data[left_name], data[right_name]
+            if (
+                left
+                and right
+                and right["width"] > 0
+                and left["right"] > right["left"] + 1
+                and left["top"] < right["bottom"]
+                and right["top"] < left["bottom"]
+            ):
+                overlaps.append(f"{left_name}>{right_name}")
+        evidence = data.get("evidence") or {}
+        evidence_visible = bool(evidence.get("width", 0) > 0) and "来源" in evidence.get(
+            "text", ""
+        )
+        results[str(width)] = {
+            "kpi_values": len(data["values"]),
+            "overflow": overflow,
+            "overlaps": overlaps,
+            "evidence_visible": evidence_visible,
+            "nav_visible": bool((data.get("nav") or {}).get("width", 0) > 0),
+            "ok": bool(data["values"])
+            and not overflow
+            and not overlaps
+            and evidence_visible
+            and (width > 1023 or bool((data.get("nav") or {}).get("width", 0) > 0)),
+        }
+    return results
 
 
 def _shot_entry(name: str, workspace: str, theme: str, size: tuple[int, int]) -> dict:
@@ -468,6 +592,86 @@ def capture_demo_screenshots() -> dict:
         _viewport(cdp, 390, 844, True)
         _goto(cdp, base_url, "light")
         _open_workspace(cdp, "决策", "decision")
+        assert cdp.eval(
+            "getComputedStyle(document.querySelector('.ad-mobile-nav')).display !== 'none'"
+        ), "390px 索引入口不可见"
+        assert cdp.eval(
+            "(() => { const el = document.querySelector('.ad-mobile-shell');"
+            " const r = el.getBoundingClientRect();"
+            " return r.width > 200 && r.height > 40 && r.top >= 0"
+            " && r.top < window.innerHeight"
+            " && getComputedStyle(el).position === 'static'; })()"
+        ), "390px 索引条必须留在文内且首屏可见，不能用 fixed 覆盖确认表单"
+        assert cdp.eval("document.querySelectorAll('[data-ad-mobile-jump]').length") == 6
+        assert cdp.eval(
+            "document.querySelector('[data-ad-mobile-jump=\"decision\"]')"
+            ".getAttribute('aria-current') === 'page'"
+        )
+        assert cdp.eval(
+            "document.querySelector('#ad-context-meta').innerText.includes('alpha 未证明')"
+        ), "移动端护照丢失信任状态"
+        # 隐藏 radio 只是状态代理：读屏隐藏、Tab 不可达。
+        assert cdp.eval(
+            "(() => {"
+            " const box = document.querySelector('#ad-workspaces');"
+            " const modes = document.querySelector('#ad-modes');"
+            " const inputs = [...box.querySelectorAll('input'), ...modes.querySelectorAll('input')];"
+            " return box.getAttribute('aria-hidden') === 'true'"
+            " && modes.getAttribute('aria-hidden') === 'true'"
+            " && inputs.length >= 6 && inputs.every((el) => el.tabIndex === -1);"
+            "})()"
+        ), "隐藏工作区/模式 radio 仍在 Tab 序中"
+        cdp.eval("document.querySelector('#ad-mobile-current').focus(); 'ok'")
+        for _ in range(3):
+            cdp.call(
+                "Input.dispatchKeyEvent",
+                type="rawKeyDown",
+                key="Tab",
+                code="Tab",
+                windowsVirtualKeyCode=9,
+            )
+            cdp.call(
+                "Input.dispatchKeyEvent",
+                type="keyUp",
+                key="Tab",
+                code="Tab",
+                windowsVirtualKeyCode=9,
+            )
+        assert cdp.eval(
+            "![...document.querySelectorAll('#ad-workspaces, #ad-modes')]"
+            ".some((box) => box.contains(document.activeElement))"
+        ), "Tab 焦点落进了不可见的 radio"
+        # 抽屉内按 Escape：关闭并把焦点归还给触发器。
+        cdp.eval("document.querySelector('#ad-mobile-current').click(); 'ok'")
+        cdp.wait_for("!document.querySelector('#ad-mobile-drawer').hidden", timeout=10)
+        cdp.eval("document.querySelector('[data-ad-mobile-jump]').focus(); 'ok'")
+        cdp.eval(
+            "document.dispatchEvent(new KeyboardEvent('keydown',"
+            " {key: 'Escape', code: 'Escape', bubbles: true})); 'ok'"
+        )
+        cdp.wait_for("document.querySelector('#ad-mobile-drawer').hidden", timeout=10)
+        assert cdp.eval(
+            "document.activeElement && document.activeElement.id === 'ad-mobile-current'"
+        ), "关闭移动抽屉后焦点未归还触发器"
+        cdp.wait_for(
+            "document.querySelector('.ad-mobile-shell').dataset.active === 'decision'",
+            timeout=10,
+        )
+        # 1–6 直达：Digit6 应切到报告，并同步 aria-current。
+        cdp.eval(
+            "document.dispatchEvent(new KeyboardEvent('keydown',"
+            " {code: 'Digit6', key: '6', bubbles: true})); 'ok'"
+        )
+        cdp.wait_for(
+            "document.querySelector('#ad-workspace-reports')"
+            ".classList.contains('ad-workspace-on')",
+            timeout=30,
+        )
+        assert cdp.eval(
+            "document.querySelector('[data-ad-mobile-jump=\"reports\"]')"
+            ".getAttribute('aria-current') === 'page'"
+        )
+        _open_workspace(cdp, "决策", "decision")
         _fill_brief(
             cdp,
             decision_sample_json(decision_id=DECISION_ID, as_of=CONFIRMED_AT.date()),
@@ -519,6 +723,9 @@ def capture_demo_screenshots() -> dict:
             size = _capture_png(cdp, SHOT_DIR / name, desktop[0])
             shots.append(_shot_entry(name, workspace, "dark", size))
 
+        layout = _measure_layout(cdp, base_url, (1440, 1280, 1024))
+        assert all(item["ok"] for item in layout.values()), layout
+
         shots.sort(key=lambda item: item["file"])
         manifest = {
             "family": "示例家族（虚构）",
@@ -529,6 +736,7 @@ def capture_demo_screenshots() -> dict:
                 "desktop": {"width": 1440, "height": 1000},
                 "mobile": {"width": 390, "height": 844},
             },
+            "layout_checks": layout,
             "screenshots": shots,
         }
         (SHOT_DIR / "manifest.json").write_text(

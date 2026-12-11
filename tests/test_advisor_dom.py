@@ -71,12 +71,25 @@ class AdvisorPage:
         time.sleep(0.2)
 
     def click(self, expression: str) -> None:
-        """expression 返回目标元素（会先滚动到视口中央再取坐标）。
+        """expression 返回目标元素；滚动到视口后触发 DOM click。
 
         刷新后 Gradio 组件是异步挂载的：先等目标出现，避免 CI 上把
         「还没渲染」误判成「不存在」（本地快、CI 慢会稳定复现）。
+        树目录是 Gradio Button（服务端回调），用 DOM click 可绕开
+        坐标点击被 loading 遮罩/隐藏 radio 干扰的问题。
         """
         self.cdp.wait_for(f"!!({expression})", timeout=15)
+        if "ad-tree-" in expression:
+            # 树目录是 Gradio Button；坐标点击可能被隐藏 radio/遮罩干扰。
+            self.cdp.eval(
+                "(() => {"
+                f"const el = {expression};"
+                "el.scrollIntoView({block: 'center', inline: 'center'});"
+                "el.click();"
+                "return 'ok';"
+                "})()"
+            )
+            return
         rect = self.cdp.eval(
             "(() => {"
             f"const el = {expression};"
@@ -228,8 +241,7 @@ def test_decision_click_switches_only_decision_canvas(advisor_page: AdvisorPage)
     assert _active_workspaces(page.cdp) == ["ad-workspace-today"]
 
     page.click_and_wait(
-        "[...document.querySelectorAll('#ad-workspaces label')]"
-        ".find((label) => label.textContent.includes('决策'))",
+        "document.querySelector('#ad-tree-decision')",
         "document.querySelector('#ad-workspace-decision').classList.contains('ad-workspace-on')",
     )
     assert _active_workspaces(page.cdp) == ["ad-workspace-decision"]
@@ -245,8 +257,7 @@ def test_decision_confirm_writes_ledger_and_memory(advisor_page: AdvisorPage):
     page = advisor_page
     page.open()
     page.click_and_wait(
-        "[...document.querySelectorAll('#ad-workspaces label')]"
-        ".find((label) => label.textContent.includes('决策'))",
+        "document.querySelector('#ad-tree-decision')",
         "document.querySelector('#ad-workspace-decision').classList.contains('ad-workspace-on')",
     )
     page.cdp.wait_for("!!document.querySelector('#ad-decision-brief textarea')", timeout=30)
@@ -271,9 +282,7 @@ def test_decision_confirm_writes_ledger_and_memory(advisor_page: AdvisorPage):
     )
 
     page.cdp.eval(
-        "(document.querySelector('#ad-workspaces input[value=\"memory\"]')"
-        " || [...document.querySelectorAll('#ad-workspaces label')]"
-        ".find((label) => label.textContent.includes('记忆'))).click(); 'ok'"
+        "(document.querySelector('#ad-tree-memory')).click(); 'ok'"
     )
     page.cdp.wait_for(
         "document.querySelector('#ad-workspace-memory').classList.contains('ad-workspace-on')",
@@ -356,8 +365,7 @@ def test_theme_toggle_stale_hint_clears_only_rerun_chart(advisor_page: AdvisorPa
     page = advisor_page
     page.open()
     page.click_and_wait(
-        "[...document.querySelectorAll('#ad-workspaces label')]"
-        ".find((label) => label.textContent.includes('研究'))",
+        "document.querySelector('#ad-tree-research')",
         "document.querySelector('#ad-workspace-research').classList.contains('ad-workspace-on')",
     )
     # 先跑一次体检，让单股 Plot 真正渲染出 .js-plotly-plot，stale 才有挂载对象。
@@ -377,16 +385,14 @@ def test_theme_toggle_stale_hint_clears_only_rerun_chart(advisor_page: AdvisorPa
     )
     # 切工作区不会重绘图表：提示必须保留（旧实现会在点 label 时清空全部提示）。
     page.click_and_wait(
-        "[...document.querySelectorAll('#ad-workspaces label')]"
-        ".find((label) => label.textContent.includes('今日'))",
+        "document.querySelector('#ad-tree-today')",
         "document.querySelector('#ad-workspace-today').classList.contains('ad-workspace-on')",
     )
     assert page.cdp.eval(
         "!!document.querySelector('.ad-chart-single.ad-chart-stale')"
     ), "切工作区不应清除 stale 提示"
     page.click_and_wait(
-        "[...document.querySelectorAll('#ad-workspaces label')]"
-        ".find((label) => label.textContent.includes('研究'))",
+        "document.querySelector('#ad-tree-research')",
         "document.querySelector('#ad-workspace-research').classList.contains('ad-workspace-on')",
     )
     # 重跑体检：只清单股图的提示（组合图未重跑则提示保留）。

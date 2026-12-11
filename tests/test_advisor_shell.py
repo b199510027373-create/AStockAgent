@@ -21,6 +21,7 @@ from astock.advisor.shell import (
     WORKSPACE_IDS,
     WORKSPACES,
     ContextState,
+    advisor_js,
     build_command_catalog,
     context_bar_fields,
     evidence_items,
@@ -28,13 +29,18 @@ from astock.advisor.shell import (
     handle_command,
     normalize_workspace,
     render_artifact_tray_html,
+    render_colophon_html,
     render_context_bar_html,
+    render_decision_phases_html,
     render_evidence_html,
+    render_mobile_nav_html,
+    render_research_shelf_html,
     resolve_legacy_tab,
     resolve_object_target,
     search_commands,
     state_for_workspace,
     workspace_html,
+    workspace_plate,
     workspace_visibility,
 )
 
@@ -130,18 +136,29 @@ def test_gradio_shell_mounts_legacy_workspace_only_in_rollback_mode(monkeypatch)
 # ---------------------------------------------------------------------------
 
 
-def test_context_bar_shows_object_window_and_data_as_of():
+def test_context_bar_shows_object_passport_fields():
     state = ContextState(data_as_of="2026-12-08 15:00", view_time="2026-12-09 09:30")
     fields = {label: value for label, value, _ in context_bar_fields(state)}
     assert fields["对象"] == "组合 · 我的证券组合"
+    assert fields["口径"] == "qfq · 收盘"
     assert "时间窗" not in fields
     assert fields["数据时点"] == "2026-12-08 15:00"
     assert fields["视图时点"] == "2026-12-09 09:30"
+    assert fields["信任状态"] == "本地缓存 · alpha 未证明"
+    assert fields["模式"] == "观察"
+
+    memory = state_for_workspace("memory", data_as_of="2026-12-08")
+    memory_fields = {label: value for label, value, _ in context_bar_fields(memory)}
+    assert memory_fields["模式"] == "复盘"
+    assert memory_fields["口径"] == "qfq · 收盘"
+    assert "交易日" not in memory_fields["口径"]
 
     html = render_context_bar_html(state)
     assert 'data-workspace="today"' in html
     assert "2026-12-08 15:00" in html
     assert "ad-bar-meta" in html
+    assert "本地缓存" in html
+    assert "ad-bar-command" not in html
 
 
 def test_switching_workspace_resets_mode_to_workspace_default():
@@ -149,6 +166,18 @@ def test_switching_workspace_resets_mode_to_workspace_default():
     assert state.mode == "复盘"
     assert state.workspace == "memory"
     assert state.data_as_of == "2026-12-08"
+
+
+def test_mobile_nav_exposes_six_workspaces_and_current_state():
+    html = render_mobile_nav_html("decision")
+    assert html.count("data-ad-mobile-jump=") == 6
+    assert 'data-ad-mobile-jump="decision" aria-current="page"' in html
+    assert "ad-mobile-current-title" in html
+    assert "决策" in html
+    assert "兼容视图" not in html
+    legacy = render_mobile_nav_html("today", legacy=True)
+    assert legacy.count("data-ad-mobile-jump=") == 7
+    assert 'data-ad-mobile-jump="legacy"' in legacy
 
 
 def test_context_bar_escapes_untrusted_object_text():
@@ -172,10 +201,12 @@ def test_each_workspace_renders_a_page_head(workspace_id):
 
 def test_research_workspace_states_product_boundary():
     html = workspace_html("research")
-    assert "从行情与筛选" in html
+    assert "从标的、组合与信号" in html
     assert "证据与反证" in html
     assert "旧 13 Tab" not in html
     assert "旧入口不会失效" not in html
+    # 工具架由 app.build_research_tabs 接在标的护照之后，不能重复塞进 intro。
+    assert "TOOL SHELF" not in html
 
 
 def test_decision_workspace_always_offers_do_nothing_option():
@@ -203,6 +234,131 @@ def test_evidence_rail_lists_source_caliber_and_counter_evidence():
     html = render_evidence_html("decision")
     assert "Tushare" in html
     assert "证据栏" in html
+    # 页边证据是账目，不是待办卡：不出现“待接入”这类实现语言/徽标。
+    assert "待接入" not in html
+
+
+# ---------------------------------------------------------------------------
+# Folio 2.0 视觉规则（design._FOLIO_CSS 是唯一事实源）
+# ---------------------------------------------------------------------------
+
+
+def test_folio_metrics_are_ledger_rows_not_cards():
+    html = workspace_html("today")
+    assert 'class="ad-kpi-row"' in html
+    assert 'ad-card ad-metric' not in html
+    assert "ad-kpi-value" in html
+
+
+def test_folio_css_has_no_uppercase_decorative_labels():
+    css = design._FOLIO_CSS
+    # 中文标签不做全大写/宽字距装饰；允许显式 text-transform: none。
+    assert "text-transform: uppercase" not in css
+    assert ".ad-kpi-label" in css
+
+
+def test_folio_numbers_use_mono_and_rail_is_stacked_ledger():
+    css = design._FOLIO_CSS
+    kpi = css.split(".ad-kpi-value {", 1)[1].split("}", 1)[0]
+    assert "var(--ad-font-mono)" in kpi
+    assert "tabular-nums" in kpi
+    rail = css.split("#advisor-shell .ad-rail .ad-bar-field {", 1)[1].split("}", 1)[0]
+    assert "border-radius: 0 !important" in rail
+    assert "background: transparent !important" in rail
+
+
+def test_folio_forces_canvas_background_for_dark_theme():
+    """Gradio 主题写死 light body 背景；.dark 下必须由壳层 token 接管。"""
+    css = design._FOLIO_CSS
+    assert "body:has(#advisor-shell)" in css
+    assert "background: var(--ad-bg-canvas) !important" in css
+
+
+def test_folio_legacy_topbar_tabs_are_offscreen():
+    """一级导航只在左栏案卷目录；旧顶栏 Radio 保留语义但必须移出视口。"""
+    css = design._FOLIO_CSS
+    block = css.split("#ad-workspaces, #ad-modes {", 1)[1].split("}", 1)[0]
+    assert "position: absolute !important" in block
+    assert "left: -10000px !important" in block
+    assert "opacity: 0 !important" in block
+
+
+def test_folio_research_landing_drawer_is_not_a_white_card():
+    """研究 landing 的标的抽屉并回纸面：无独立底色/圆角/外框。"""
+    css = design._FOLIO_CSS
+    block = css.split("#research-landing .ad-instrument-drawer,", 1)[1].split("}", 1)[0]
+    assert "border: 0 !important" in block
+    assert "border-radius: 0 !important" in block
+    assert "background: transparent !important" in block
+    assert "box-shadow: none !important" in block
+
+
+def test_folio_research_capability_wall_is_a_single_index():
+    """研究区只保留一条能力账目：旧 13 项两列索引隐藏，改由 TOOL SHELF 承担。"""
+    css = design.advisor_css()
+    assert "#research-landing .ad-research-nav { display: none !important; }" in css
+    assert "#research-landing .ad-drawer-actions { display: none !important; }" in css
+    assert ".ad-shelf-row" in css
+
+
+def test_folio_tables_are_fixed_and_never_overlap():
+    """组合/记忆的 8–9 列表格在小宽度下不得让区间串到下一列。"""
+    css = design._FOLIO_CSS
+    table = css.split("#advisor-shell table {", 1)[1].split("}", 1)[0]
+    assert "table-layout: fixed !important" in table
+    cell = css.split("#advisor-shell .ad-workspace-md td,", 1)[1].split("}", 1)[0]
+    assert "white-space: normal !important" in cell
+    assert "overflow-wrap: anywhere !important" in cell
+
+
+def test_folio_mobile_confirmation_flow_does_not_widen_viewport():
+    """390px 下 CodeMirror/Row 不允许把整页撑宽，确认区只在壳内滚动。"""
+    css = design._FOLIO_CSS
+    mobile = css.rsplit("@media (max-width: 760px)", 1)[1]
+    assert "#advisor-shell { overflow-x: hidden !important; }" in mobile
+    assert "#advisor-shell .cm-scroller { overflow-x: auto !important; }" in mobile
+    assert "flex-wrap: wrap !important" in mobile
+
+
+def test_decision_focus_keeps_page_title_in_view():
+    """Brief focus 不能让画布跳到输入框，切工作区后页题必须留在视口。"""
+    js = advisor_js()
+    assert "#ad-decision-brief, #ad-decision-confirmed-by" in js
+    assert "canvas.scrollTop = top" in js
+
+
+def test_workspace_numbers_are_tagged_for_ledger_alignment():
+    """纯数字单元格右对齐/等宽/不拆行；中文与日期保持自然换行。"""
+    js = advisor_js()
+    assert "const markNumbers" in js
+    assert "td.classList.add('ad-num')" in js
+    css = design._FOLIO_CSS
+    num = css.split("#advisor-shell td.ad-num, #advisor-shell th.ad-num {", 1)[1].split("}", 1)[0]
+    assert "text-align: right !important" in num
+    assert "white-space: nowrap !important" in num
+
+
+def test_folio_heading_hierarchy_is_not_flat():
+    css = design._FOLIO_CSS
+    assert ".ad-workspace-md h2 { font-size: 19px !important; }" in css
+
+
+def test_folio_kpi_values_never_truncate_at_narrow_widths():
+    css = design._FOLIO_CSS
+    kpi = css.split(".ad-kpi-value {", 1)[1].split("}", 1)[0]
+    assert "white-space: normal" in kpi
+    assert "overflow: visible" in kpi
+    assert "text-overflow: clip" in kpi
+    assert "@media (max-width: 1280px)" in css
+    assert "@media (max-width: 1100px)" in css
+
+
+def test_folio_has_one_entrance_motion_and_respects_reduced_motion():
+    css = design._FOLIO_CSS
+    assert "@keyframes ad-page-enter" in css
+    assert "@media (prefers-reduced-motion: reduce)" in css
+    reduced = css.split("@media (prefers-reduced-motion: reduce)", 1)[1]
+    assert "animation: none !important" in reduced
 
 
 def test_artifact_tray_has_five_groups():
@@ -311,14 +467,72 @@ def test_light_and_dark_tokens_share_keys_and_are_valid_hex():
 
 def test_css_contains_both_theme_variables_and_no_blue_white_tool_hex():
     css = design.advisor_css()
-    assert "--ad-bg-canvas: #F4F0E8" in css  # 暖米白
-    assert "--ad-bg-canvas: #111315" in css  # 深墨
+    assert "--ad-bg-canvas: #E9E7DF" in css  # 冷矿物纸
+    assert "--ad-bg-canvas: #0F1213" in css  # 石墨夜
+    assert "--ad-accent: #2E6A5E" in css  # 铜绿
     assert ".dark" in css and '[data-theme="dark"]' in css
     # Dark 只跟 Gradio 的 .dark 类切换：不得再用系统深色媒体查询单独换 token
     assert "prefers-color-scheme: dark" not in css
     lowered = css.lower()
     for hint in design.FORBIDDEN_HINTS + BLUE_HINTS:
         assert hint not in lowered, f"样式表仍含旧蓝白特征：{hint}"
+
+
+# ---------------------------------------------------------------------------
+# Calibration Desk v2（docs/advisor_ui_2_0_spec.md）
+# ---------------------------------------------------------------------------
+
+
+def test_calibration_desk_uses_cool_paper_grotesk_and_no_global_gold():
+    css = design.advisor_css()
+    assert "#E9E7DF" in css
+    assert "#2E6A5E" in css
+    assert "#B23A2E" in css
+    assert "--ad-font-display:" in css
+    # 全局标题回到 sans；衬线只允许在报告印张与图录版式里出现（≤2 组规则）。
+    assert design._CALIBRATION_CSS.count("font-family: var(--ad-font-serif)") <= 2
+    assert "#c6a15b" not in css.lower()
+
+
+def test_plate_numbers_are_sequential_and_legacy_has_none():
+    assert [workspace_plate(ws) for ws in WORKSPACE_IDS] == [
+        f"PLATE {i:02d}/06" for i in range(1, 7)
+    ]
+    assert workspace_plate(LEGACY_WORKSPACE) == "PLATE —/06"
+
+
+def test_page_head_renders_plate_and_workspace_title():
+    html = workspace_html("research")
+    assert 'class="ad-plate-no"' in html
+    assert "PLATE 03/06" in html
+    assert "研究" in html
+
+
+def test_research_shelf_has_four_groups_and_thirteen_tool_names():
+    html = render_research_shelf_html()
+    for group in ("标的", "组合", "信号", "验证"):
+        assert group in html
+    for tool in (
+        "单股", "多周期", "自选", "组合", "简报", "选股", "每日推荐",
+        "推荐跟踪", "回测", "参数优化", "因子 IC", "策略实验室", "AI 对话",
+    ):
+        assert tool in html
+    assert "4 组 · 13 项能力" in html
+    assert "行情与筛选" not in html
+
+
+def test_decision_phases_are_four_steps_with_sign_not_auto_order():
+    html = render_decision_phases_html()
+    for phase in ("Frame", "Contest", "Red Team", "Sign"):
+        assert phase in html
+    assert "不自动下单" in html
+
+
+def test_colophon_lists_source_version_sync_and_honesty():
+    html = render_colophon_html(ContextState(data_as_of="2026-12-10", view_time="2026-12-11 09:00"))
+    for text in ("数据源", "研究版本", "同步", "alpha 未证明", "不构成投资建议", "不自动下单"):
+        assert text in html
+    assert "2026-12-11 09:00" in html
 
 
 def test_text_contrast_meets_wcag_in_both_themes():

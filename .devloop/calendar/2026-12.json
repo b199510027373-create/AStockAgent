@@ -290,15 +290,34 @@
       "notes": "第 2 轮 · approve"
     },
     {
-      "id": "cal-plan-20261207-001-planned",
-      "type": "planned",
-      "title": "Advisor Shell 与专业私密设计系统",
-      "start": "2026-12-11T00:00:00+08:00",
-      "end": "2026-12-17T23:59:00+08:00",
-      "allDay": true,
-      "planItemId": "plan-20261207-001",
-      "source": "devloop",
-      "notes": "由计划项自动生成"
+      "id": "cal-rev-20261210-005-r1",
+      "type": "review",
+      "title": "评审：评审：视觉可访问性 QA 与示例家族 Demo",
+      "start": "2026-12-10T11:15:51.973Z",
+      "end": "2026-12-10T11:19:38.775Z",
+      "planItemId": "plan-20261207-007",
+      "source": "reviewer-agent",
+      "notes": "第 1 轮 · request_changes"
+    },
+    {
+      "id": "cal-rev-20261210-005-r2",
+      "type": "review",
+      "title": "评审：评审：视觉可访问性 QA 与示例家族 Demo",
+      "start": "2026-12-10T12:21:25.957Z",
+      "end": "2026-12-10T12:27:22.424Z",
+      "planItemId": "plan-20261207-007",
+      "source": "reviewer-agent",
+      "notes": "第 2 轮 · request_changes"
+    },
+    {
+      "id": "cal-rev-20261210-005-r3",
+      "type": "review",
+      "title": "评审：评审：视觉可访问性 QA 与示例家族 Demo",
+      "start": "2026-12-10T12:52:41.370Z",
+      "end": "2026-12-10T12:53:42.152Z",
+      "planItemId": "plan-20261207-007",
+      "source": "reviewer-agent",
+      "notes": "第 3 轮 · approve"
     },
     {
       "id": "cal-plan-20261207-002-planned",
@@ -319,6 +338,39 @@
       "end": "2026-12-11T23:59:00+08:00",
       "allDay": true,
       "planItemId": "plan-20261210-004",
+      "source": "devloop",
+      "notes": "由计划项自动生成"
+    },
+    {
+      "id": "cal-plan-20261210-009-planned",
+      "type": "planned",
+      "title": "产品文档 v2.0：私人证券研究台（六工作区 + 近 20 日实盘窗口）",
+      "start": "2026-12-11T00:00:00+08:00",
+      "end": "2026-12-11T23:59:00+08:00",
+      "allDay": true,
+      "planItemId": "plan-20261210-009",
+      "source": "devloop",
+      "notes": "由计划项自动生成"
+    },
+    {
+      "id": "cal-plan-20261211-001-planned",
+      "type": "planned",
+      "title": "Advisor UI 2.0 视觉规范：产品叙述、视觉锚点、页面蓝图与组件规则",
+      "start": "2026-12-11T00:00:00+08:00",
+      "end": "2026-12-12T23:59:00+08:00",
+      "allDay": true,
+      "planItemId": "plan-20261211-001",
+      "source": "devloop",
+      "notes": "由计划项自动生成"
+    },
+    {
+      "id": "cal-plan-20261207-001-planned",
+      "type": "planned",
+      "title": "Advisor Shell 与专业私密设计系统",
+      "start": "2026-12-11T00:00:00+08:00",
+      "end": "2026-12-17T23:59:00+08:00",
+      "allDay": true,
+      "planItemId": "plan-20261207-001",
       "source": "devloop",
       "notes": "由计划项自动生成"
     },

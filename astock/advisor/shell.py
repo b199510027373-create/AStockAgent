@@ -178,6 +178,7 @@ class ContextState:
     obj: str = DEFAULT_OBJECT
     obj_kind: str = "组合"
     window: str = "近 20 个交易日"
+    caliber: str = "qfq · 收盘"
     data_as_of: str = "—"
     view_time: str = "—"
     source: str = "Tushare（唯一数据源）"
@@ -198,6 +199,7 @@ def state_for_workspace(
     obj: str = DEFAULT_OBJECT,
     obj_kind: str = "组合",
     window: str = "近 20 个交易日",
+    caliber: str = "qfq · 收盘",
     data_as_of: str = "—",
     view_time: str = "—",
     source: str = "Tushare（唯一数据源）",
@@ -210,18 +212,29 @@ def state_for_workspace(
         obj=obj,
         obj_kind=obj_kind,
         window=window,
+        caliber=caliber,
         data_as_of=data_as_of,
         view_time=view_time,
         source=source,
     )
 
 
+def workspace_plate(workspace_id: str) -> str:
+    """版号：PLATE 0N/06；兼容视图不带编号。"""
+    if workspace_id not in WORKSPACE_IDS:
+        return "PLATE —/06"
+    return f"PLATE {WORKSPACE_IDS.index(workspace_id) + 1:02d}/06"
+
+
 def context_bar_fields(state: ContextState) -> list[tuple[str, str, bool]]:
-    """（标签, 值, 是否等宽）——测试与 HTML 共用，避免两处漂移。"""
+    """（标签, 值, 是否等宽）——对象护照的公开字段，测试与 HTML 共用。"""
+    trust = "本地缓存 · alpha 未证明" if state.data_as_of not in {"", "—"} else "未同步 · alpha 未证明"
     return [
         ("对象", f"{state.obj_kind} · {state.obj}", False),
+        ("口径", state.caliber, False),
         ("数据时点", state.data_as_of, True),
         ("视图时点", state.view_time, True),
+        ("信任状态", trust, False),
         ("模式", state.mode, False),
     ]
 
@@ -231,13 +244,16 @@ def _e(value: object) -> str:
 
 
 def render_context_bar_html(state: ContextState) -> str:
-    """Context Bar 的元信息（品牌区之外的动态字段）。"""
+    """对象护照：对象、口径、数据时点、信任状态、模式 + 命令入口。"""
     fields = "".join(
         f'<div class="ad-bar-field"><span class="ad-kicker">{_e(label)}</span>'
         f'<span class="ad-bar-value{" ad-mono" if mono else ""}">{_e(value)}</span></div>'
         for label, value, mono in context_bar_fields(state)
     )
-    return f'<div class="ad-bar-meta" data-workspace="{_e(state.workspace)}">{fields}</div>'
+    return (
+        f'<div class="ad-bar-meta" data-workspace="{_e(state.workspace)}" '
+        f'data-plate="{_e(workspace_plate(state.workspace))}">{fields}</div>'
+    )
 
 
 def render_brand_html() -> str:
@@ -245,7 +261,45 @@ def render_brand_html() -> str:
         '<div class="ad-brand">'
         '<span class="ad-brand-mark">A</span>'
         '<span><span class="ad-brand-name">AStockAgent</span>'
-        '<span class="ad-brand-sub">私人证券研究台 · 决策权归你</span></span>'
+        '<span class="ad-brand-sub">校准台 · CALIBRATION DESK</span></span>'
+        "</div>"
+    )
+
+
+def render_mobile_nav_html(active: str, *, legacy: bool = False) -> str:
+    """移动/平板可见的案卷索引：当前工作区 + 可展开的六项抽屉。
+
+    390px 没有左栏空间；可见树在 ≤720px 隐藏后，必须有真实可达的入口。
+    抽屉按钮与隐藏 radio 使用同一状态，避免出现第二套导航真相。
+    """
+    active_id = normalize_workspace(active)
+    items: list[tuple[str, str, str]] = [
+        (ws.id, ws.title, f"{WORKSPACE_IDS.index(ws.id) + 1:02d}") for ws in WORKSPACES
+    ]
+    if legacy:
+        items.append((LEGACY_WORKSPACE, "兼容视图", "—"))
+    active_title = next((title for wid, title, _ in items if wid == active_id), "今日")
+    rows = ""
+    for wid, title, no in items:
+        current = ' aria-current="page"' if wid == active_id else ""
+        rows += (
+            f'<li><button type="button" data-ad-mobile-jump="{_e(wid)}"{current}>'
+            f'<span class="ad-mono">{_e(no)}</span><span>{_e(title)}</span></button></li>'
+        )
+    return (
+        '<div class="ad-mobile-shell" data-active="' + _e(active_id) + '">'
+        '<nav class="ad-mobile-nav" aria-label="案卷索引">'
+        '<button type="button" class="ad-mobile-current" id="ad-mobile-current"'
+        ' aria-expanded="false" aria-controls="ad-mobile-drawer">'
+        '<span class="ad-kicker">当前案卷</span>'
+        f'<span class="ad-mobile-current-title">{_e(active_title)}</span></button>'
+        '<button type="button" class="ad-mobile-index" data-ad-mobile-open'
+        ' aria-controls="ad-mobile-drawer">案卷索引 <span aria-hidden="true">↗</span></button>'
+        "</nav>"
+        '<div class="ad-mobile-drawer" id="ad-mobile-drawer" hidden>'
+        '<div class="ad-mobile-drawer-head"><span>案卷索引 · CASE SPINE</span>'
+        '<button type="button" data-ad-mobile-close>关闭</button></div>'
+        f'<ul role="list">{rows}</ul></div>'
         "</div>"
     )
 
@@ -255,12 +309,88 @@ def render_brand_html() -> str:
 # ---------------------------------------------------------------------------
 
 
-def _metric(label: str, caption: str) -> str:
+def _section(no: str, title: str, body: str) -> str:
+    """账簿式章节：编号 + 标题 + 正文，靠发丝线分节，不做卡片。"""
     return (
-        '<div class="ad-card ad-metric">'
-        f'<div class="ad-metric-label">{_e(label)}</div>'
-        '<div class="ad-metric-value">—</div>'
-        f'<div class="ad-metric-caption">{_e(caption)}</div>'
+        '<section class="ad-section">'
+        f'<div class="ad-section-head"><span class="ad-section-no ad-mono">{_e(no)}</span>'
+        f'<span class="ad-section-title">{_e(title)}</span></div>'
+        f"{body}</section>"
+    )
+
+
+def render_research_shelf_html() -> str:
+    """研究区工具架：4 组行，替代 13 张能力卡（spec v2.0 §5.4）。"""
+    groups = (
+        (
+            "01",
+            "标的",
+            "单股 · 多周期 · 自选",
+            "一个对象一张版；名称 + 一句用途 + 最近运行时间/状态。",
+        ),
+        (
+            "02",
+            "组合",
+            "组合 · 简报",
+            "多标的的组合与相关性；组合研究不自动写 Decision。",
+        ),
+        (
+            "03",
+            "信号",
+            "选股 · 每日推荐 · 推荐跟踪",
+            "条件筛选、每日候选与推荐后表现；每条结论都带数据时点。",
+        ),
+        (
+            "04",
+            "验证",
+            "回测 · 参数优化 · 因子 IC · 策略实验室 · AI 对话",
+            "成本、滑点、限价与幸存者偏差必须写进结果；样本外才算验证。",
+        ),
+    )
+    rows = "".join(
+        '<div class="ad-shelf-row">'
+        f'<span class="ad-shelf-no ad-mono">{_e(no)}</span>'
+        f'<span class="ad-shelf-name">{_e(name)}</span>'
+        f'<span class="ad-shelf-tools">{_e(tools)}</span>'
+        f'<span class="ad-shelf-note">{_e(note)}</span>'
+        "</div>"
+        for no, name, tools, note in groups
+    )
+    return (
+        '<div class="ad-shelf ad-mt">'
+        '<div class="ad-shelf-head"><span>工具架 / TOOL SHELF</span>'
+        '<span>4 组 · 13 项能力</span></div>'
+        f"{rows}</div>"
+    )
+
+
+def render_decision_phases_html() -> str:
+    """决策三拍：Frame → Contest → Red Team → Sign；不伪造进度。"""
+    phases = (
+        ("01", "Frame", "把问题写成可证伪的 Brief：时点、期限、选项、认错条件。"),
+        ("02", "Contest", "方案对照：证据、概率、成本、最坏情况；含「什么都不做」。"),
+        ("03", "Red Team", "最强反方论点与证伪条件；反证与正证同权重。"),
+        ("04", "Sign", "你显式确认；只写 Ledger 与记忆，不自动下单。"),
+    )
+    rows = "".join(
+        '<div class="ad-phase">'
+        f'<span class="ad-phase-no ad-mono">{_e(no)}</span>'
+        f'<span class="ad-phase-name">{_e(name)}</span>'
+        f'<span class="ad-phase-note">{_e(note)}</span>'
+        "</div>"
+        for no, name, note in phases
+    )
+    return f'<div class="ad-phases">{rows}</div>'
+
+
+def _metric(label: str, caption: str) -> str:
+    """Folio KPI 行：标签/数字/口径放在同一条 hairline 账目里，不是卡片。"""
+    return (
+        '<div class="ad-kpi">'
+        f'<span class="ad-kpi-label">{_e(label)}</span>'
+        '<span class="ad-kpi-value">—</span>'
+        '<span class="ad-kpi-meta">口径</span>'
+        f'<span class="ad-kpi-note">{_e(caption)}</span>'
         "</div>"
     )
 
@@ -277,9 +407,17 @@ def _empty(text: str) -> str:
     return f'<div class="ad-empty">{_e(text)}</div>'
 
 
-def _page_head(title: str, subtitle: str, tag: str) -> str:
+def _page_head(title: str, subtitle: str, tag: str, workspace_id: str | None = None) -> str:
+    plate_id = workspace_id or next(
+        (ws.id for ws in WORKSPACES if ws.title == title), None
+    )
+    plate = workspace_plate(plate_id) if plate_id else ""
+    plate_html = (
+        f'<div class="ad-plate-no">{_e(plate)} · {_e(title)}</div>' if plate else ""
+    )
     return (
         '<div class="ad-page-head"><div>'
+        f"{plate_html}"
         f'<div class="ad-page-title">{_e(title)}</div>'
         f'<div class="ad-page-sub">{_e(subtitle)}</div>'
         f'</div><span class="ad-tag ad-tag-accent">{_e(tag)}</span></div>'
@@ -288,33 +426,38 @@ def _page_head(title: str, subtitle: str, tag: str) -> str:
 
 _TODAY_HTML = (
     _page_head("今日", "今天我的证券资产怎么样、目标差多少、风险在哪、今天要决策什么。", "观察")
-    + '<div class="ad-grid-3">'
+    + '<h2 class="ad-section-title">01 一屏概览</h2>'
+    + '<div class="ad-kpi-row">'
     + _metric("组合净值", "口径：Tushare 日线 · 前复权信号")
-    + _metric("今日盈亏", "含已实现与未实现，待组合数据接入")
+    + _metric("今日盈亏", "含已实现与未实现；导入账本后自动计算")
     + _metric("目标缺口", "对照 IPS 目标配置，非收益承诺")
     + "</div>"
-    + '<div class="ad-grid-2 ad-mt">'
-    + _card("今日待决策", _empty("暂无待确认决策。研究结论进入决策区后，会在这里等待你确认。"))
-    + _card(
-        "风险与诚实提示",
+    + _section(
+        "02",
+        "今日待决策",
+        _empty("暂无待确认决策。研究结论进入决策区后，会在这里等待你确认。"),
+    )
+    + _section(
+        "03",
+        "风险与反证",
         '<ul class="ad-list">'
         "<li>alpha 尚未被证明；没有结论时，界面会直接说「无 alpha」。</li>"
         "<li>数据只来自 Tushare，可能延迟；所有数字都带数据时点。</li>"
-        "<li>本工作台不自动下单、不托管资金。</li>"
+        "<li>反证未加载时，不显示方向性措辞；本工作台不自动下单、不托管资金。</li>"
         "</ul>",
     )
-    + "</div>"
 )
 
 _PORTFOLIO_HTML = (
     _page_head("组合", "配置、风险 X 光、压力测试、归因与再平衡。", "分析")
-    + '<div class="ad-grid-3">'
+    + '<h2 class="ad-section-title">01 一屏概览</h2>'
+    + '<div class="ad-kpi-row">'
     + _metric("证券市值", "仅证券资产：A 股/ETF/指数/公募基金")
     + _metric("最大回撤", "历史回撤，不代表未来")
     + _metric("跟踪误差", "相对 IPS 基准")
     + "</div>"
-    + '<div class="ad-grid-2 ad-mt">'
-    + _card(
+    + _section(
+        "02",
         "配置与偏离",
         '<table><thead><tr><th>资产</th><th class="ad-num">当前</th><th class="ad-num">目标</th>'
         '<th class="ad-num">偏离</th></tr></thead><tbody>'
@@ -323,24 +466,21 @@ _PORTFOLIO_HTML = (
         '<tr><td>公募基金</td><td class="ad-num">—</td><td class="ad-num">—</td><td class="ad-num">—</td></tr>'
         "</tbody></table>",
     )
-    + _card(
+    + _section(
+        "03",
         "风险 X 光",
         '<ul class="ad-list">'
-        "<li>集中度、行业暴露、风格暴露待持仓数据接入。</li>"
+        "<li>导入持仓后，集中度、行业暴露、风格暴露会自动计算。</li>"
         "<li>压力测试只做情景假设，不预测市场。</li>"
         "<li>非证券资产（房产/私募/保险/信托）不在范围内。</li>"
         "</ul>",
     )
-    + "</div>"
 )
 
-_RESEARCH_INTRO_HTML = (
-    _page_head(
-        "研究",
-        "从行情与筛选，到因子、策略与回测；研究结论在这里形成，进入决策前补齐证据与反证。",
-        "分析",
-    )
-    + '<div class="ad-mt"></div>'
+_RESEARCH_INTRO_HTML = _page_head(
+    "研究",
+    "从标的、组合与信号到验证；研究结论在这里形成，进入决策前补齐证据与反证。",
+    "分析",
 )
 
 _LEGACY_HTML = (
@@ -355,7 +495,9 @@ _LEGACY_HTML = (
 
 _DECISION_HTML = (
     _page_head("决策", "3–5 个方案（含「什么都不做」）、证据/概率/成本、Red Team，最后由你确认。", "决策")
-    + _card(
+    + render_decision_phases_html()
+    + _section(
+        "01",
         "方案对比",
         '<table><thead><tr><th>方案</th><th>证据</th><th class="ad-num">概率</th>'
         '<th class="ad-num">成本</th><th>IPS 适配</th></tr></thead><tbody>'
@@ -366,17 +508,20 @@ _DECISION_HTML = (
         '<td class="ad-num">0</td><td>始终可选</td></tr>'
         "</tbody></table>",
     )
-    + '<div class="ad-grid-2 ad-mt">'
-    + _card("Red Team", _empty("接入研究结论后，这里列出最强反方论点与证伪条件。"))
-    + _card(
+    + _section(
+        "02",
+        "Red Team",
+        _empty("接入研究结论后，这里列出最强反方论点与证伪条件；反证与正证同权重。"),
+    )
+    + _section(
+        "03",
         "确认与认错条件",
         '<ul class="ad-list">'
         "<li>确认前必须写清「什么证据会让我认错」。</li>"
         "<li>确认动作只写 ledger；不自动下单、不托管资金。</li>"
-        "<li>任何组合动作都必须由你显式点击确认。</li>"
+        "<li>唯一 orchestrated moment：封印并写入 Ledger，任何组合动作都必须由你显式确认。</li>"
         "</ul>",
     )
-    + "</div>"
 )
 
 _MEMORY_HTML = (
@@ -596,7 +741,7 @@ def evidence_items(workspace_id: str, state: ContextState | None = None) -> list
     ]
     extra: dict[str, list[tuple[str, str, str]]] = {
         "today": [("反证", "尚未加载反证；无结论时不显示方向性措辞", "muted")],
-        "portfolio": [("风险", "集中度/行业/风格暴露待持仓接入", "muted")],
+        "portfolio": [("风险", "导入持仓后显示集中度与行业/风格暴露", "muted")],
         "research": [("证据要求", "证据/反证/参数/代码版本缺一不可", "muted")],
         "decision": [
             ("置信度", "—", "mono"),
@@ -611,11 +756,10 @@ def evidence_items(workspace_id: str, state: ContextState | None = None) -> list
 
 def _rail_item(label: str, value: str, tone: str) -> str:
     css = "ad-mono" if tone == "mono" else ""
-    tag = ' <span class="ad-tag">待接入</span>' if tone == "muted" else ""
     return (
         '<div class="ad-rail-item">'
         f'<div class="ad-rail-label">{_e(label)}</div>'
-        f'<div class="ad-rail-value {css}">{_e(value)}{tag}</div>'
+        f'<div class="ad-rail-value {css}">{_e(value)}</div>'
         "</div>"
     )
 
@@ -624,7 +768,7 @@ def render_evidence_html(workspace_id: str, state: ContextState | None = None) -
     items = "".join(_rail_item(label, value, tone) for label, value, tone in evidence_items(workspace_id, state))
     return (
         '<div class="ad-rail-title">证据栏</div>'
-        '<div class="ad-rail-label">来源、时间、口径、反证、置信度</div>'
+        '<div class="ad-rail-label">来源 · 时点 · 口径 · 反证</div>'
         f"{items}"
     )
 
@@ -636,6 +780,22 @@ _ARTIFACT_GROUPS: tuple[tuple[str, str], ...] = (
     ("历史版本", "只追加，可回看"),
     ("引用", "文件名 + 页码"),
 )
+
+
+def render_colophon_html(state: ContextState | None = None) -> str:
+    """版权页：数据源 / 版本 / 同步 / alpha 未证明 / 不构成建议 / 不自动下单。"""
+    state = state or ContextState()
+    return (
+        '<footer class="ad-colophon" aria-label="版权页">'
+        "<span>AStockAgent · 校准台</span>"
+        f'<span class="ad-colophon-source">数据源 {_e(state.source)}</span>'
+        "<span>研究版本 r-2026.12</span>"
+        f"<span>同步 {_e(state.view_time)}</span>"
+        '<span class="ad-colophon-alpha">alpha 未证明</span>'
+        "<span>不构成投资建议</span>"
+        "<span>不自动下单、不托管资金</span>"
+        "</footer>"
+    )
 
 
 def render_artifact_tray_html() -> str:
@@ -915,9 +1075,10 @@ def build_advisor_shell(
     with gr.Column(elem_id="advisor-shell"):
         workspace_state = gr.State(base.workspace)
         with gr.Row(elem_classes=["ad-context-bar"]):
-            with gr.Column(scale=3, min_width=200):
-                gr.HTML(render_brand_html())
-                context_html = gr.HTML(render_context_bar_html(base), elem_id="ad-context-meta")
+            gr.HTML(render_brand_html(), scale=2, min_width=210)
+            context_html = gr.HTML(
+                render_context_bar_html(base), elem_id="ad-context-meta", scale=8, min_width=620
+            )
             workspace_choices = [(ws.title, ws.id) for ws in WORKSPACES]
             if legacy_mode:
                 workspace_choices.append(("兼容视图", LEGACY_WORKSPACE))
@@ -948,17 +1109,22 @@ def build_advisor_shell(
                 elem_id="ad-command-input",
             )
         command_hint = gr.HTML("", elem_classes=["ad-command-hint"])
+        gr.HTML(
+            render_mobile_nav_html(base.workspace, legacy=legacy_mode),
+            elem_classes=["ad-mobile-shell-block"],
+        )
 
         with gr.Row(elem_classes=["ad-body"]):
             with gr.Column(scale=2, min_width=190, elem_classes=["ad-tree"]):
-                gr.HTML('<div class="ad-rail-title">案卷</div>')
+                gr.HTML('<div class="ad-rail-title">案卷 / CASE SPINE</div>')
                 tree_buttons: list[Any] = []
                 for group, ids in _TREE_GROUPS:
                     gr.HTML(f'<div class="ad-group-title">{_e(group)}</div>')
                     for workspace_id in ids:
                         workspace = get_workspace(workspace_id)
+                        plate_no = WORKSPACE_IDS.index(workspace.id) + 1
                         button = gr.Button(
-                            workspace.title,
+                            f"{plate_no:02d}  {workspace.title}",
                             size="sm",
                             elem_classes=["ad-tree-link"],
                             elem_id=f"ad-tree-{workspace.id}",
@@ -975,9 +1141,10 @@ def build_advisor_shell(
                     tree_buttons.append((LEGACY_WORKSPACE, legacy_button))
                 gr.HTML(
                     '<div class="ad-tree-foot">'
-                    '<div class="ad-kicker">当前对象</div>'
+                    '<div class="ad-kicker">当前对象 · 信任状态</div>'
                     f'<div class="ad-tree-foot-name">{_e(obj)}</div>'
-                    f'<div class="ad-tree-foot-meta">{_e(data_as_of)} · {_e(source)}</div>'
+                    f'<div class="ad-tree-foot-meta">{_e(data_as_of)} · demo · alpha 未证明</div>'
+                    f'<div class="ad-tree-foot-plate ad-mono">{_e(workspace_plate(base.workspace))}</div>'
                     "</div>"
                 )
 
@@ -1006,10 +1173,12 @@ def build_advisor_shell(
                                     "3–5 个方案（含「什么都不做」）、证据/概率/成本、"
                                     "Red Team，最后由你确认。",
                                     "决策",
+                                    "decision",
                                 )
+                                + render_decision_phases_html()
                             )
                             gr.Markdown(
-                                "### Decision Room\n"
+                                "#### Decision Room · Frame → Contest → Red Team → Sign\n"
                                 "编辑下面的 Brief JSON，先预览，再显式确认。"
                                 "确认只写 ledger 与记忆，**不会自动下单**。",
                                 elem_classes=["ad-workspace-md"],
@@ -1045,6 +1214,7 @@ def build_advisor_shell(
                                     "记忆",
                                     "决策日志、结果复盘、预测台账与经验教训；历史不可篡改。",
                                     "复盘",
+                                    "memory",
                                 )
                             )
                             memory_output = gr.Markdown(
@@ -1056,6 +1226,10 @@ def build_advisor_shell(
                                 "刷新记忆", size="sm", elem_id="ad-memory-refresh"
                             )
                         elif markdown:
+                            gr.HTML(
+                                f'<div class="ad-plate-no">{_e(workspace_plate(workspace.id))}'
+                                f" · {_e(workspace.title)}</div>"
+                            )
                             gr.Markdown(
                                 markdown,
                                 elem_classes=["ad-workspace-md"],
@@ -1079,8 +1253,9 @@ def build_advisor_shell(
                                 gr.HTML(
                                     _page_head(
                                         "研究",
-                                        "从行情、筛选、因子到策略与回测；研究结论在这里形成，进入决策前补齐证据与反证。",
+                                        "从标的、组合与信号到验证；研究结论在这里形成，进入决策前补齐证据与反证。",
                                         "分析",
+                                        "research",
                                     )
                                 )
                                 research_banner = research_builder()
@@ -1098,9 +1273,10 @@ def build_advisor_shell(
             with gr.Column(scale=2, min_width=220, elem_classes=["ad-rail"]):
                 evidence_html = gr.HTML(render_evidence_html(base.workspace, base), elem_id="ad-evidence")
 
-        with gr.Accordion("作品与引用 · Artifact Tray", open=False, elem_id="ad-artifact-tray"):
+        with gr.Accordion("作品与引用", open=False, elem_id="ad-artifact-tray"):
             artifact_html = gr.HTML(render_artifact_tray_html(), elem_id="ad-artifacts")
 
+        gr.HTML(render_colophon_html(base))
         gr.HTML(f'<div class="ad-disclaimer">{_e(DISCLAIMER)}</div>')
 
     def _on_workspace(value: str | None):
@@ -1109,6 +1285,7 @@ def build_advisor_shell(
             obj=obj,
             obj_kind=obj_kind,
             window=window,
+            caliber=base.caliber,
             data_as_of=data_as_of,
             view_time=_now_label(),
             source=source,
@@ -1142,6 +1319,7 @@ def build_advisor_shell(
             obj=obj,
             obj_kind=obj_kind,
             window=window,
+            caliber=base.caliber,
             data_as_of=data_as_of,
             view_time=_now_label(),
             source=source,
@@ -1164,7 +1342,7 @@ def build_advisor_shell(
     workspace_switch.change(_on_workspace, workspace_switch, workspace_outputs)
     mode_switch.change(_on_mode, [mode_switch, workspace_state], context_html)
     for workspace_id, button in tree_buttons:
-        button.click(lambda value=workspace_id: _jump(value), None, workspace_switch)
+        button.click(lambda value=workspace_id: gr.update(value=value), None, workspace_switch)
     command_box.submit(_on_command_submit, command_box, command_outputs)
     command_box.input(_on_command_hint, command_box, [command_hint])
 
@@ -1237,8 +1415,81 @@ def advisor_js() -> str:
     return """
 <script>
 (() => {
+  // Gradio 的 100vh 容器会在应用 CSS 之后再注入自己的高度/overflow；静态 @media
+  // 在真实移动端会被它压住，导致确认区不可达。这里在 head 末尾补一张同规则的
+  // 移动端样式表，并等 load 后再补一次，保证容器链回到文档流。
+  const ensureMobileFlow = () => {
+    if (document.getElementById('ad-mobile-flow')) return;
+    const style = document.createElement('style');
+    style.id = 'ad-mobile-flow';
+    style.textContent = '@media (max-width: 760px) {'
+      + 'html body:has(#advisor-shell),'
+      + 'html body:has(#advisor-shell) .gradio-container,'
+      + 'html body:has(#advisor-shell) .gradio-container .main {'
+      + 'height: auto !important; min-height: 100vh !important;'
+      + 'overflow: visible !important; }'
+      + 'html body:has(#advisor-shell) #advisor-shell { min-height: 100vh !important; }'
+      + '}';
+    document.head.appendChild(style);
+  };
+  ensureMobileFlow();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', ensureMobileFlow, {once: true});
+  }
+  window.addEventListener('load', ensureMobileFlow, {once: true});
   let scheduled = false;
+  const closeMobileDrawer = () => {
+    const drawer = document.querySelector('#ad-mobile-drawer');
+    const trigger = document.querySelector('#ad-mobile-current');
+    const restoreFocus = !!(
+      drawer && !drawer.hidden && drawer.contains(document.activeElement)
+    );
+    if (drawer) drawer.hidden = true;
+    if (trigger) trigger.setAttribute('aria-expanded', 'false');
+    if (restoreFocus && trigger) {
+      // 关闭抽屉时把焦点还给触发器，键盘用户不会掉回 body。
+      try { trigger.focus({preventScroll: true}); } catch (_) { trigger.focus(); }
+    }
+  };
+  const setRadioA11y = () => {
+    // 隐藏 radio 只是状态代理，不能进入 Tab 序或读屏树。
+    ['#ad-workspaces', '#ad-modes'].forEach((selector) => {
+      const box = document.querySelector(selector);
+      if (!box) return;
+      box.setAttribute('aria-hidden', 'true');
+      box.querySelectorAll('input').forEach((input) => input.setAttribute('tabindex', '-1'));
+    });
+  };
+  const syncMobileNav = (activeId) => {
+    const shell = document.querySelector('.ad-mobile-shell');
+    if (!shell) return;
+    shell.dataset.active = activeId;
+    const buttons = [...document.querySelectorAll('[data-ad-mobile-jump]')];
+    buttons.forEach((button) => {
+      if (button.dataset.adMobileJump === activeId) {
+        button.setAttribute('aria-current', 'page');
+      } else {
+        button.removeAttribute('aria-current');
+      }
+    });
+    const current = buttons.find((b) => b.dataset.adMobileJump === activeId);
+    const title = document.querySelector('.ad-mobile-current-title');
+    if (current && title) {
+      const label = current.querySelector('span:last-child');
+      if (label) title.textContent = label.textContent;
+    }
+  };
+  const mountMobileNav = () => {
+    // 索引条始终留在文内（顶栏下方）：固定底栏在长页截图与软键盘下会遮挡
+    // 确认表单，且 Gradio 的作用域样式会随 body 挂载失效。文内入口同样满足
+    // 390px 可见性，并保留 1–6 快捷键。
+    const shell = document.querySelector('.ad-mobile-shell');
+    const host = document.querySelector('.ad-mobile-shell-block');
+    if (!shell || !host) return;
+    if (shell.parentElement !== host) host.appendChild(shell);
+  };
   const syncWorkspaces = () => {
+    mountMobileNav();
     const box = document.querySelector('#ad-workspaces');
     if (!box) return;
     const checked = box.querySelector('input:checked');
@@ -1253,8 +1504,13 @@ def advisor_js() -> str:
     // 目录是唯一可见的一级导航；同步高亮，避免「点了但不知道在哪」。
     const activeTree = document.getElementById('ad-tree-' + checked.value);
     document.querySelectorAll('[id^="ad-tree-"]').forEach((node) => {
-      node.classList.toggle('is-active', node === activeTree);
+      const on = node === activeTree;
+      node.classList.toggle('is-active', on);
+      if (on) node.setAttribute('aria-current', 'page');
+      else node.removeAttribute('aria-current');
     });
+    syncMobileNav(checked.value);
+    setRadioA11y();
     flattenChrome();
   };
   // 一帧内最多同步一次：首屏/流式输出时 MutationObserver 会密集回调。
@@ -1301,11 +1557,44 @@ def advisor_js() -> str:
     { trigger: '#ad-run-single', chart: '.ad-chart-single' },
     { trigger: '#ad-run-stats', chart: '.ad-chart-stats' },
   ];
+  const isTyping = (target) => !!(target && target.closest
+    && target.closest('input, textarea, select, [contenteditable="true"]'));
+  const workspaceOrder = () => {
+    const ids = [...document.querySelectorAll('[data-ad-mobile-jump]')]
+      .map((button) => button.dataset.adMobileJump);
+    return ids.length ? ids : ['today', 'portfolio', 'research', 'decision', 'memory', 'reports'];
+  };
+  const jumpToWorkspace = (workspaceId) => {
+    const radio = document.querySelector(
+      `#ad-workspaces input[value="${workspaceId}"]`);
+    if (!radio) return false;
+    radio.click();
+    requestAnimationFrame(() => {
+      const column = document.getElementById('ad-workspace-' + workspaceId);
+      const heading = column && column.querySelector('h1');
+      if (heading) {
+        heading.setAttribute('tabindex', '-1');
+        heading.focus({preventScroll: true});
+      }
+    });
+    return true;
+  };
   document.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
       const root = document.querySelector('#ad-command-input');
       const input = root && (root.querySelector('textarea') || root.querySelector('input'));
       if (input) { event.preventDefault(); input.focus(); }
+    }
+    if (event.key === 'Escape') closeMobileDrawer();
+    // 1–6 直达：只在非输入态生效，避免在文本框里按数字误跳。
+    const match = /^(?:Digit|Numpad)([1-6])$/.exec(event.code || '');
+    if (match && !event.ctrlKey && !event.metaKey && !event.altKey && !isTyping(event.target)) {
+      const ids = workspaceOrder();
+      const workspaceId = ids[Number(match[1]) - 1];
+      if (workspaceId && jumpToWorkspace(workspaceId)) {
+        event.preventDefault();
+        closeMobileDrawer();
+      }
     }
     // 命令面板回车跳转对象会重绘单股图：Enter 提交时只清单股提示。
     if (event.key === 'Enter' && event.target && event.target.closest
@@ -1320,6 +1609,35 @@ def advisor_js() -> str:
     if (inWorkspaceSwitch(event)) scheduleSync();
     const target = event.target;
     if (!target || !target.closest) return;
+    const mobileJump = target.closest('[data-ad-mobile-jump]');
+    if (mobileJump && jumpToWorkspace(mobileJump.dataset.adMobileJump)) {
+      event.preventDefault();
+      closeMobileDrawer();
+      return;
+    }
+    if (target.closest('#ad-mobile-current, [data-ad-mobile-open]')) {
+      const drawer = document.querySelector('#ad-mobile-drawer');
+      const trigger = document.querySelector('#ad-mobile-current');
+      if (drawer) {
+        const open = drawer.hidden;
+        drawer.hidden = !open;
+        if (trigger) trigger.setAttribute('aria-expanded', String(open));
+      }
+      return;
+    }
+    if (target.closest('[data-ad-mobile-close]')) {
+      closeMobileDrawer();
+      return;
+    }
+    // 左栏案卷目录是唯一可见的一级导航；Gradio Button 的队列回调若被遮罩
+    // 吞掉，直接同步隐藏 radio，保证「点了就一定切」。
+    const tree = target.closest('[id^="ad-tree-"]');
+    if (tree && tree.id) {
+      const workspaceId = tree.id.slice('ad-tree-'.length);
+      const radio = document.querySelector(
+        `#ad-workspaces input[value="${workspaceId}"]`);
+      if (radio && !radio.checked) radio.click();
+    }
     for (const { trigger, chart } of staleClearTargets) {
       if (target.closest(trigger)) { clearChartsStale(chart); break; }
     }
@@ -1361,8 +1679,10 @@ def advisor_js() -> str:
   const flattenChrome = () => {
     // Gradio 的 block/container 会在不同版本把白底挂在 topbar 的祖父层；
     // 逐层清掉，避免“顶部一张白纸”破坏 Folio 的连续纸面。
+    // 到 #advisor-shell 就停：壳层必须保留自己的 canvas token，否则 Dark 会
+    // 透到 Gradio 写死的 light body 背景上（2026-12-10 截图走查）。
     let node = document.querySelector('.ad-context-bar');
-    for (let i = 0; node && i < 24; i += 1) {
+    for (let i = 0; node && node.id !== 'advisor-shell' && i < 24; i += 1) {
       node.style.setProperty('background', 'transparent', 'important');
       node.style.setProperty('background-color', 'transparent', 'important');
       node.style.setProperty('box-shadow', 'none', 'important');
@@ -1371,7 +1691,7 @@ def advisor_js() -> str:
     }
     const topbar = document.querySelector('.ad-context-bar');
     if (topbar) {
-      topbar.style.setProperty('border-bottom', '1px solid rgba(71,63,50,.16)', 'important');
+      topbar.style.setProperty('border-bottom', '1px solid var(--ad-border-hairline)', 'important');
     }
     const landing = document.querySelector('#research-landing');
     if (landing) {
@@ -1381,6 +1701,17 @@ def advisor_js() -> str:
   };
   document.addEventListener('DOMContentLoaded', () => { syncWorkspaces(); syncTheme(); flattenChrome(); });
   window.addEventListener('load', () => { observeGradio(); syncWorkspaces(); syncTheme(); flattenChrome(); });
+  window.addEventListener('resize', mountMobileNav);
+  // 决策 Brief 是长表单：浏览器在 focus 时会把整张画布滚到输入框，
+  // 导致从其他工作区切进来时页题被顶出视口。focus 前后锁住画布滚动位置。
+  document.addEventListener('focusin', (event) => {
+    const target = event.target;
+    if (!target || !target.closest || !target.closest('#ad-decision-brief, #ad-decision-confirmed-by')) return;
+    const canvas = target.closest('.ad-canvas');
+    if (!canvas) return;
+    const top = canvas.scrollTop;
+    requestAnimationFrame(() => { canvas.scrollTop = top; });
+  });
 })();
 </script>
 <script>
@@ -1451,12 +1782,22 @@ def advisor_js() -> str:
     canvas.addEventListener('scroll', paint, { passive: true });
     paint();
   };
+  const markNumbers = () => {
+    // 账本里的纯数字右对齐、等宽、不拆行；中文/日期保持自然换行。
+    document.querySelectorAll('.ad-workspace-md tbody td').forEach((td) => {
+      if (td.classList.contains('ad-num')) return;
+      const text = (td.textContent || '').trim();
+      if (/^[¥￥+\\-−]?[\\d,.]+(%|万|亿)?$/.test(text)) td.classList.add('ad-num');
+      else if (/^\\d{4}-\\d{2}-\\d{2}$/.test(text)) td.classList.add('ad-date');
+    });
+  };
   const decorate = () => {
     if (queued) return;
     queued = true;
     requestAnimationFrame(() => {
       queued = false;
       document.querySelectorAll('.ad-workspace-md').forEach(wrapOne);
+      markNumbers();
       attachCanvas();
     });
   };
