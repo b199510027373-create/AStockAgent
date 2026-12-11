@@ -28,7 +28,7 @@
 
 ## 截图
 
-`docs/advisor-demo/` 下 01–12 为 1440×1000 的 Light/Dark 截图，13 为 390×844 的移动端确认流长图，封面为 Today Light。产品文档直接使用这组图；`manifest.json` 记录每张图尺寸与 1440/1280/1024 布局检查。重新生成：
+`docs/advisor-demo/` 下 01–12 为 1440×1000 的 Light/Dark 截图；13 为 390×844 视口的移动端确认流长图（产物 390×3154），封面为 Today Light。产品文档直接使用这组图；`manifest.json` 记录每张图尺寸与 1440/1280/1024 布局检查。重新生成：
 
 ```powershell
 $env:ASTOCK_ADVISOR_DEMO = "1"

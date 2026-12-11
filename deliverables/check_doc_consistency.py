@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -34,6 +35,14 @@ DOC_FACTS_PATH = ROOT / "deliverables" / "product_facts_20261207.json"
 if not DOC_FACTS_PATH.exists():  # pragma: no cover
     DOC_FACTS_PATH = FACTS_PATH
 PDF_PATH = ROOT / "deliverables" / "AStockAgent_产品图文说明_v1.4.pdf"
+V2_PDF_PATH = Path(
+    os.environ.get(
+        "ASTOCK_V2_PDF",
+        ROOT / "deliverables" / "AStockAgent_产品文档_v2.0.pdf",
+    )
+)
+V2_MD_PATH = ROOT / "deliverables" / "AStockAgent_产品文档_v2.0.md"
+V2_REQUIRED = ("六字段", "口径", "qfq·收盘", "信任状态", "模式")
 DOCS = [
     ROOT / "README.md",
     ROOT / "docs" / "AStockAgent_product_snapshot_v1.3.md",
@@ -77,10 +86,10 @@ def missing_tokens(text: str, tokens: list[str]) -> list[str]:
     return [tok for tok in tokens if normalize(tok) not in normalized]
 
 
-def pdf_text() -> str:
+def pdf_text(path: Path = PDF_PATH) -> str:
     from pypdf import PdfReader
 
-    reader = PdfReader(str(PDF_PATH))
+    reader = PdfReader(str(path))
     return "\n".join(page.extract_text() or "" for page in reader.pages)
 
 
@@ -110,6 +119,30 @@ def main() -> int:
             print(f"[FAIL] {name} 缺少 {len(missing)} 个事实项：{missing}")
         else:
             print(f"[OK]   {name} 覆盖全部 {len(tokens)} 个事实项")
+
+    # v2.x 产品文档：六字段护照、口径、信任状态必须与 ADR-020 同步，且不得回退成“四件套”。
+    v2_sources: dict[str, str] = {}
+    if V2_MD_PATH.exists():
+        v2_sources[V2_MD_PATH.name] = V2_MD_PATH.read_text(encoding="utf-8")
+    else:
+        failures += 1
+        print(f"[FAIL] 缺少 {V2_MD_PATH.name}")
+    if V2_PDF_PATH.exists():
+        v2_sources[V2_PDF_PATH.name] = pdf_text(V2_PDF_PATH)
+    else:
+        failures += 1
+        print(f"[FAIL] 缺少 {V2_PDF_PATH.name}")
+    for name, raw in v2_sources.items():
+        normalized = normalize(raw)
+        missing = [token for token in V2_REQUIRED if normalize(token) not in normalized]
+        if "四件套" in normalized:
+            failures += 1
+            print(f"[FAIL] {name} 仍残留旧口径“四件套”")
+        if missing:
+            failures += 1
+            print(f"[FAIL] {name} 缺少 v2.0 字段：{missing}")
+        else:
+            print(f"[OK]   {name} 覆盖对象护照六字段与口径")
 
     # 截图必须存在且来自本次真实运行（文件名固定，避免混入旧图）
     shots = [
@@ -146,7 +179,7 @@ def main() -> int:
     if failures:
         print(f"\n{failures} 个文档/资源与事实源不一致")
         return 1
-    print(f"\n全部 {len(sources)} 份材料与 {len(tokens)} 个事实项一致；截图齐全")
+    print(f"\n全部 {len(sources) + len(v2_sources)} 份材料与 {len(tokens)} 个事实项一致；截图齐全")
     return 0
 
 

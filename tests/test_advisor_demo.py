@@ -610,6 +610,53 @@ def capture_demo_screenshots() -> dict:
         assert cdp.eval(
             "document.querySelector('#ad-context-meta').innerText.includes('alpha 未证明')"
         ), "移动端护照丢失信任状态"
+        # 隐藏 radio 只是状态代理：读屏隐藏、Tab 不可达。
+        assert cdp.eval(
+            "(() => {"
+            " const box = document.querySelector('#ad-workspaces');"
+            " const modes = document.querySelector('#ad-modes');"
+            " const inputs = [...box.querySelectorAll('input'), ...modes.querySelectorAll('input')];"
+            " return box.getAttribute('aria-hidden') === 'true'"
+            " && modes.getAttribute('aria-hidden') === 'true'"
+            " && inputs.length >= 6 && inputs.every((el) => el.tabIndex === -1);"
+            "})()"
+        ), "隐藏工作区/模式 radio 仍在 Tab 序中"
+        cdp.eval("document.querySelector('#ad-mobile-current').focus(); 'ok'")
+        for _ in range(3):
+            cdp.call(
+                "Input.dispatchKeyEvent",
+                type="rawKeyDown",
+                key="Tab",
+                code="Tab",
+                windowsVirtualKeyCode=9,
+            )
+            cdp.call(
+                "Input.dispatchKeyEvent",
+                type="keyUp",
+                key="Tab",
+                code="Tab",
+                windowsVirtualKeyCode=9,
+            )
+        assert cdp.eval(
+            "![...document.querySelectorAll('#ad-workspaces, #ad-modes')]"
+            ".some((box) => box.contains(document.activeElement))"
+        ), "Tab 焦点落进了不可见的 radio"
+        # 抽屉内按 Escape：关闭并把焦点归还给触发器。
+        cdp.eval("document.querySelector('#ad-mobile-current').click(); 'ok'")
+        cdp.wait_for("!document.querySelector('#ad-mobile-drawer').hidden", timeout=10)
+        cdp.eval("document.querySelector('[data-ad-mobile-jump]').focus(); 'ok'")
+        cdp.eval(
+            "document.dispatchEvent(new KeyboardEvent('keydown',"
+            " {key: 'Escape', code: 'Escape', bubbles: true})); 'ok'"
+        )
+        cdp.wait_for("document.querySelector('#ad-mobile-drawer').hidden", timeout=10)
+        assert cdp.eval(
+            "document.activeElement && document.activeElement.id === 'ad-mobile-current'"
+        ), "关闭移动抽屉后焦点未归还触发器"
+        cdp.wait_for(
+            "document.querySelector('.ad-mobile-shell').dataset.active === 'decision'",
+            timeout=10,
+        )
         # 1–6 直达：Digit6 应切到报告，并同步 aria-current。
         cdp.eval(
             "document.dispatchEvent(new KeyboardEvent('keydown',"

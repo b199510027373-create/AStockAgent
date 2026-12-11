@@ -1441,8 +1441,15 @@ def advisor_js() -> str:
   const closeMobileDrawer = () => {
     const drawer = document.querySelector('#ad-mobile-drawer');
     const trigger = document.querySelector('#ad-mobile-current');
+    const restoreFocus = !!(
+      drawer && !drawer.hidden && drawer.contains(document.activeElement)
+    );
     if (drawer) drawer.hidden = true;
     if (trigger) trigger.setAttribute('aria-expanded', 'false');
+    if (restoreFocus && trigger) {
+      // 关闭抽屉时把焦点还给触发器，键盘用户不会掉回 body。
+      try { trigger.focus({preventScroll: true}); } catch (_) { trigger.focus(); }
+    }
   };
   const setRadioA11y = () => {
     // 隐藏 radio 只是状态代理，不能进入 Tab 序或读屏树。

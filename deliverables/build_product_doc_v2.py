@@ -1,4 +1,4 @@
-"""生成《AStockAgent 私人证券研究台 · 产品文档 v2.1》PDF。
+"""生成《AStockAgent 私人证券研究台 · 产品文档 v2.0》PDF。
 
 数据：deliverables/product_facts_20261210_20d.json（近 20 个交易日窗口 + demo）
 截图：docs/advisor-demo/01–06、13（真实浏览器拍摄）
@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from PIL import Image as PILImage
@@ -32,7 +33,7 @@ from reportlab.platypus import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "deliverables" / "AStockAgent_产品文档_v2.1.pdf"
+OUT = Path(os.environ.get("ASTOCK_DOC_OUT", ROOT / "deliverables" / "AStockAgent_产品文档_v2.0.pdf"))
 SHOTS = ROOT / "docs" / "advisor-demo"
 FACTS = json.loads((ROOT / "deliverables" / "product_facts_20261210_20d.json").read_text("utf-8"))
 
@@ -178,7 +179,7 @@ def on_page(canvas, doc):
     canvas.rect(0, 0, A4[0], A4[1], stroke=0, fill=1)
     canvas.setFillColor(MUTED)
     canvas.setFont("Sans", 7.6)
-    canvas.drawString(2 * cm, 1.35 * cm, f"AStockAgent 产品文档 v2.1 · {WIN['end']}")
+    canvas.drawString(2 * cm, 1.35 * cm, f"AStockAgent 产品文档 v2.0 · {WIN['end']}")
     canvas.drawRightString(A4[0] - 2 * cm, 1.35 * cm, f"第 {doc.page} 页")
     canvas.restoreState()
 
@@ -191,7 +192,7 @@ def build() -> None:
     # ---------- 封面 ----------
     flow.append(Spacer(1, 5.2 * cm))
     flow.append(p("AStockAgent", st["title"]))
-    flow.append(p("私人证券研究台 · 产品文档 v2.1", ParagraphStyle(
+    flow.append(p("私人证券研究台 · 产品文档 v2.0", ParagraphStyle(
         "t2", fontName="Sans-Bold", fontSize=19, leading=26, textColor=GOLD)))
     flow.append(Spacer(1, 0.5 * cm))
     flow.append(p("把「今天该看什么 → 为什么 → 证据 → 决定了什么 → 怎么复盘」串成一条可追溯的链路",
@@ -229,7 +230,7 @@ def build() -> None:
     flow.append(table([
         ["项目", "内容"],
         ["文档", "AStockAgent 私人证券研究台 · 产品文档"],
-        ["版本 / 日期", "v2.1 · 2026-12-10"],
+        ["版本 / 日期", "v2.0 · 2026-12-11"],
         ["适用对象", "产品/技术评审、面试讲解、真实用户试用"],
         ["范围", "定位、信息架构、示例家族链路、近 20 个交易日实测、架构、取舍、边界、复现"],
         ["不包含", "收益承诺、投资建议、全 A 覆盖结论、多租户方案"],
@@ -241,7 +242,7 @@ def build() -> None:
     toc = [
         ["章节", "内容"],
         ["1", "定位与用户：把决策权留在用户手里"],
-        ["2", "产品结构：六工作区 + 四模式 + 四件套"],
+        ["2", "产品结构：六工作区 + 四模式 + 对象护照六字段"],
         ["3", "示例家族：一次完整决策（虚构，仅演示）"],
         ["4", f"近 20 个交易日实测（{WIN['start']} → {WIN['end']}）"],
         ["5", "研究能力：13 项，结论与研究分离"],
@@ -299,15 +300,18 @@ def build() -> None:
     # ---------- 2 产品结构 ----------
     flow.append(p("2. 产品结构：六工作区 + 四模式", st["h1"]))
     flow.append(p(
-        "页面顶部固定「四件套」，任何截图都能回答「这是什么对象、什么时间窗、数据截止哪天、视图是哪天」。"
+        "页面顶部固定「对象护照六字段」：对象、口径、数据时点、视图时点、信任状态、模式；任何截图都能回答"
+        "「这是什么对象、按什么口径、数据截止哪天、视图是哪天、缓存是否可信、当前是什么模式」。"
         "模式单选 <b>观察 / 分析 / 决策 / 复盘</b> 控制信息密度；", st["body"]))
     flow.append(Spacer(1, 0.2 * cm))
     flow.append(table([
-        ["字段", "当前值（2026-12-10）"],
-        ["对象", "组合 · 我的证券组合"],
-        ["时间窗", "近 20 个交易日"],
-        ["数据时点", "2026-12-10 · 本地缓存（交易日）"],
-        ["视图时点", "2026-12-10 21:04"],
+        ["字段", "当前值（2026-12-11）"],
+        ["对象", "组合 · 示例家族"],
+        ["口径", "qfq · 收盘"],
+        ["数据时点", "2026-12-04 · 本地缓存（交易日）"],
+        ["视图时点", "2026-12-11 21:04"],
+        ["信任状态", "本地缓存 · alpha 未证明"],
+        ["模式", "观察"],
     ], st, widths=[3.2 * cm, CONTENT_W - 3.2 * cm]))
     flow.append(Spacer(1, 0.35 * cm))
     flow.append(table([
@@ -323,7 +327,7 @@ def build() -> None:
     flow.append(p(
         "右侧常驻<b>证据栏</b>（来源、时间、口径、反证、置信度）与 <b>Artifact Tray</b>（本次会话产出的图表/文件），"
         "避免「结论在左、证据在右找不到」。", st["body"]))
-    flow += shot("01-today-light.png", "图 1  今日驾驶舱：四件套、目标缺口、今日 3 件事（示例家族，2026-12-04 快照）",
+    flow += shot("01-today-light.png", "图 1  今日驾驶舱：对象护照六字段、目标缺口、今日 3 件事（示例家族，2026-12-04 快照）",
                  st, max_h=8.6 * cm, crop_box=(260, 150, 1215, 900))
     flow.append(PageBreak())
     flow += shot("02-portfolio-light.png", "图 2  组合：SAA 目标 vs 实际、账户/币种/成员、风险与再平衡", st, max_h=8.0 * cm, crop_box=(260, 300, 1215, 1050))
@@ -373,7 +377,8 @@ def build() -> None:
                  max_h=8.6 * cm, crop_box=(260, 300, 1215, 1050))
     flow.append(p("移动端确认流要验证什么", st["h2"]))
     flow.append(p(
-        "窄屏只保留「看 + 确认」：页头四件套纵向堆叠、决策卡单列（Brief → 加载示例 → 预览 → 确认按钮 → 确认人）、"
+        "窄屏只保留「看 + 确认」：页头常驻对象/口径/数据时点/信任状态四项，视图时点与模式隐藏并取该页默认值；"
+        "决策卡单列（Brief → 加载示例 → 预览 → 确认按钮 → 确认人）、"
         "确认后逐字显示 decision_id、确认人、executed=False，并提示「系统只记录决策，不自动下单」。", st["body"]))
     mobile = shot("13-mobile-decision-confirm.png", "图 7  移动端（390×844）：确认人必填，确认后写入 ledger",
                   st, max_h=10.4 * cm, crop_box=(0, 1900, 390, 3000))
@@ -476,14 +481,14 @@ def build() -> None:
     flow.append(p("6. 架构：一条数据流，四层边界", st["h1"]))
     flow.append(table([
         ["层", "职责", "边界"],
-        ["UI", "六工作区、四模式、四件套、证据栏、Artifact Tray", "只装配，不做业务计算"],
+        ["UI", "六工作区、四模式、对象护照六字段、证据栏、Artifact Tray", "只装配，不做业务计算"],
         ["领域", "上下文、组合估值、IPS 检查、研究编排、决策 Brief、记忆、报告", "统一返回结构化对象，可单测"],
         ["数据", "ledger（runs/items/evidence/tracking/decisions）、推荐 JSON/CSV、Parquet", "唯一事实源，数字可回查 run_id/decision_id"],
         ["外部", "Tushare 行情/公告/研报/新闻；DeepSeek 叙述", "单点依赖；失败显示 failed/degraded，不静默补零"],
     ], st, widths=[1.6 * cm, 8.6 * cm, CONTENT_W - 10.2 * cm]))
     flow.append(Spacer(1, 0.3 * cm))
     flow.append(p(
-        "关键设计：ContextBar 四件套由同一份 context 渲染，报告、决策、记忆引用同一个 data_as_of，"
+        "关键设计：ContextBar 对象护照六字段由同一份 context 渲染，报告、决策、记忆引用同一个 data_as_of，"
         "从结构上杜绝「截图一套、报告另一套」。", st["body"]))
     flow.append(Spacer(1, 0.3 * cm))
     flow.append(p("分层怎么落地", st["h2"]))
@@ -506,7 +511,7 @@ def build() -> None:
         ]))
         return t
 
-    flow.append(layer("UI", "六工作区（今日/组合/研究/决策/记忆/报告）· 四模式 · 四件套 · 证据栏 · Artifact Tray",
+    flow.append(layer("UI", "六工作区（今日/组合/研究/决策/记忆/报告）· 四模式 · 对象护照六字段 · 证据栏 · Artifact Tray",
                       colors.HexColor("#FBF8F2")))
     flow.append(p("↓  只装配，不计算", st["small"]))
     flow.append(layer("领域", "上下文 ContextBar · 组合估值 · IPS 检查 · 研究编排 · 决策 Brief · 记忆 · 报告",
@@ -601,7 +606,7 @@ def build() -> None:
     flow.append(p("手工自测清单", st["h2"]))
     flow.append(table([
         ["步骤", "操作", "预期"],
-        ["T1", "打开首页", "四件套可见；未配置账本时显示缺失的 3 个环境变量，不显示假数字"],
+        ["T1", "打开首页", "对象护照六字段可见；未配置账本时显示缺失的 3 个环境变量，不显示假数字"],
         ["T2", "配置 demo 后看「今日」", "净资产 ¥5,689,000、证券 89.67%、三个目标缺口"],
         ["T3", "切「研究」", "13 项能力入口；无运行结果时不做判断"],
         ["T4", "切「决策」→ 预览 Brief", "结构化选项/证据/概率/成本/认错条件"],
@@ -623,17 +628,17 @@ def build() -> None:
     flow.append(table([
         ["阶段", "内容", "状态"],
         ["已完成", "Advisor Shell 六工作区、决策 Brief/写账本、demo 家族与截图、20 日窗口统计", "2026-12"],
-        ["本阶段", "产品文档 v2.1、面试教学材料、真实截图与复现步骤", "2026-12-10"],
+        ["本阶段", "产品文档 v2.0、面试教学材料、真实截图与复现步骤", "2026-12-11"],
         ["下一步", "真实账本接入（BOOK/IPS/POLICY 配置向导）、T+5/T+20 样本累积、UI polish 5 条", "待排期"],
         ["之后", "数据健康夜间任务、PIT/统计扩展、报告导出 PDF", "计划中"],
     ], st, widths=[2.2 * cm, 10.4 * cm, CONTENT_W - 12.6 * cm]))
     flow.append(PageBreak())
     flow.append(p("附录 A. 真实界面（全幅截图）", st["h1"]))
     flow.append(p(
-        "以下六张为 1440 宽的整页截图（按内容切成首屏段），不是示意图；页面上的对象/时间窗/数据时点、"
+        "以下六张为 1440 宽的整页截图（按内容切成首屏段），不是示意图；页面上的对象/口径/数据时点、"
         "目标缺口、决策状态都可以在运行中的界面里逐一核对。", st["body"]))
     full = [
-        ("01-today-light.png", "A1 今日：对象/时间窗/数据时点/视图时点 + 目标缺口 + 今日 3 件事", 1500),
+        ("01-today-light.png", "A1 今日：对象/口径/数据时点/视图时点/信任状态/模式 + 目标缺口 + 今日 3 件事", 1500),
         ("02-portfolio-light.png", "A2 组合：SAA vs 实际、账户/币种/成员、风险与再平衡", 1500),
         ("03-research-light.png", "A3 研究：13 项能力入口，未运行具体研究时不做判断", 1500),
         ("04-decision-light.png", "A4 决策：Brief JSON → 预览 → 确认人 → 写 ledger（executed=False）", 1445),
@@ -646,7 +651,7 @@ def build() -> None:
     flow.append(p("附录 B. 截图索引", st["h1"]))
     flow.append(table([
         ["#", "文件", "内容"],
-        ["1", "docs/advisor-demo/01-today-light.png", "今日驾驶舱：四件套、目标缺口、今日 3 件事"],
+        ["1", "docs/advisor-demo/01-today-light.png", "今日驾驶舱：对象护照六字段、目标缺口、今日 3 件事"],
         ["2", "docs/advisor-demo/02-portfolio-light.png", "组合：SAA vs 实际、账户/币种、风险与再平衡"],
         ["3", "docs/advisor-demo/03-research-light.png", "研究：13 项能力入口"],
         ["4", "docs/advisor-demo/04-decision-light.png", "决策：Brief、预览、确认人"],
@@ -668,8 +673,7 @@ def build() -> None:
     flow.append(table([
         ["版本", "日期", "变更"],
         ["v1.5", "2026-12-08", "13-Tab 版产品说明，保留最新交易日案例"],
-        ["v2.0", "2026-12-10", "重构为私人证券研究台：六工作区、四模式、示例家族链路、近 20 个交易日实测、架构/取舍/边界"],
-        ["v2.1", "2026-12-10", "附录 A 增加六工作区全幅真实截图（1440 宽整页首屏）"],
+        ["v2.0", "2026-12-11", "六工作区、四模式、对象护照六字段、示例家族链路、近 20 个交易日实测、架构/取舍/边界"],
     ], st, widths=[1.6 * cm, 2.6 * cm, CONTENT_W - 4.2 * cm]))
     flow.append(Spacer(1, 0.3 * cm))
     flow.append(p("免责声明：本项目仅用于技术学习与研究，所有输出均不构成投资建议。示例家族为虚构；"
@@ -678,7 +682,7 @@ def build() -> None:
     doc = SimpleDocTemplate(
         str(OUT), pagesize=A4,
         leftMargin=2 * cm, rightMargin=2 * cm, topMargin=1.9 * cm, bottomMargin=1.9 * cm,
-        title="AStockAgent 产品文档 v2.1", author="AStockAgent",
+        title="AStockAgent 产品文档 v2.0", author="AStockAgent",
     )
     doc.build(flow, onFirstPage=on_page, onLaterPages=on_page)
     print(f"PDF -> {OUT} ({OUT.stat().st_size} bytes)")
