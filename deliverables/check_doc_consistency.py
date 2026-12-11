@@ -43,6 +43,7 @@ V2_PDF_PATH = Path(
 )
 V2_MD_PATH = ROOT / "deliverables" / "AStockAgent_产品文档_v2.0.md"
 V2_REQUIRED = ("六字段", "口径", "qfq·收盘", "信任状态", "模式")
+VERSION_ROW = re.compile(r"^\|\s*(v\d+(?:\.\d+)*)\s*\|", re.MULTILINE)
 DOCS = [
     ROOT / "README.md",
     ROOT / "docs" / "AStockAgent_product_snapshot_v1.3.md",
@@ -84,6 +85,18 @@ def missing_tokens(text: str, tokens: list[str]) -> list[str]:
     """返回文本里缺失的事实项（先做归一化，忽略 Markdown 强调与空白差异）。"""
     normalized = normalize(text)
     return [tok for tok in tokens if normalize(tok) not in normalized]
+
+
+def duplicate_versions(text: str) -> list[str]:
+    """返回版本历史表中重复出现的版本号（保持首次出现顺序）。"""
+    seen: list[str] = []
+    duplicates: list[str] = []
+    for version in VERSION_ROW.findall(text):
+        if version in seen and version not in duplicates:
+            duplicates.append(version)
+        elif version not in seen:
+            seen.append(version)
+    return duplicates
 
 
 def pdf_text(path: Path = PDF_PATH) -> str:
@@ -143,6 +156,13 @@ def main() -> int:
             print(f"[FAIL] {name} 缺少 v2.0 字段：{missing}")
         else:
             print(f"[OK]   {name} 覆盖对象护照六字段与口径")
+        if name == V2_MD_PATH.name:
+            duplicates = duplicate_versions(raw)
+            if duplicates:
+                failures += 1
+                print(f"[FAIL] {name} 版本历史重复：{duplicates}")
+            else:
+                print(f"[OK]   {name} 版本历史版本号唯一")
 
     # 截图必须存在且来自本次真实运行（文件名固定，避免混入旧图）
     shots = [

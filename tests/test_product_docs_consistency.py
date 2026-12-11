@@ -55,6 +55,16 @@ def test_checker_catches_wrong_number() -> None:
     assert "83 个批次" in module.missing_tokens(bad, tokens)
 
 
+def test_checker_flags_duplicate_version_rows() -> None:
+    """版本历史表里同一个版本号只能出现一次，避免 PDF 与 Markdown 各说各话。"""
+    module = _checker_module()
+    duplicated = "| v2.0 | 2026-12-10 | a |\n| v2.0 | 2026-12-11 | b |"
+    unique = "| v1.5 | 2026-12-08 | a |\n| v2.0 | 2026-12-11 | b |"
+
+    assert module.duplicate_versions(duplicated) == ["v2.0"]
+    assert module.duplicate_versions(unique) == []
+
+
 def test_facts_match_database_snapshot() -> None:
     """事实源 JSON 的关键计数必须是正整数，且与最新批次一致（防止手改成占位值）。"""
     facts = json.loads(FACTS.read_text(encoding="utf-8"))
