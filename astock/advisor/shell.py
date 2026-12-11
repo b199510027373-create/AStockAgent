@@ -178,6 +178,7 @@ class ContextState:
     obj: str = DEFAULT_OBJECT
     obj_kind: str = "组合"
     window: str = "近 20 个交易日"
+    caliber: str = "qfq · 收盘"
     data_as_of: str = "—"
     view_time: str = "—"
     source: str = "Tushare（唯一数据源）"
@@ -198,6 +199,7 @@ def state_for_workspace(
     obj: str = DEFAULT_OBJECT,
     obj_kind: str = "组合",
     window: str = "近 20 个交易日",
+    caliber: str = "qfq · 收盘",
     data_as_of: str = "—",
     view_time: str = "—",
     source: str = "Tushare（唯一数据源）",
@@ -210,6 +212,7 @@ def state_for_workspace(
         obj=obj,
         obj_kind=obj_kind,
         window=window,
+        caliber=caliber,
         data_as_of=data_as_of,
         view_time=view_time,
         source=source,
@@ -228,11 +231,11 @@ def context_bar_fields(state: ContextState) -> list[tuple[str, str, bool]]:
     trust = "本地缓存 · alpha 未证明" if state.data_as_of not in {"", "—"} else "未同步 · alpha 未证明"
     return [
         ("对象", f"{state.obj_kind} · {state.obj}", False),
-        ("口径", state.window, False),
+        ("口径", state.caliber, False),
         ("数据时点", state.data_as_of, True),
         ("视图时点", state.view_time, True),
         ("信任状态", trust, False),
-        ("模式", "观察", False),
+        ("模式", state.mode, False),
     ]
 
 
@@ -259,6 +262,44 @@ def render_brand_html() -> str:
         '<span class="ad-brand-mark">A</span>'
         '<span><span class="ad-brand-name">AStockAgent</span>'
         '<span class="ad-brand-sub">校准台 · CALIBRATION DESK</span></span>'
+        "</div>"
+    )
+
+
+def render_mobile_nav_html(active: str, *, legacy: bool = False) -> str:
+    """移动/平板可见的案卷索引：当前工作区 + 可展开的六项抽屉。
+
+    390px 没有左栏空间；可见树在 ≤720px 隐藏后，必须有真实可达的入口。
+    抽屉按钮与隐藏 radio 使用同一状态，避免出现第二套导航真相。
+    """
+    active_id = normalize_workspace(active)
+    items: list[tuple[str, str, str]] = [
+        (ws.id, ws.title, f"{WORKSPACE_IDS.index(ws.id) + 1:02d}") for ws in WORKSPACES
+    ]
+    if legacy:
+        items.append((LEGACY_WORKSPACE, "兼容视图", "—"))
+    active_title = next((title for wid, title, _ in items if wid == active_id), "今日")
+    rows = ""
+    for wid, title, no in items:
+        current = ' aria-current="page"' if wid == active_id else ""
+        rows += (
+            f'<li><button type="button" data-ad-mobile-jump="{_e(wid)}"{current}>'
+            f'<span class="ad-mono">{_e(no)}</span><span>{_e(title)}</span></button></li>'
+        )
+    return (
+        '<div class="ad-mobile-shell" data-active="' + _e(active_id) + '">'
+        '<nav class="ad-mobile-nav" aria-label="案卷索引">'
+        '<button type="button" class="ad-mobile-current" id="ad-mobile-current"'
+        ' aria-expanded="false" aria-controls="ad-mobile-drawer">'
+        '<span class="ad-kicker">当前案卷</span>'
+        f'<span class="ad-mobile-current-title">{_e(active_title)}</span></button>'
+        '<button type="button" class="ad-mobile-index" data-ad-mobile-open'
+        ' aria-controls="ad-mobile-drawer">案卷索引 <span aria-hidden="true">↗</span></button>'
+        "</nav>"
+        '<div class="ad-mobile-drawer" id="ad-mobile-drawer" hidden>'
+        '<div class="ad-mobile-drawer-head"><span>案卷索引 · CASE SPINE</span>'
+        '<button type="button" data-ad-mobile-close>关闭</button></div>'
+        f'<ul role="list">{rows}</ul></div>'
         "</div>"
     )
 
@@ -1068,6 +1109,10 @@ def build_advisor_shell(
                 elem_id="ad-command-input",
             )
         command_hint = gr.HTML("", elem_classes=["ad-command-hint"])
+        gr.HTML(
+            render_mobile_nav_html(base.workspace, legacy=legacy_mode),
+            elem_classes=["ad-mobile-shell-block"],
+        )
 
         with gr.Row(elem_classes=["ad-body"]):
             with gr.Column(scale=2, min_width=190, elem_classes=["ad-tree"]):
@@ -1240,6 +1285,7 @@ def build_advisor_shell(
             obj=obj,
             obj_kind=obj_kind,
             window=window,
+            caliber=base.caliber,
             data_as_of=data_as_of,
             view_time=_now_label(),
             source=source,
@@ -1273,6 +1319,7 @@ def build_advisor_shell(
             obj=obj,
             obj_kind=obj_kind,
             window=window,
+            caliber=base.caliber,
             data_as_of=data_as_of,
             view_time=_now_label(),
             source=source,
@@ -1391,7 +1438,51 @@ def advisor_js() -> str:
   }
   window.addEventListener('load', ensureMobileFlow, {once: true});
   let scheduled = false;
+  const closeMobileDrawer = () => {
+    const drawer = document.querySelector('#ad-mobile-drawer');
+    const trigger = document.querySelector('#ad-mobile-current');
+    if (drawer) drawer.hidden = true;
+    if (trigger) trigger.setAttribute('aria-expanded', 'false');
+  };
+  const setRadioA11y = () => {
+    // 隐藏 radio 只是状态代理，不能进入 Tab 序或读屏树。
+    ['#ad-workspaces', '#ad-modes'].forEach((selector) => {
+      const box = document.querySelector(selector);
+      if (!box) return;
+      box.setAttribute('aria-hidden', 'true');
+      box.querySelectorAll('input').forEach((input) => input.setAttribute('tabindex', '-1'));
+    });
+  };
+  const syncMobileNav = (activeId) => {
+    const shell = document.querySelector('.ad-mobile-shell');
+    if (!shell) return;
+    shell.dataset.active = activeId;
+    const buttons = [...document.querySelectorAll('[data-ad-mobile-jump]')];
+    buttons.forEach((button) => {
+      if (button.dataset.adMobileJump === activeId) {
+        button.setAttribute('aria-current', 'page');
+      } else {
+        button.removeAttribute('aria-current');
+      }
+    });
+    const current = buttons.find((b) => b.dataset.adMobileJump === activeId);
+    const title = document.querySelector('.ad-mobile-current-title');
+    if (current && title) {
+      const label = current.querySelector('span:last-child');
+      if (label) title.textContent = label.textContent;
+    }
+  };
+  const mountMobileNav = () => {
+    // 索引条始终留在文内（顶栏下方）：固定底栏在长页截图与软键盘下会遮挡
+    // 确认表单，且 Gradio 的作用域样式会随 body 挂载失效。文内入口同样满足
+    // 390px 可见性，并保留 1–6 快捷键。
+    const shell = document.querySelector('.ad-mobile-shell');
+    const host = document.querySelector('.ad-mobile-shell-block');
+    if (!shell || !host) return;
+    if (shell.parentElement !== host) host.appendChild(shell);
+  };
   const syncWorkspaces = () => {
+    mountMobileNav();
     const box = document.querySelector('#ad-workspaces');
     if (!box) return;
     const checked = box.querySelector('input:checked');
@@ -1406,8 +1497,13 @@ def advisor_js() -> str:
     // 目录是唯一可见的一级导航；同步高亮，避免「点了但不知道在哪」。
     const activeTree = document.getElementById('ad-tree-' + checked.value);
     document.querySelectorAll('[id^="ad-tree-"]').forEach((node) => {
-      node.classList.toggle('is-active', node === activeTree);
+      const on = node === activeTree;
+      node.classList.toggle('is-active', on);
+      if (on) node.setAttribute('aria-current', 'page');
+      else node.removeAttribute('aria-current');
     });
+    syncMobileNav(checked.value);
+    setRadioA11y();
     flattenChrome();
   };
   // 一帧内最多同步一次：首屏/流式输出时 MutationObserver 会密集回调。
@@ -1454,11 +1550,44 @@ def advisor_js() -> str:
     { trigger: '#ad-run-single', chart: '.ad-chart-single' },
     { trigger: '#ad-run-stats', chart: '.ad-chart-stats' },
   ];
+  const isTyping = (target) => !!(target && target.closest
+    && target.closest('input, textarea, select, [contenteditable="true"]'));
+  const workspaceOrder = () => {
+    const ids = [...document.querySelectorAll('[data-ad-mobile-jump]')]
+      .map((button) => button.dataset.adMobileJump);
+    return ids.length ? ids : ['today', 'portfolio', 'research', 'decision', 'memory', 'reports'];
+  };
+  const jumpToWorkspace = (workspaceId) => {
+    const radio = document.querySelector(
+      `#ad-workspaces input[value="${workspaceId}"]`);
+    if (!radio) return false;
+    radio.click();
+    requestAnimationFrame(() => {
+      const column = document.getElementById('ad-workspace-' + workspaceId);
+      const heading = column && column.querySelector('h1');
+      if (heading) {
+        heading.setAttribute('tabindex', '-1');
+        heading.focus({preventScroll: true});
+      }
+    });
+    return true;
+  };
   document.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
       const root = document.querySelector('#ad-command-input');
       const input = root && (root.querySelector('textarea') || root.querySelector('input'));
       if (input) { event.preventDefault(); input.focus(); }
+    }
+    if (event.key === 'Escape') closeMobileDrawer();
+    // 1–6 直达：只在非输入态生效，避免在文本框里按数字误跳。
+    const match = /^(?:Digit|Numpad)([1-6])$/.exec(event.code || '');
+    if (match && !event.ctrlKey && !event.metaKey && !event.altKey && !isTyping(event.target)) {
+      const ids = workspaceOrder();
+      const workspaceId = ids[Number(match[1]) - 1];
+      if (workspaceId && jumpToWorkspace(workspaceId)) {
+        event.preventDefault();
+        closeMobileDrawer();
+      }
     }
     // 命令面板回车跳转对象会重绘单股图：Enter 提交时只清单股提示。
     if (event.key === 'Enter' && event.target && event.target.closest
@@ -1473,6 +1602,26 @@ def advisor_js() -> str:
     if (inWorkspaceSwitch(event)) scheduleSync();
     const target = event.target;
     if (!target || !target.closest) return;
+    const mobileJump = target.closest('[data-ad-mobile-jump]');
+    if (mobileJump && jumpToWorkspace(mobileJump.dataset.adMobileJump)) {
+      event.preventDefault();
+      closeMobileDrawer();
+      return;
+    }
+    if (target.closest('#ad-mobile-current, [data-ad-mobile-open]')) {
+      const drawer = document.querySelector('#ad-mobile-drawer');
+      const trigger = document.querySelector('#ad-mobile-current');
+      if (drawer) {
+        const open = drawer.hidden;
+        drawer.hidden = !open;
+        if (trigger) trigger.setAttribute('aria-expanded', String(open));
+      }
+      return;
+    }
+    if (target.closest('[data-ad-mobile-close]')) {
+      closeMobileDrawer();
+      return;
+    }
     // 左栏案卷目录是唯一可见的一级导航；Gradio Button 的队列回调若被遮罩
     // 吞掉，直接同步隐藏 radio，保证「点了就一定切」。
     const tree = target.closest('[id^="ad-tree-"]');
@@ -1545,6 +1694,7 @@ def advisor_js() -> str:
   };
   document.addEventListener('DOMContentLoaded', () => { syncWorkspaces(); syncTheme(); flattenChrome(); });
   window.addEventListener('load', () => { observeGradio(); syncWorkspaces(); syncTheme(); flattenChrome(); });
+  window.addEventListener('resize', mountMobileNav);
   // 决策 Brief 是长表单：浏览器在 focus 时会把整张画布滚到输入框，
   // 导致从其他工作区切进来时页题被顶出视口。focus 前后锁住画布滚动位置。
   document.addEventListener('focusin', (event) => {

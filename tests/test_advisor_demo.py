@@ -283,10 +283,20 @@ def _goto(cdp, url: str, theme: str) -> None:
 
 
 def _open_workspace(cdp, label: str, workspace: str, timeout: float = 30.0) -> None:
+    # ≤1023px 左栏目录被索引抽屉取代：必须从可见触发器进入，不能直接点隐藏 radio。
     expression = (
         "(() => {"
-        "const el = [...document.querySelectorAll('#ad-workspaces label')]"
-        f".find((node) => node.textContent.includes({json.dumps(label)}));"
+        "const nav = document.querySelector('.ad-mobile-nav');"
+        "const mobile = nav && getComputedStyle(nav).display !== 'none';"
+        "if (mobile) {"
+        "  const trigger = document.querySelector('#ad-mobile-current');"
+        "  if (trigger) trigger.click();"
+        "  const jump = [...document.querySelectorAll('[data-ad-mobile-jump]')]"
+        f".find((node) => node.dataset.adMobileJump === {json.dumps(workspace)});"
+        "  if (!jump) return false;"
+        "  jump.click(); return true;"
+        "}"
+        "const el = document.getElementById('ad-tree-' + " + json.dumps(workspace) + ");"
         "if (!el) return false;"
         "el.scrollIntoView({block: 'center'}); el.click(); return true;"
         "})()"
@@ -407,11 +417,15 @@ def _measure_layout(cdp, base_url: str, widths: tuple[int, ...]) -> dict[str, di
             "const rect = (sel) => {"
             "  const el = document.querySelector(sel); if (!el) return null;"
             "  const r = el.getBoundingClientRect();"
-            "  return {left: r.left, right: r.right, width: r.width};"
+            "  return {left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width};"
             "};"
+            "const evidence = document.querySelector('#ad-evidence');"
             "return {values, tree: rect('#advisor-shell .ad-tree'),"
             " canvas: rect('#advisor-shell .ad-canvas'),"
-            " rail: rect('#advisor-shell .ad-rail'), viewport: innerWidth};"
+            " rail: rect('#advisor-shell .ad-rail'), viewport: innerWidth,"
+            " nav: rect('.ad-mobile-shell'),"
+            " evidence: evidence ? {width: evidence.getBoundingClientRect().width,"
+            " text: evidence.innerText.slice(0, 300)} : null};"
             "})()"
         )
         overflow = [
@@ -423,13 +437,30 @@ def _measure_layout(cdp, base_url: str, widths: tuple[int, ...]) -> dict[str, di
         overlaps = []
         for left_name, right_name in (("tree", "canvas"), ("canvas", "rail")):
             left, right = data[left_name], data[right_name]
-            if left and right and right["width"] > 0 and left["right"] > right["left"] + 1:
+            if (
+                left
+                and right
+                and right["width"] > 0
+                and left["right"] > right["left"] + 1
+                and left["top"] < right["bottom"]
+                and right["top"] < left["bottom"]
+            ):
                 overlaps.append(f"{left_name}>{right_name}")
+        evidence = data.get("evidence") or {}
+        evidence_visible = bool(evidence.get("width", 0) > 0) and "来源" in evidence.get(
+            "text", ""
+        )
         results[str(width)] = {
             "kpi_values": len(data["values"]),
             "overflow": overflow,
             "overlaps": overlaps,
-            "ok": bool(data["values"]) and not overflow and not overlaps,
+            "evidence_visible": evidence_visible,
+            "nav_visible": bool((data.get("nav") or {}).get("width", 0) > 0),
+            "ok": bool(data["values"])
+            and not overflow
+            and not overlaps
+            and evidence_visible
+            and (width > 1023 or bool((data.get("nav") or {}).get("width", 0) > 0)),
         }
     return results
 
@@ -560,6 +591,39 @@ def capture_demo_screenshots() -> dict:
         # 移动端 390×844：填 Brief + 确认人 → 点确认 → 状态可读。
         _viewport(cdp, 390, 844, True)
         _goto(cdp, base_url, "light")
+        _open_workspace(cdp, "决策", "decision")
+        assert cdp.eval(
+            "getComputedStyle(document.querySelector('.ad-mobile-nav')).display !== 'none'"
+        ), "390px 索引入口不可见"
+        assert cdp.eval(
+            "(() => { const el = document.querySelector('.ad-mobile-shell');"
+            " const r = el.getBoundingClientRect();"
+            " return r.width > 200 && r.height > 40 && r.top >= 0"
+            " && r.top < window.innerHeight"
+            " && getComputedStyle(el).position === 'static'; })()"
+        ), "390px 索引条必须留在文内且首屏可见，不能用 fixed 覆盖确认表单"
+        assert cdp.eval("document.querySelectorAll('[data-ad-mobile-jump]').length") == 6
+        assert cdp.eval(
+            "document.querySelector('[data-ad-mobile-jump=\"decision\"]')"
+            ".getAttribute('aria-current') === 'page'"
+        )
+        assert cdp.eval(
+            "document.querySelector('#ad-context-meta').innerText.includes('alpha 未证明')"
+        ), "移动端护照丢失信任状态"
+        # 1–6 直达：Digit6 应切到报告，并同步 aria-current。
+        cdp.eval(
+            "document.dispatchEvent(new KeyboardEvent('keydown',"
+            " {code: 'Digit6', key: '6', bubbles: true})); 'ok'"
+        )
+        cdp.wait_for(
+            "document.querySelector('#ad-workspace-reports')"
+            ".classList.contains('ad-workspace-on')",
+            timeout=30,
+        )
+        assert cdp.eval(
+            "document.querySelector('[data-ad-mobile-jump=\"reports\"]')"
+            ".getAttribute('aria-current') === 'page'"
+        )
         _open_workspace(cdp, "决策", "decision")
         _fill_brief(
             cdp,

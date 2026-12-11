@@ -1532,7 +1532,8 @@ body .gradio-container {
   }
   #advisor-shell { padding: 10px 12px 0 !important; }
   .ad-context-bar { flex-wrap: wrap; gap: 10px !important; }
-  .ad-bar-field:nth-child(n+4) { display: none !important; }
+  /* 只收类型栏/模式；信任状态（第 5 项）必须留在移动端。 */
+  .ad-bar-field:nth-child(4), .ad-bar-field:nth-child(6) { display: none !important; }
   #ad-command-input { flex-basis: 100% !important; }
   .ad-body { display: block !important; height: auto !important; }
   .ad-tree { border-right: 0 !important; border-bottom: 1px solid var(--ad-border-hairline); padding-right: 0 !important; }
@@ -1848,9 +1849,123 @@ body:has(#advisor-shell) .gradio-container,
 @media (max-width: 1180px) {
   #advisor-shell .ad-body { grid-template-columns: 72px minmax(0, 1fr) 220px !important; }
 }
+/* 1024–1100 证据栏不消失：折到正文下方的横向证据账页，来源/时点/反证仍可读。 */
 @media (max-width: 1100px) {
-  #advisor-shell .ad-body { grid-template-columns: 64px minmax(0, 1fr) !important; }
-  #advisor-shell .ad-rail { display: none !important; }
+  #advisor-shell .ad-body {
+    grid-template-columns: 64px minmax(0, 1fr) !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  #advisor-shell .ad-canvas {
+    height: auto !important;
+    overflow: visible !important;
+  }
+  #advisor-shell .ad-rail {
+    display: flex !important;
+    grid-column: 1 / -1 !important;
+    flex-wrap: wrap !important;
+    align-content: flex-start;
+    gap: 0 28px !important;
+    max-height: none !important;
+    overflow: visible !important;
+    padding: 16px 0 8px !important;
+    border-top: 1px solid var(--ad-rule) !important;
+    border-left: 0 !important;
+  }
+  #advisor-shell .ad-rail .ad-rail-title,
+  #advisor-shell .ad-rail > .ad-rail-label { flex: 1 1 100%; }
+  #advisor-shell .ad-rail .ad-rail-item {
+    flex: 1 1 200px;
+    min-width: 0;
+    border-bottom: 1px solid var(--ad-rule) !important;
+  }
+}
+
+/* 平板/移动索引：≤1023 出现可见触发器；≤767 固定底部操作条。
+   ≤767 时 advisor_js 把 .ad-mobile-shell 挂到 body，避开 Gradio 的
+   transform/contain 祖先，position:fixed 才真正相对视口。 */
+.ad-mobile-shell,
+.ad-mobile-shell-block { display: none !important; }
+@media (max-width: 1023px) {
+  .ad-mobile-shell-block { display: block !important; margin: 0 0 10px !important; }
+  .ad-mobile-shell { display: block !important; }
+  .ad-mobile-nav {
+    display: flex !important;
+    align-items: stretch;
+    gap: 8px;
+    border-bottom: 1px solid var(--ad-rule);
+    padding: 4px 0 8px;
+  }
+  .ad-mobile-current,
+  .ad-mobile-index {
+    min-height: 44px !important;
+    border: 1px solid var(--ad-rule) !important;
+    border-radius: 2px !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: var(--ad-ink-1) !important;
+    font-family: var(--ad-font-sans) !important;
+    font-size: 12px !important;
+    text-align: left;
+    padding: 6px 12px !important;
+  }
+  .ad-mobile-current { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: center; }
+  .ad-mobile-current-title { font-family: var(--ad-font-display) !important; font-size: 17px !important; }
+  .ad-mobile-index { flex: 0 0 auto; color: var(--ad-ink-3) !important; }
+  .ad-mobile-drawer {
+    position: fixed;
+    left: 50%;
+    bottom: 24px;
+    transform: translateX(-50%);
+    z-index: 90;
+    width: min(92vw, 420px);
+    max-height: 70vh;
+    overflow: auto;
+    background: var(--ad-bg-surface) !important;
+    border: 1px solid var(--ad-rule) !important;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.16);
+    padding: 10px 14px 14px;
+  }
+  .ad-mobile-drawer-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 4px 0 10px; border-bottom: 1px solid var(--ad-rule);
+    font-family: var(--ad-font-mono); font-size: 10.5px; letter-spacing: 0.06em;
+    color: var(--ad-ink-3);
+  }
+  .ad-mobile-drawer-head button {
+    min-height: 36px !important; border: 0 !important; background: transparent !important;
+    color: var(--ad-ink-2) !important; font-size: 12px !important;
+  }
+  .ad-mobile-drawer ul { list-style: none; margin: 6px 0 0; padding: 0; }
+  .ad-mobile-drawer li button {
+    display: flex; align-items: center; gap: 12px;
+    width: 100%; min-height: 44px !important;
+    border: 0 !important; border-bottom: 1px solid var(--ad-rule) !important;
+    border-radius: 0 !important; background: transparent !important;
+    color: var(--ad-ink-1) !important; font-family: var(--ad-font-sans) !important;
+    font-size: 14px !important; text-align: left; padding: 8px 2px !important;
+  }
+  .ad-mobile-drawer li button[aria-current="page"] {
+    color: var(--ad-accent-strong) !important;
+    border-left: 2px solid var(--ad-accent) !important;
+    padding-left: 10px !important;
+  }
+}
+@media (max-width: 767px) {
+  #advisor-shell .ad-tree { display: none !important; }
+  /* 文内索引条：顶栏下方始终可见，不覆盖确认表单，也不依赖 fixed 定位。 */
+  .ad-mobile-shell-block { display: block !important; margin: 0 0 12px !important; }
+  .ad-mobile-nav { border-bottom: 0; padding: 0; }
+  .ad-mobile-current,
+  .ad-mobile-index { background: var(--ad-bg-surface) !important; }
+  .ad-mobile-drawer {
+    position: static;
+    width: auto;
+    max-height: none;
+    margin-top: 6px;
+    box-shadow: none;
+    transform: none;
+  }
 }
 #advisor-shell #ad-workspace-reports .ad-workspace-md h1,
 #advisor-shell #ad-workspace-reports .ad-workspace-md h2,
@@ -1876,7 +1991,9 @@ body:has(#advisor-shell) .gradio-container,
   #advisor-shell .ad-context-bar > div:first-child { flex: none !important; }
   #advisor-shell .ad-bar-meta { flex-wrap: wrap !important; gap: 10px 16px !important; }
   #advisor-shell .ad-bar-field { flex: 1 1 40% !important; min-width: 0 !important; border-left: 0 !important; padding-left: 0 !important; }
-  #advisor-shell .ad-bar-field:nth-child(n+4) { display: none !important; }
+  #advisor-shell .ad-bar-field:nth-child(4), #advisor-shell .ad-bar-field:nth-child(6) { display: none !important; }
+  /* 1180px 规则曾把第 5 项（信任状态）一起隐藏；移动端必须保留 alpha 披露。 */
+  #advisor-shell .ad-bar-meta .ad-bar-field:nth-child(5) { display: flex !important; }
   #advisor-shell .ad-bar-command { display: none !important; }
   #advisor-shell button,
   #advisor-shell .ad-tree button.ad-tree-link,

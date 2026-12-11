@@ -33,6 +33,7 @@ from astock.advisor.shell import (
     render_context_bar_html,
     render_decision_phases_html,
     render_evidence_html,
+    render_mobile_nav_html,
     render_research_shelf_html,
     resolve_legacy_tab,
     resolve_object_target,
@@ -139,12 +140,18 @@ def test_context_bar_shows_object_passport_fields():
     state = ContextState(data_as_of="2026-12-08 15:00", view_time="2026-12-09 09:30")
     fields = {label: value for label, value, _ in context_bar_fields(state)}
     assert fields["对象"] == "组合 · 我的证券组合"
-    assert fields["口径"] == "近 20 个交易日"
+    assert fields["口径"] == "qfq · 收盘"
     assert "时间窗" not in fields
     assert fields["数据时点"] == "2026-12-08 15:00"
     assert fields["视图时点"] == "2026-12-09 09:30"
     assert fields["信任状态"] == "本地缓存 · alpha 未证明"
     assert fields["模式"] == "观察"
+
+    memory = state_for_workspace("memory", data_as_of="2026-12-08")
+    memory_fields = {label: value for label, value, _ in context_bar_fields(memory)}
+    assert memory_fields["模式"] == "复盘"
+    assert memory_fields["口径"] == "qfq · 收盘"
+    assert "交易日" not in memory_fields["口径"]
 
     html = render_context_bar_html(state)
     assert 'data-workspace="today"' in html
@@ -159,6 +166,18 @@ def test_switching_workspace_resets_mode_to_workspace_default():
     assert state.mode == "复盘"
     assert state.workspace == "memory"
     assert state.data_as_of == "2026-12-08"
+
+
+def test_mobile_nav_exposes_six_workspaces_and_current_state():
+    html = render_mobile_nav_html("decision")
+    assert html.count("data-ad-mobile-jump=") == 6
+    assert 'data-ad-mobile-jump="decision" aria-current="page"' in html
+    assert "ad-mobile-current-title" in html
+    assert "决策" in html
+    assert "兼容视图" not in html
+    legacy = render_mobile_nav_html("today", legacy=True)
+    assert legacy.count("data-ad-mobile-jump=") == 7
+    assert 'data-ad-mobile-jump="legacy"' in legacy
 
 
 def test_context_bar_escapes_untrusted_object_text():
