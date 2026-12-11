@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#F2EEE5">
+  <meta name="description" content="AStockAgent 私人证券研究台：从持仓、研究到决策备忘录，每个结论都带着数据时点、证据与反证。">
+  <meta property="og:title" content="AStockAgent · 私人证券研究台">
+  <meta property="og:description" content="把研究，变成可审计的决策。">
+  <meta property="og:image" content="./assets/shots/og-cover.jpg">
+  <meta property="og:type" content="website">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./assets/icons/icon-192.png" sizes="192x192">
+  <link rel="apple-touch-icon" href="./assets/icons/icon-180.png">
+  <link rel="stylesheet" href="./styles.css">
+  <title>AStockAgent · 私人证券研究台</title>
+</head>
+<body>
+  <a class="skip" href="#desk">跳到工作台</a>
+
+  <header class="site-head" id="siteHead" hidden>
+    <a class="wordmark" href="#cover" aria-label="AStockAgent 封面">
+      <span class="mark">A</span><span>AStockAgent</span>
+    </a>
+    <p class="head-meta">私人证券研究台 · 展示卷</p>
+    <nav class="acts" aria-label="六个工作区">
+      <button type="button" data-act="0" class="is-active">今日</button>
+      <button type="button" data-act="1">组合</button>
+      <button type="button" data-act="2">研究</button>
+      <button type="button" data-act="3">决策</button>
+      <button type="button" data-act="4">记忆</button>
+      <button type="button" data-act="5">报告</button>
+    </nav>
+    <div class="head-tools">
+      <button type="button" class="ghost" data-open="walk">走读 <span aria-hidden="true">↗</span></button>
+      <button type="button" class="ghost" data-open="about">关于</button>
+      <button type="button" class="ghost" data-open="end">结束</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="cover" id="cover" aria-labelledby="coverTitle">
+      <div class="cover-top">
+        <p><span class="mark">A</span> AStockAgent</p>
+        <p>DESK / 2026 · 演示卷</p>
+      </div>
+      <div class="cover-grid">
+        <div class="cover-copy">
+          <p class="kicker">私人证券研究台</p>
+          <h1 id="coverTitle">把研究，<br><span>变成可审计的决策。</span></h1>
+          <p class="dek">从持仓、研究到决策备忘录，每个结论都带着数据时点、证据与反证。不是另一个行情仪表盘，是一张可以翻阅的案卷。</p>
+          <div class="cover-actions">
+            <button type="button" class="primary" data-enter>进入案卷</button>
+            <button type="button" class="line" data-tour>60 秒导览</button>
+          </div>
+          <p class="fineprint">演示数据 · 不构成投资建议 · 不托管资金</p>
+        </div>
+        <aside class="cover-ledger" aria-label="工作台摘要">
+          <div><span>工作区</span><strong>06</strong></div>
+          <div><span>决策记录</span><strong>01</strong></div>
+          <div><span>自动交易</span><strong>00</strong></div>
+          <p>本地优先<br>可离线翻阅</p>
+        </aside>
+      </div>
+      <footer class="cover-foot">
+        <span>2027 届 · 金融科技</span>
+        <span>六个工作区 · 一个决策闭环</span>
+        <span>按 → 进入</span>
+      </footer>
+    </section>
+
+    <section class="desk" id="desk" hidden aria-label="工作台导览">
+      <div class="desk-grid">
+        <aside class="index" aria-label="章节目录">
+          <p class="index-title">案卷目录</p>
+          <button type="button" data-act="0" class="is-active"><span>01</span>今日</button>
+          <button type="button" data-act="1"><span>02</span>组合</button>
+          <button type="button" data-act="2"><span>03</span>研究</button>
+          <button type="button" data-act="3"><span>04</span>决策</button>
+          <button type="button" data-act="4"><span>05</span>记忆</button>
+          <button type="button" data-act="5"><span>06</span>报告</button>
+          <p class="index-note">一屏只回答一个主问题。</p>
+        </aside>
+
+        <section class="stage" aria-live="polite" aria-atomic="true">
+          <div class="stage-meta">
+            <span id="actKicker">01 / 06 · 今日</span>
+            <span>演示数据 · 2026-12-04</span>
+          </div>
+          <figure class="plate" id="plate">
+            <img id="shot" src="./assets/shots/today.webp" width="1440" height="1000" alt="AStockAgent 今日驾驶舱：净资产、目标与风险">
+            <button type="button" class="zoom" id="zoomBtn" aria-label="放大当前截图">查看细节</button>
+          </figure>
+        </section>
+
+        <aside class="notes" aria-live="polite">
+          <p class="kicker" id="notesKicker">一屏概览</p>
+          <h2 id="actTitle">今天，先看什么</h2>
+          <p class="notes-dek" id="actDek">先看资产与目标，再看风险，最后才看今天要做什么。</p>
+          <ul class="points" id="actPoints">
+            <li><strong>资产</strong><span>净资产、证券市值与现金，各自带数据时点。</span></li>
+            <li><strong>目标</strong><span>家庭流动性、退休储备、子女教育，差多少一眼看到。</span></li>
+            <li><strong>行动</strong><span>只列今天真正需要确认的三件事。</span></li>
+          </ul>
+          <p class="notes-foot">证据与反证，和结论放在同一页。</p>
+        </aside>
+      </div>
+
+      <footer class="transport">
+        <div class="transport-left">
+          <button type="button" class="round" id="prevBtn" aria-label="上一幕">←</button>
+          <button type="button" class="round" id="nextBtn" aria-label="下一幕">→</button>
+          <span class="counter" id="counter">01 / 06</span>
+        </div>
+        <p class="transport-hint" id="hint">按 → 翻页 · 空格暂停自动导览</p>
+        <div class="transport-right">
+          <button type="button" class="line" id="autoBtn" aria-pressed="false">自动导览</button>
+          <button type="button" class="line" data-open="walk">决策走读</button>
+        </div>
+      </footer>
+    </section>
+  </main>
+
+  <section class="panel walk" id="walk" hidden role="dialog" aria-modal="true" aria-labelledby="walkTitle">
+    <header class="panel-head">
+      <p><span class="mark">A</span> 决策走读 · 示例</p>
+      <button type="button" class="close" data-close aria-label="关闭决策走读">关闭 ×</button>
+    </header>
+    <div class="walk-grid">
+      <nav class="walk-steps" aria-label="决策走读步骤">
+        <button type="button" data-step="0" class="is-active"><span>01</span>问题</button>
+        <button type="button" data-step="1"><span>02</span>证据</button>
+        <button type="button" data-step="2"><span>03</span>选项</button>
+        <button type="button" data-step="3"><span>04</span>备忘录</button>
+      </nav>
+      <article class="walk-body" id="walkBody" tabindex="-1" aria-live="polite">
+        <p class="walk-kicker" id="walkKicker">01 / 问题</p>
+        <h2 id="walkTitle">现金 31%，要不要加仓？</h2>
+        <p class="walk-dek" id="walkDek">这是演示家族在 2026-12-04 的真实问题：现金比例高于 IPS 上限，但组合集中度也在高位。</p>
+        <div id="walkContent"></div>
+      </article>
+      <aside class="walk-aside">
+        <p class="kicker">走读规则</p>
+        <p>只演示决策如何被写下来。所有数字都是示例，不连接账户，不产生交易。</p>
+        <dl>
+          <div><dt>数据时点</dt><dd>2026-12-04</dd></div>
+          <div><dt>组合</dt><dd>示例家族（虚构）</dd></div>
+          <div><dt>状态</dt><dd>演示 · 未确认</dd></div>
+        </dl>
+      </aside>
+    </div>
+    <footer class="panel-foot">
+      <button type="button" class="round" id="walkPrev" aria-label="上一步">←</button>
+      <span id="walkCounter">01 / 04</span>
+      <button type="button" class="round" id="walkNext" aria-label="下一步">→</button>
+      <p>决策权归用户 · 不自动下单</p>
+    </footer>
+  </section>
+
+  <section class="panel about" id="about" hidden role="dialog" aria-modal="true" aria-labelledby="aboutTitle">
+    <header class="panel-head">
+      <p><span class="mark">A</span> 关于这本案卷</p>
+      <button type="button" class="close" data-close aria-label="关闭关于">关闭 ×</button>
+    </header>
+    <div class="about-grid">
+      <div>
+        <p class="kicker">设计</p>
+        <h2 id="aboutTitle">安静，但不空。</h2>
+        <p>骨白纸、黑漆字、黄铜线。左栏是目录，中栏是正文，右栏是页边证据。没有卡片墙，没有无意义的渐变，也没有把“AI”写在每一条结论上。</p>
+        <div class="swatches" aria-label="色板">
+          <span style="--c:#F2EEE5">骨白</span>
+          <span style="--c:#151513">黑漆</span>
+          <span style="--c:#A37B3E">黄铜</span>
+          <span style="--c:#2E4A3D">深绿</span>
+          <span style="--c:#7C3A32">砖红</span>
+        </div>
+        <p class="small">字体：思源宋体 / 思源黑体 / IBM Plex Mono。金色面积不超过 5%。</p>
+      </div>
+      <div>
+        <p class="kicker">技术边界</p>
+        <h2>能解释，不替你决定。</h2>
+        <ul class="about-list">
+          <li><strong>数据</strong><span>Tushare 日线 / 分钟 / 复权 / 每日指标 / 公告 / 研报。</span></li>
+          <li><strong>研究</strong><span>PIT 股票池、因子 IC、参数优化、Walk-forward、A 股规则回测。</span></li>
+          <li><strong>决策</strong><span>方案、证据、反证、认错条件与决策记忆。</span></li>
+          <li><strong>边界</strong><span>不荐股、不托管、不自动交易；不保证收益。</span></li>
+        </ul>
+        <p class="small">展示站是静态导览，不连接真实账户，不假装实时计算。</p>
+      </div>
+    </div>
+    <footer class="panel-foot"><p>一个私人证券研究台 · 2026</p><button type="button" class="line" data-open="end">结束导览</button></footer>
+  </section>
+
+  <section class="panel end" id="end" hidden role="dialog" aria-modal="true" aria-labelledby="endTitle">
+    <div class="end-inner">
+      <p class="kicker">收尾</p>
+      <h2 id="endTitle">它是什么，<br>它不是什么。</h2>
+      <div class="end-columns">
+        <p><strong>是</strong> 一个私人证券研究台：把持仓、研究、决策与复盘放在同一张案卷里。</p>
+        <p><strong>不是</strong> 荐股、托管、自动交易，也不是一个用 AI 包装的行情终端。</p>
+      </div>
+      <p class="fineprint">演示数据 · 不构成投资建议 · 不托管资金</p>
+      <div class="end-actions">
+        <button type="button" class="primary" data-close>回到工作台</button>
+        <button type="button" class="line" data-cover>回到封面</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="lightbox" id="lightbox" hidden aria-label="截图放大" role="dialog" aria-modal="true">
+    <button type="button" class="close" data-close aria-label="关闭放大">关闭 ×</button>
+    <img id="lightboxImg" alt="">
+  </section>
+
+  <p class="sr-only" id="live">已进入工作台导览</p>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
