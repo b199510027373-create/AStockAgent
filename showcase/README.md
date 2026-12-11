@@ -46,12 +46,15 @@ showcase/
 - 不承诺收益；页面明确写“alpha 未证明”；
 - 数据时点固定为 2026-12-04，避免把演示包装成实时建议。
 
+## 线上地址
+
+<https://b199510027373-create.github.io/AStockAgent/>
+
 ## 部署
 
-静态站可部署到任意静态托管。当前推荐：
+静态站可部署到任意静态托管。当前已部署：
 
-- Cloudflare Pages：上传 `showcase/` 目录，构建命令留空，输出目录 `/`；
-- 或 GitHub Pages：把 `showcase/` 内容放到 `gh-pages` 分支根目录。
+- GitHub Pages：`gh-pages` 分支根目录，仓库 Settings → Pages 已启用；
 
 部署后把 URL 填进简历与产品文档；二维码可指向同一 URL。
 
