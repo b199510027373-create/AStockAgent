@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import tempfile
@@ -24,6 +25,7 @@ from typing import Any
 
 import gradio as gr
 
+from astock.access import SessionRegistry
 from astock.agent.chat import (
     AgentChatController,
     Attachment,
@@ -49,6 +51,7 @@ __all__ = [
     "agent_export_allowed_paths",
     "agent_export_dir",
     "build_agent_chat_tab",
+    "session_export_dir",
 ]
 
 #: Chatbot 初始值（Gradio 6 的 messages 格式；键名固定为 role/content）。
@@ -80,6 +83,44 @@ def agent_export_allowed_paths() -> list[str]:
     不配置时浏览器下载导出文件会得到 403。
     """
     return [str(agent_export_dir())]
+
+
+def session_export_dir(key: str) -> Path:
+    """会话专属导出目录；``default`` 键保持旧的共享目录（app.py 单页模式）。
+
+    目录名是会话键的 SHA-256 前缀，既是稳定路径又不泄露会话哈希/token；
+    ``agent_export_dir()`` 在有登录门时作为父目录被整体放行。
+    """
+    base = agent_export_dir()
+    if not key or key == "default":
+        return base
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+    return base / digest
+
+
+def _default_session_key(request: Any) -> str:
+    """按浏览器标签隔离：Gradio 给每个页面会话一个 ``session_hash``。"""
+    value = getattr(request, "session_hash", None)
+    return str(value) if value else "default"
+
+
+def _default_model_banner() -> str:
+    """多会话模式的初始横幅：只读环境配置，不建模型、不发网络请求。"""
+    try:
+        from astock.agent.gateway import GatewaySettings
+
+        settings = GatewaySettings.from_env()
+    except Exception:  # noqa: BLE001 - 横幅失败不能让页面开不起来
+        return "🧠 每个浏览器会话独立对话与导出；模型状态见首轮回答。"
+    if settings.provider != "rule" and not settings.api_key:
+        return (
+            "⚠️ 模型未就绪：未配置 AGENT_API_KEY/DEEPSEEK_API_KEY，提问会得到"
+            "降级提示；每个浏览器会话独立对话与导出。"
+        )
+    return (
+        f"🧠 模型：{settings.provider}/{settings.model or '默认'}"
+        "（每个浏览器会话独立对话与导出）"
+    )
 
 
 def _paths(value: Any) -> list[str]:
@@ -214,16 +255,43 @@ def build_agent_chat_tab(
     context_provider: Callable[[str], str] | None = None,
     db_path: str | Path | None = None,
     artifact_root: str | Path | None = None,
+    sessions: SessionRegistry | None = None,
+    session_key: Callable[[Any], str] | None = None,
+    banner: str | None = None,
 ) -> dict[str, Any]:
     """装配 AI 对话 Tab，返回关键组件（供 app.py 与其他 Tab 联动/测试）。
 
     ``db_path`` 透传到 ``AgentChatController``：生产入口必须传
     ``astock.agent.store.DEFAULT_DB_PATH``，否则本轮的 run / 工具步骤不会落
     ``agent_runs`` / ``agent_steps``（AGENT-02 / ADR-017）。
+
+    会话隔离（ADR-0021）：传入 ``sessions``（``astock.access.SessionRegistry``）
+    后，每个 ``session_key(request)`` 得到独立控制器——对话上下文、在途运行、
+    图表导出目录都按会话分开；``session_key`` 缺省用 Gradio 的
+    ``request.session_hash``（浏览器标签级隔离）。不传 ``sessions`` 且不传
+    ``controller`` 时同样默认按浏览器标签隔离；显式传 ``controller`` 才保持
+    旧的单控制器行为（测试与嵌入场景）。
     """
-    controller = controller or AgentChatController(
-        context_provider=context_provider, db_path=db_path
-    )
+    if sessions is None and controller is not None:
+        sessions = SessionRegistry(lambda _key: controller, max_entries=1)
+        session_key = session_key or (lambda _request: "default")
+    elif sessions is None:
+        sessions = SessionRegistry(
+            lambda _key: AgentChatController(
+                context_provider=context_provider, db_path=db_path
+            ),
+            max_entries=8,
+        )
+        session_key = session_key or _default_session_key
+    else:
+        session_key = session_key or _default_session_key
+
+    if banner is not None:
+        banner_text = banner
+    elif controller is not None:
+        banner_text = controller.model_banner()
+    else:
+        banner_text = _default_model_banner()
 
     with gr.Row():
         with gr.Column(scale=3):
@@ -254,7 +322,7 @@ def build_agent_chat_tab(
             clear = gr.Button("清空对话")
 
         with gr.Column(scale=2):
-            model_status = gr.Markdown(value=controller.model_banner())
+            model_status = gr.Markdown(value=banner_text)
             uploader = gr.File(
                 label="附件（1–5 个，单文件 ≤ 20 MiB）",
                 file_count="multiple",
@@ -283,7 +351,11 @@ def build_agent_chat_tab(
         attachments: Sequence[Attachment] | None,
         files: Any,
         cite_turns: Any = None,
+        request: gr.Request | None = None,
     ) -> Iterator[tuple[Any, ...]]:
+        key = session_key(request)
+        active = sessions.get(key)
+        out_dir = session_export_dir(key)
         chat = _normalise_history(history)
         text = str(message or "").strip()
         if not text:
@@ -348,7 +420,7 @@ def build_agent_chat_tab(
             turns,
         )
         try:
-            for event in controller.ask(
+            for event in active.ask(
                 text, attachments=list(attachments or ()), files=_paths(files)
             ):
                 if event.kind == "step" and event.step is not None:
@@ -391,7 +463,7 @@ def build_agent_chat_tab(
                     # 收尾时把本轮图表落成可下载文件；PNG 缺失只记降级说明，
                     # 不让整轮回答失败（接口冻结 v2 §3.5 / ADR-016）。
                     exports_list, export_notes = export_figures(
-                        figures, out_dir=agent_export_dir()
+                        figures, out_dir=out_dir
                     )
                     if export_notes:
                         note = "；".join(export_notes)
@@ -440,9 +512,13 @@ def build_agent_chat_tab(
     ]
 
     def replay_last(
-        figures: Sequence[Figure] | None, exports: Sequence[str] | None
+        figures: Sequence[Figure] | None,
+        exports: Sequence[str] | None,
+        request: gr.Request | None = None,
     ) -> tuple[Any, list[str], str, list[Figure]]:
         """按审计库记录重放本轮最后一张图；失败时把原因与缺失输入写进状态栏。"""
+        key = session_key(request)
+        active = sessions.get(key)
         current = list(figures or [])
         old_exports = list(exports or [])
         if not current:
@@ -455,8 +531,8 @@ def build_agent_chat_tab(
         try:
             result = replay_figure(
                 current[-1],
-                db_path=controller.db_path,
-                out_dir=agent_export_dir(),
+                db_path=active.db_path,
+                out_dir=session_export_dir(key),
                 root=artifact_root,
             )
         except Exception as exc:  # noqa: BLE001 - 重放失败不能把 Gradio 事件变成 traceback
@@ -482,8 +558,14 @@ def build_agent_chat_tab(
         [message, chatbot, attachments_state, uploader, cite_turns_state],
         outputs,
     )
+    def stop_run(request: gr.Request | None = None) -> str:
+        return sessions.get(session_key(request)).interrupt()
+
+    def clear_session(request: gr.Request | None = None) -> None:
+        sessions.get(session_key(request)).new_session()
+
     stop.click(
-        lambda: controller.interrupt(),
+        stop_run,
         None,
         [status],
         # 不走 cancels：取消生成器会丢掉「已产出内容保留」的半截回答，
@@ -513,10 +595,12 @@ def build_agent_chat_tab(
         None,
         outputs,
         queue=False,
-    ).then(lambda: controller.new_session(), None, None, queue=False)
+    ).then(clear_session, None, None, queue=False)
 
     return {
         "controller": controller,
+        "sessions": sessions,
+        "session_key": session_key,
         "chatbot": chatbot,
         "message": message,
         "send": send,
