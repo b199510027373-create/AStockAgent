@@ -221,6 +221,20 @@ llamafactory-cli export configs/qwen2_5_7b_lora_sft.yaml \
 3. 跑 §5.2 真实模型评测，通过后才允许切换默认 provider；
 4. 记录本次 run 的 commit、模型路径、评测报告路径到 `docs/reports/`。
 
+### 4.4 DeepSeek 开源蒸馏模型（同一套 LoRA 流程）
+
+DeepSeek-R1-Distill-Qwen 系列与 Qwen 共用 Qwen 模板，把 §4.2 的
+`model_name_or_path` 换成对应权重即可（CPU/小显存可用 1.5B 验证流程）：
+
+```yaml
+model_name_or_path: deepseek-ai/DeepSeek-R1-Distill-Qwen-7B
+template: qwen
+output_dir: saves/deepseek-r1-distill-7b-lora-agent
+```
+
+接入与门禁同 §4.3：vLLM 指向合并后的目录 → `AGENT_PROVIDER=openai_compatible`
+→ §5.2 真实模型评测通过后才切换默认 provider。训练数据仍只来自 §4.1 的脱敏轨迹。
+
 ## 5. 评测门禁
 
 ### 5.1 离线评测（默认门禁，无需 API key）
