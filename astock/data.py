@@ -143,7 +143,7 @@ def probe_tushare(
             "masked_token": masked,
             "api_url": api_url,
         }
-    _config.remember_secret(creds.tushare_token)
+    creds.remember()
     end = pd.Timestamp.now().strftime("%Y%m%d")
     start = (pd.Timestamp.now() - pd.Timedelta(days=10)).strftime("%Y%m%d")
     try:

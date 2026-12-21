@@ -663,10 +663,10 @@ def test_open_command_object_prefills_target_and_runs_lookup(monkeypatch):
     pytest.importorskip("gradio")
     import app as app_module
 
-    calls: list[tuple[str, str, str]] = []
+    calls: list[tuple[str, str, str, str]] = []
 
-    def fake_single(code, view_mode="basic", theme="light"):
-        calls.append((code, view_mode, theme))
+    def fake_single(code, view_mode="basic", theme="light", session_id=""):
+        calls.append((code, view_mode, theme, session_id))
         return "md", "plot", "pattern"
 
     monkeypatch.setattr(app_module, "single", fake_single)
@@ -681,14 +681,14 @@ def test_open_command_object_prefills_target_and_runs_lookup(monkeypatch):
     assert prefill["value"] == "600519.SH"
     assert calls == [], "预填不得触发取数/LLM"
 
-    result = app_module._open_command_object("600519.SH")
+    result = app_module._open_command_object("600519.SH", "light", "sid-a")
     assert len(result) == 3
     assert tuple(result) == ("md", "plot", "pattern")
-    assert calls == [("600519.SH", "basic", "light")]
+    assert calls == [("600519.SH", "basic", "light", "sid-a")]
 
     # 显式传 dark 时主题必须透传给 single()（评审 iss-mxgbdz92）
-    app_module._open_command_object("600519.SH", "dark")
-    assert calls[-1] == ("600519.SH", "basic", "dark")
+    app_module._open_command_object("600519.SH", "dark", "sid-b")
+    assert calls[-1] == ("600519.SH", "basic", "dark", "sid-b")
 
     noop = app_module._open_command_object("决策")
     assert len(noop) == 3
@@ -718,7 +718,11 @@ def test_app_registers_prefill_and_lookup_on_command_submit():
     assert list(prefill.outputs) == [app_module._RESEARCH_SINGLE["code"]]
     assert "submit" in {trigger for _block_id, trigger in prefill.targets}
 
-    assert list(lookup.inputs) == [shell.command_box, app_module._RESEARCH_SINGLE["theme_probe"]]
+    assert list(lookup.inputs) == [
+        shell.command_box,
+        app_module._RESEARCH_SINGLE["theme_probe"],
+        app_module._SETTINGS["session"],
+    ]
     assert list(lookup.outputs) == [app_module._RESEARCH_SINGLE[key] for key in ("md", "plot", "pattern")]
     assert "submit" in {trigger for _block_id, trigger in lookup.targets}
 

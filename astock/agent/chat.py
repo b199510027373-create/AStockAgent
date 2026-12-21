@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import hashlib
 import html
 import json
@@ -1181,6 +1182,7 @@ class AgentChatController:
         self._db_path = db_path
         self._chunk_chars = max(1, int(chunk_chars))
         self._model: Any | None = None
+        self._model_credential: str | None = None
         self._runtime: AgentRuntime | None = None
         self._busy = threading.Lock()
         self._cancelled = threading.Event()
@@ -1320,13 +1322,17 @@ class AgentChatController:
 
             queue_: queue.Queue[tuple[str, Any]] = queue.Queue()
 
+            worker_context = contextvars.copy_context()
+
             def worker() -> None:
                 self._running.set()
                 try:
-                    result = runtime.run(
-                        prompt,
-                        cancel_event=self._cancelled,
-                        on_step=lambda step: queue_.put(("step", step)),
+                    result = worker_context.run(
+                        lambda: runtime.run(
+                            prompt,
+                            cancel_event=self._cancelled,
+                            on_step=lambda step: queue_.put(("step", step)),
+                        )
                     )
                 except Exception as exc:  # noqa: BLE001 - 交给 UI 显示
                     queue_.put(("error", exc))
@@ -1392,13 +1398,23 @@ class AgentChatController:
         return "\n\n".join(parts)
 
     def _ensure_model(self) -> Any:
-        if self._model is None:
+        marker: str | None = None
+        if self._model_factory is None:
+            from astock.config import current_credentials
+
+            marker = current_credentials().fingerprint()
+        if self._model is None or (
+            marker is not None and marker != self._model_credential
+        ):
             if self._model_factory is not None:
                 self._model = self._model_factory()
             else:
                 from astock.agent.gateway import create_agent_model
 
                 self._model = create_agent_model(probe=False)
+            self._model_credential = marker
+            # 凭证变了：旧 runtime/审计会话可能持有旧网关引用，一并重建。
+            self._runtime = None
         return self._model
 
     def _ensure_runtime(self) -> AgentRuntime:

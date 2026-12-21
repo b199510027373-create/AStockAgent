@@ -1,5 +1,6 @@
 import sys, os, time, json, copy, datetime, secrets, requests
 from dataclasses import replace
+from typing import Any
 os.environ.setdefault("NO_PROXY", "127.0.0.1,localhost,::1")
 os.environ.setdefault("no_proxy", "127.0.0.1,localhost,::1")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -13,7 +14,7 @@ import plotly.express as px
 from plotly.subplots import make_subplots
 
 from astock.contracts import action_short
-from astock.access import AccessConfigError, AccessGate
+from astock.access import AccessConfigError, AccessGate, access_app_kwargs
 from astock import deploy as astock_deploy
 from astock import config as astock_config
 from astock.data import load_daily as _load_daily
@@ -30,7 +31,11 @@ from astock.scheduler import start_background as start_recommend_scheduler
 from astock.events import build_ai_context
 from astock.llm import chat as llm_chat
 from astock.llm import probe as probe_deepseek
-from astock.agent_chat_ui import agent_export_allowed_paths, build_agent_chat_tab
+from astock.agent_chat_ui import (
+    agent_export_allowed_paths,
+    build_agent_chat_tab,
+    model_status_banner,
+)
 from astock.agent.store import DEFAULT_DB_PATH as AGENT_DB_PATH
 from astock.advisor import (
     TOKENS,
@@ -81,8 +86,10 @@ FILTER_CSV  = os.path.join(BASE_DIR, "filtered_stocks.csv")
 # ====== 1. 数据获取 ======
 def get_df(ts_code):
     """统一走 astock 数据层：绕过系统代理、带本地缓存。"""
-    if ts_code in DATA_CACHE and time.time() - DATA_CACHE[ts_code][0] < 300:
-        return DATA_CACHE[ts_code][1].copy()
+    # 缓存也按会话凭证指纹隔离：B 的请求不能直接复用 A 的 key 拉到的数据。
+    cache_key = f"{astock_config.current_credentials().fingerprint()}:{ts_code}"
+    if cache_key in DATA_CACHE and time.time() - DATA_CACHE[cache_key][0] < 300:
+        return DATA_CACHE[cache_key][1].copy()
     try:
         today = datetime.datetime.now().strftime("%Y%m%d")
         start = (datetime.datetime.now() - datetime.timedelta(days=180)).strftime("%Y%m%d")
@@ -92,7 +99,7 @@ def get_df(ts_code):
     if df is None or df.empty:
         return pd.DataFrame()
     df = df.sort_values("trade_date").reset_index(drop=True)
-    DATA_CACHE[ts_code] = (time.time(), df.copy())
+    DATA_CACHE[cache_key] = (time.time(), df.copy())
     return df
 
 # ====== 2. 指标计算（统一走 astock.indicators）======
@@ -522,6 +529,11 @@ def _chat_page_context(question, p_text="", session_id=""):
     作为「不可信数据」拼进问题，由 Agent 运行时自行决定是否用文件/行情工具复核。
     """
     with astock_config.use_session(session_id or None):
+        if astock_config.demo_mode():
+            return (
+                f"时间:{datetime.datetime.now():%Y-%m-%d %H:%M}\n"
+                "演示模式：使用示例家族虚构数据，不读取真实自选、持仓、推荐或新闻。"
+            )
         return _chat_page_context_impl(question, p_text)
 
 
@@ -568,7 +580,7 @@ def _build_research_landing() -> str:
 
 
 # ====== 10. 设置页（BYOK + 密码门）：凭证只进本会话，界面只显示掩码 ======
-_SETTINGS: dict[str, object] = {"session": None}
+_SETTINGS: dict[str, Any] = {"session": None}
 
 
 def _issue_session_id() -> str:
@@ -593,12 +605,17 @@ def _settings_markdown(session_id: str) -> str:
     if view["missing"]:
         pretty = {"tushare_token": "Tushare Token", "deepseek_api_key": "DeepSeek Key"}
         lines.append("- ⚠️ 缺少：" + "、".join(pretty.get(name, name) for name in view["missing"]))
+    if view["fingerprint"] and not view["demo"]:
+        lines += [
+            "",
+            f"凭证指纹（日志比对用，不含明文）：`{view['fingerprint'][:12]}`",
+        ]
     lines += [
         "",
-        f"凭证指纹（日志比对用，不含明文）：`{view['fingerprint'][:12]}`",
-        "",
-        "> 会话凭证只存在服务器进程内存里，重启或「清除本会话凭证」即失效；"
-        "服务端 .env 里的 key 不会下发到页面。",
+        (
+            "> 会话凭证只存在服务器进程内存里，重启或「清除本会话凭证」即失效；"
+            "服务端 .env 里的 key 不会下发到页面。"
+        ),
     ]
     return "\n".join(lines)
 
@@ -645,6 +662,8 @@ def _probe_message(result: dict, label: str) -> str:
 
 
 def _test_tushare(session_id, ts_token, ts_url):
+    if astock_config.demo_mode():
+        return "🎭 演示模式不发起真实凭证测试。"
     sid = (session_id or "").strip()
     base = astock_config.session_credentials(sid) or astock_config.env_credentials()
     creds = base.with_updates(
@@ -654,11 +673,16 @@ def _test_tushare(session_id, ts_token, ts_url):
     try:
         result = probe_tushare(creds)
     except Exception as exc:  # noqa: BLE001 - 连接失败必须回显成文本而不是把页面打崩
-        result = {"ok": False, "message": str(exc)}
+        result = {"ok": False, "message": astock_config.redact(str(exc))}
+    finally:
+        # 未保存的试连 key 不留在脱敏表/客户端缓存里；仍被其他会话使用的会保留。
+        astock_config.prune_credential_secrets()
     return _probe_message(result, "Tushare")
 
 
 def _test_deepseek(session_id, ds_key, ds_base):
+    if astock_config.demo_mode():
+        return "🎭 演示模式不发起真实凭证测试。"
     sid = (session_id or "").strip()
     base = astock_config.session_credentials(sid) or astock_config.env_credentials()
     creds = base.with_updates(
@@ -668,7 +692,9 @@ def _test_deepseek(session_id, ds_key, ds_base):
     try:
         result = probe_deepseek(creds)
     except Exception as exc:  # noqa: BLE001
-        result = {"ok": False, "message": str(exc)}
+        result = {"ok": False, "message": astock_config.redact(str(exc))}
+    finally:
+        astock_config.prune_credential_secrets()
     return _probe_message(result, "DeepSeek")
 
 
@@ -812,13 +838,16 @@ def build_research_tabs():
 
         # — AI 对话（流式 / 工具步骤 / 附件 / 内嵌图，ADR-013/016）
         with gr.Tab("💬 AI对话"):
-            build_agent_chat_tab(
+            agent_tab = build_agent_chat_tab(
                 context_provider=lambda question: _chat_page_context(
                     question, portfolio_in.value
                 ),
                 # 生产入口必须传审计库，否则 run/工具步骤不落 agent_runs/agent_steps。
                 db_path=AGENT_DB_PATH,
+                # 每个页面的 BYOK 凭证按 session_state 绑定，响应回调据此切换 ambient 凭据。
+                credential_state=session_state,
             )
+            _SETTINGS["model_status"] = agent_tab["model_status"]
 
         # — 设置（BYOK）：凭证只进本会话，界面只显示掩码
         with gr.Tab("⚙ 设置"):
@@ -828,6 +857,7 @@ def build_research_tabs():
                 "页面与日志只显示末四位，留空表示「不修改」。"
             )
             settings_md = gr.Markdown(_settings_markdown(""))
+            _SETTINGS["settings_md"] = settings_md
             with gr.Row():
                 ts_token_in = gr.Textbox(
                     label="Tushare Token", type="password",
@@ -850,14 +880,16 @@ def build_research_tabs():
                 ds_test_btn = gr.Button("测试 DeepSeek 连接", elem_id="ad-test-deepseek")
                 clear_btn = gr.Button("清除本会话凭证", elem_id="ad-clear-credentials")
             test_out = gr.Markdown()
-            save_btn.click(
+            _SETTINGS["save_event"] = save_btn.click(
                 _save_session_credentials,
                 [session_state, ts_token_in, ts_url_in, ds_key_in, ds_base_in],
                 [settings_md, session_state, ts_token_in, ds_key_in],
             )
             ts_test_btn.click(_test_tushare, [session_state, ts_token_in, ts_url_in], test_out)
             ds_test_btn.click(_test_deepseek, [session_state, ds_key_in, ds_base_in], test_out)
-            clear_btn.click(_clear_session_credentials, session_state, settings_md)
+            _SETTINGS["clear_event"] = clear_btn.click(
+                _clear_session_credentials, session_state, settings_md
+            )
 
     with gr.Tabs():
         # — 多周期（新）
@@ -914,7 +946,7 @@ def _prefill_command_object(query):
     return gr.update(value=target) if target else gr.update()
 
 
-def _open_command_object(query, theme="light"):
+def _open_command_object(query, theme="light", session_id=""):
     """对象命中时触发体检结果（md/plot/pattern）；代码框由预填监听负责。
 
     ``theme`` 由命令面板 submit 绑定 ``_RESEARCH_SINGLE["theme_probe"]``，
@@ -926,7 +958,7 @@ def _open_command_object(query, theme="light"):
     target = resolve_object_target(query, shell.catalog)
     if not target:
         return [gr.update()] * 3
-    md, plot, pattern = single(target, "basic", theme)
+    md, plot, pattern = single(target, "basic", theme, session_id)
     return [md, plot, pattern]
 
 
@@ -943,7 +975,7 @@ def _refresh_context_bar():
     return render_context_bar_html(state)
 
 
-def _advisor_workspace_markdown() -> dict[str, str]:
+def _advisor_workspace_markdown(session_id: str = "") -> dict[str, str]:
     """把 Today / Portfolio 的真实计算结果渲染进 Shell 工作区（ADR-019）。
 
     数据只来自 Tushare；没有配置账本时不展示任何示例数字，而是给出可执行的
@@ -951,6 +983,11 @@ def _advisor_workspace_markdown() -> dict[str, str]:
     时显式进入演示模式，用 ``demo_advisor_context()`` 的虚构家族数据。
     """
 
+    with astock_config.use_session(session_id or None):
+        return _advisor_workspace_markdown_impl()
+
+
+def _advisor_workspace_markdown_impl() -> dict[str, str]:
     if os.getenv("ASTOCK_ADVISOR_DEMO", "").strip() == "1":
         context = demo_advisor_context()
         today = build_today(context)
@@ -1011,6 +1048,23 @@ def _advisor_setup_markdown(reason: str) -> dict[str, str]:
         "压力测试与再平衡清单；每个数字都带 `data_as_of` 与来源，并可下钻到证据索引。"
     )
     return {"today": body, "portfolio": body}
+
+
+def _refresh_workspace_markdown(session_id: str = ""):
+    """页面加载/保存/清除 BYOK 后，按当前会话凭证重算 Today/Portfolio。"""
+
+    shell = _SHELL.get("shell")
+    components = getattr(shell, "workspace_markdown", None) or {}
+    markdown = _advisor_workspace_markdown(session_id or "")
+    return [gr.update(value=markdown.get(key, "")) for key in components]
+
+
+def _refresh_settings_markdown(session_id: str = "") -> str:
+    return _settings_markdown((session_id or "").strip())
+
+
+def _refresh_model_banner(session_id: str = "") -> str:
+    return model_status_banner((session_id or "").strip() or None)
 
 
 def _drop_holdings(book: SecuritiesBook, code: str) -> None:
@@ -1113,16 +1167,53 @@ with gr.Blocks(title="AStockAgent 私人证券研究台") as app:
             shell.command_box,
             _RESEARCH_SINGLE["code"],
         )
+        command_inputs = [shell.command_box, _RESEARCH_SINGLE["theme_probe"]]
+        if _SETTINGS.get("session") is not None:
+            command_inputs.append(_SETTINGS["session"])
         shell.command_box.submit(
             _open_command_object,
-            [shell.command_box, _RESEARCH_SINGLE["theme_probe"]],
+            command_inputs,
             [_RESEARCH_SINGLE[key] for key in ("md", "plot", "pattern")],
         )
     # Context Bar 的时点随页面加载刷新
     app.load(_refresh_context_bar, None, shell.context_html)
-    # 页面加载/刷新时发一个会话 id：BYOK 凭证只按它登记（A 的 key 不会给 B 用）
-    if _SETTINGS.get("session") is not None:
-        app.load(_issue_session_id, None, _SETTINGS["session"])
+    workspace_outputs = list((getattr(shell, "workspace_markdown", None) or {}).values())
+    session_state = _SETTINGS.get("session")
+    if session_state is not None:
+        # 页面加载/刷新时发一个会话 id：BYOK 凭证只按它登记（A 的 key 不会给 B 用），
+        # 再按这个新 id 重算 Today/Portfolio、设置页与 AI 模型横幅。
+        load_event = app.load(_issue_session_id, None, session_state)
+        if workspace_outputs:
+            load_event = load_event.then(
+                _refresh_workspace_markdown, session_state, workspace_outputs
+            )
+        if _SETTINGS.get("settings_md") is not None:
+            load_event = load_event.then(
+                _refresh_settings_markdown,
+                session_state,
+                _SETTINGS["settings_md"],
+            )
+        if _SETTINGS.get("model_status") is not None:
+            load_event = load_event.then(
+                _refresh_model_banner, session_state, _SETTINGS["model_status"]
+            )
+        # 保存/清除 BYOK 后同样刷新根输出与 AI 横幅（不要等整页刷新）。
+        for event_key in ("save_event", "clear_event"):
+            event = _SETTINGS.get(event_key)
+            if event is None:
+                continue
+            if workspace_outputs:
+                event.then(_refresh_workspace_markdown, session_state, workspace_outputs)
+            if _SETTINGS.get("settings_md") is not None:
+                event.then(
+                    _refresh_settings_markdown,
+                    session_state,
+                    _SETTINGS["settings_md"],
+                )
+            if _SETTINGS.get("model_status") is not None:
+                event.then(
+                    _refresh_model_banner, session_state, _SETTINGS["model_status"]
+                )
 
 # 研究台的多周期/推荐跟踪/回测都是长任务；默认并发为 1 时一个任务会把整页
 # 按钮挂成 pending，用户连续点几个页签就像“死了”。这里给队列足够并发，
@@ -1145,11 +1236,13 @@ if __name__ == "__main__":
     host = os.getenv("ASTOCK_HOST", "0.0.0.0").strip() or "0.0.0.0"
 
     # 单用户密码门（ADR-0021 / astock.access）：有钥匙才允许对外监听，没有注册入口。
-    # 首次启动完全没配密码时，astock.deploy 生成一把强密码写进 .env，并且只打印一次。
+    # 首次启动完全没配密码时，astock.deploy 生成一把强密码写入持久数据目录，只打印一次。
     try:
         bootstrap = astock_deploy.ensure_access_password()
-        if bootstrap.generated:
-            os.environ.setdefault("ASTOCK_ACCESS_PASSWORD", bootstrap.password)
+        # 必须显式覆盖：.env.example 默认带空的 ASTOCK_ACCESS_PASSWORD=，
+        # setdefault 不会替换空串，导致 AccessGate.from_env 又失败（评审 iss-mxwwmnm0）。
+        if bootstrap.password:
+            os.environ["ASTOCK_ACCESS_PASSWORD"] = bootstrap.password
         gate = AccessGate.from_env()
         gate_on = gate.ensure_startable()
     except (AccessConfigError, OSError) as exc:
@@ -1158,6 +1251,10 @@ if __name__ == "__main__":
     if bootstrap.generated:
         _console("🔑 首次启动已生成访问密码（只显示这一次，请立刻抄进密码管理器）：")
         _console(f"    用户名 {gate.settings.username}   密码 {bootstrap.password}")
+        if bootstrap.location:
+            _console(f"    已保存到持久数据文件：{bootstrap.location}")
+    elif bootstrap.source == "bootstrap-file":
+        _console(f"🔑 已从持久数据文件恢复访问密码：{bootstrap.location}")
     elif gate_on:
         _console(
             f"🔒 已启用密码门：用户 {gate.settings.username}（无公开注册；"
@@ -1193,8 +1290,10 @@ if __name__ == "__main__":
         server_name=host,
         server_port=port,
         share=False,
-        # callable 形式：Gradio 每次登录都调 AccessGate.authenticate（限速 + 审计）
-        auth=gate.authenticate if gate_on else None,
+        # 每次登录走 access middleware 解析出的真实来源（Caddy 反代取可信 XFF），
+        # 限速按来源隔离，不会一个来源的失败把 owner 锁死（评审 iss-mxwwmykw）。
+        auth=gate.authenticate_request if gate_on else None,
+        app_kwargs=access_app_kwargs(),
         theme=advisor_theme(),
         css=advisor_css(),
         head=advisor_js(),

@@ -8,7 +8,7 @@ import os
 import pytest
 
 from astock import serve
-from astock.access import AccessConfigError
+from astock.access import AccessConfigError, hash_password
 from astock.deploy import read_env_file
 
 
@@ -52,12 +52,91 @@ def test_prepare_environment_reads_env_file(tmp_path):
     assert os.environ["ASTOCK_ACCESS_PASSWORD"] == "pw-from-file"
 
 
+def test_prepare_environment_overrides_empty_password_from_template(tmp_path):
+    env_file = _write_env(tmp_path / ".env", ASTOCK_ACCESS_PASSWORD="")
+    os.environ["ASTOCK_ACCESS_PASSWORD"] = ""
+    result = serve.prepare_environment(env_file)
+    assert result.generated is True
+    assert result.password
+    # 空模板不能挡住首次启动：运行时环境必须被生成的密码覆盖
+    assert os.environ["ASTOCK_ACCESS_PASSWORD"] == result.password
+    assert env_file.read_text(encoding="utf-8") == "ASTOCK_ACCESS_PASSWORD=\n"
+    restored = (tmp_path / "data/agent/access_bootstrap").read_text(encoding="utf-8").strip()
+    assert restored == result.password
+
+
 def test_prepare_environment_generates_when_missing(tmp_path):
     env_file = tmp_path / ".env"
     result = serve.prepare_environment(env_file)
     assert result.generated is True
     assert os.environ["ASTOCK_ACCESS_PASSWORD"] == result.password
-    assert result.password in env_file.read_text(encoding="utf-8")
+    bootstrap = tmp_path / "data/agent/access_bootstrap"
+    assert bootstrap.read_text(encoding="utf-8").strip() == result.password
+    assert not env_file.exists()
+
+
+def test_prepare_environment_restores_generated_password_on_restart(tmp_path):
+    env_file = tmp_path / ".env"
+    first = serve.prepare_environment(env_file)
+    assert first.generated is True
+    os.environ.pop("ASTOCK_ACCESS_PASSWORD", None)
+    second = serve.prepare_environment(env_file)
+    assert second.generated is False
+    assert second.source == "bootstrap-file"
+    assert second.password == first.password
+    assert os.environ["ASTOCK_ACCESS_PASSWORD"] == first.password
+
+
+def test_prepare_environment_process_password_wins_over_file_hash(tmp_path, monkeypatch):
+    env_file = _write_env(
+        tmp_path / ".env",
+        ASTOCK_ACCESS_PASSWORD_HASH=hash_password("file-pw"),
+    )
+    monkeypatch.setenv("ASTOCK_ACCESS_PASSWORD", "process-pw")
+    monkeypatch.delenv("ASTOCK_ACCESS_PASSWORD_HASH", raising=False)
+
+    result = serve.prepare_environment(env_file)
+    assert result.source == "env"
+    assert result.password == "process-pw"
+    assert "ASTOCK_ACCESS_PASSWORD_HASH" not in os.environ
+
+    gate, enabled = serve.build_gate(env_file)
+    assert enabled is True
+    assert gate.authenticate("owner", "process-pw", client="precedence-ok") is True
+    assert gate.authenticate("owner", "file-pw", client="precedence-bad") is False
+
+
+def test_build_gate_process_password_wins_over_file_hash(tmp_path, monkeypatch):
+    env_file = _write_env(
+        tmp_path / ".env",
+        ASTOCK_ACCESS_PASSWORD_HASH=hash_password("file-pw"),
+    )
+    monkeypatch.setenv("ASTOCK_ACCESS_PASSWORD", "process-pw")
+    monkeypatch.delenv("ASTOCK_ACCESS_PASSWORD_HASH", raising=False)
+
+    gate, enabled = serve.build_gate(env_file)
+    assert enabled is True
+    assert gate.authenticate("owner", "process-pw", client="precedence-direct") is True
+    assert gate.authenticate("owner", "file-pw", client="precedence-direct-bad") is False
+
+
+def test_config_local_env_does_not_mix_file_hash_with_process_password(
+    tmp_path, monkeypatch
+):
+    from astock import config as astock_config
+
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        f"ASTOCK_ACCESS_PASSWORD_HASH={hash_password('file-pw')}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ASTOCK_ACCESS_PASSWORD", "process-pw")
+    monkeypatch.delenv("ASTOCK_ACCESS_PASSWORD_HASH", raising=False)
+
+    astock_config._load_local_env(env_file)
+
+    assert os.environ["ASTOCK_ACCESS_PASSWORD"] == "process-pw"
+    assert "ASTOCK_ACCESS_PASSWORD_HASH" not in os.environ
 
 
 def test_prepare_environment_without_bootstrap_does_not_write(tmp_path):

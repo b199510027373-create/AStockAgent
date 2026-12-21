@@ -2,7 +2,8 @@
 
 ``astock.serve`` 用这里的函数把“一键启动”做得可复现：
 
-- 首次启动没有配置访问密码时，生成一个强随机密码写进 ``.env`` 并打印一次，
+- 首次启动没有配置访问密码时，生成一个强随机密码写入持久数据目录的
+  ``data/agent/access_bootstrap`` 文件（0600，不进 .env）并打印一次，
   避免“默认无密码”把页面暴露到局域网；
 - 启动成功后把 host/port/pid/门禁状态写入 ``data/agent/serve_status.json``，
   ``astock.health`` 与人工排障都读同一份状态；
@@ -32,6 +33,8 @@ __all__ = [
     "DEFAULT_STATUS_PATH",
     "PASSWORD_KEYS",
     "BootstrapResult",
+    "bootstrap_path_for",
+    "default_env_path",
     "ensure_access_password",
     "hash_password_for_cli",
     "pick_port",
@@ -44,13 +47,21 @@ __all__ = [
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_ENV_PATH = BASE_DIR / ".env"
 DEFAULT_STATUS_PATH = BASE_DIR / "data" / "agent" / "serve_status.json"
-PASSWORD_KEYS = ("ASTOCK_ACCESS_PASSWORD", "ASTOCK_ACCESS_PASSWORD_HASH")
+PASSWORD_KEYS = ("ASTOCK_ACCESS_PASSWORD_HASH", "ASTOCK_ACCESS_PASSWORD")
 INSECURE_KEY = "ASTOCK_ACCESS_ALLOW_INSECURE"
+BOOTSTRAP_RELATIVE = Path("data") / "agent" / "access_bootstrap"
 
-_HEADER = (
-    "# 单用户私密版访问门（astock.serve）。ASTOCK_ACCESS_PASSWORD 为明文，"
-    "也可改用 ASTOCK_ACCESS_PASSWORD_HASH（python -m astock.deploy hash-password）。"
-)
+
+def default_env_path() -> Path:
+    """默认 ``.env`` 路径；``ASTOCK_ENV_FILE`` 供隔离测试与自定义目录覆盖。"""
+
+    raw = str(os.getenv("ASTOCK_ENV_FILE") or "").strip()
+    return Path(raw).expanduser() if raw else DEFAULT_ENV_PATH
+
+
+def _default_status_path() -> Path:
+    raw = str(os.getenv("ASTOCK_STATUS_PATH") or "").strip()
+    return Path(raw).expanduser() if raw else DEFAULT_STATUS_PATH
 
 
 def _utc_now() -> str:
@@ -82,17 +93,35 @@ def read_env_file(path: Path) -> dict[str, str]:
     return values
 
 
-def _append_env(path: Path, key: str, value: str) -> None:
+def bootstrap_path_for(env_path: Path | None = None) -> Path:
+    """首次生成的访问密码持久文件（放在数据目录，不污染 .env）。"""
+
+    override = str(os.getenv("ASTOCK_ACCESS_BOOTSTRAP_FILE") or "").strip()
+    if override:
+        return Path(override)
+    target = Path(env_path) if env_path is not None else default_env_path()
+    return target.parent / BOOTSTRAP_RELATIVE
+
+
+def _write_bootstrap_file(path: Path, password: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    existing = path.read_text(encoding="utf-8") if path.is_file() else ""
-    prefix = ""
-    if existing and not existing.endswith("\n"):
-        prefix = "\n"
-    header = "" if existing.strip() else _HEADER + "\n"
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(f"{prefix}{header}{key}={value}\n")
+    temp = path.with_name(path.name + ".tmp")
+    temp.write_text(password + "\n", encoding="utf-8")
+    with contextlib.suppress(OSError):
+        os.chmod(temp, 0o600)
+    os.replace(temp, path)
     with contextlib.suppress(OSError):
         os.chmod(path, 0o600)
+
+
+def _remember_secret(value: str) -> None:
+    if not value:
+        return
+    try:
+        from astock import config as astock_config
+    except Exception:  # noqa: BLE001 - 最小部署脚本的兜底  # pragma: no cover
+        return
+    astock_config.remember_secret(value)
 
 
 @dataclass(frozen=True)
@@ -102,10 +131,18 @@ class BootstrapResult:
     password: str = ""
     generated: bool = False
     source: str = "missing"
+    location: str = ""
 
     @property
     def configured(self) -> bool:
-        return self.source in {"env", "env-file", "env-file-hash", "generated", "insecure"}
+        return self.source in {
+            "env",
+            "env-file",
+            "env-file-hash",
+            "bootstrap-file",
+            "generated",
+            "insecure",
+        }
 
     @property
     def needs_login(self) -> bool:
@@ -119,31 +156,45 @@ def ensure_access_password(
 ) -> BootstrapResult:
     """保证存在访问密码；返回本次可打印的明文（仅首次生成时非空）。
 
-    优先级：进程环境变量 → ``.env`` → 生成并追加。显式
+    优先级：进程环境变量（HASH 优先）→ ``.env``（HASH 优先）→ 持久化的
+    bootstrap 文件 → 生成并写入 ``data/agent/access_bootstrap``。显式
     ``ASTOCK_ACCESS_ALLOW_INSECURE=1`` 时尊重用户选择，不生成密码。
     """
     source_env: Mapping[str, str] = os.environ if env is None else env
-    target = Path(env_path) if env_path is not None else DEFAULT_ENV_PATH
+    target = Path(env_path) if env_path is not None else default_env_path()
     if str(source_env.get(INSECURE_KEY) or "").strip().lower() in {"1", "true", "yes", "on"}:
         return BootstrapResult(source="insecure")
     for key in PASSWORD_KEYS:
         value = str(source_env.get(key) or "").strip()
         if value:
+            if key == "ASTOCK_ACCESS_PASSWORD":
+                _remember_secret(value)
             return BootstrapResult(
-                password=value if key.endswith("PASSWORD") else "",
+                password=value if key == "ASTOCK_ACCESS_PASSWORD" else "",
                 source="env",
             )
     file_values = read_env_file(target)
     for key in PASSWORD_KEYS:
         value = str(file_values.get(key) or "").strip()
         if value:
+            if key == "ASTOCK_ACCESS_PASSWORD":
+                _remember_secret(value)
             return BootstrapResult(
-                password=value if key.endswith("PASSWORD") else "",
-                source="env-file-hash" if key.endswith("HASH") else "env-file",
+                password=value if key == "ASTOCK_ACCESS_PASSWORD" else "",
+                source="env-file-hash" if key == "ASTOCK_ACCESS_PASSWORD_HASH" else "env-file",
             )
+    bootstrap_file = bootstrap_path_for(target)
+    try:
+        existing = bootstrap_file.read_text(encoding="utf-8").strip()
+    except OSError:
+        existing = ""
+    if existing:
+        _remember_secret(existing)
+        return BootstrapResult(existing, False, "bootstrap-file", str(bootstrap_file))
     password = secrets.token_urlsafe(18)
-    _append_env(target, "ASTOCK_ACCESS_PASSWORD", password)
-    return BootstrapResult(password, True, "generated")
+    _write_bootstrap_file(bootstrap_file, password)
+    _remember_secret(password)
+    return BootstrapResult(password, True, "generated", str(bootstrap_file))
 
 
 def hash_password_for_cli(password: str) -> str:
@@ -155,7 +206,7 @@ def hash_password_for_cli(password: str) -> str:
 
 def write_status(path: Path | None, payload: Mapping[str, Any]) -> Path:
     """原子写运行状态（先写临时文件再 replace），失败抛 ``OSError``。"""
-    target = Path(path) if path is not None else DEFAULT_STATUS_PATH
+    target = Path(path) if path is not None else _default_status_path()
     target.parent.mkdir(parents=True, exist_ok=True)
     record = {"updated_at": _utc_now(), **dict(payload)}
     temp = target.with_name(target.name + ".tmp")
@@ -168,7 +219,7 @@ def write_status(path: Path | None, payload: Mapping[str, Any]) -> Path:
 
 def read_status(path: Path | None = None) -> dict[str, Any] | None:
     """读运行状态；文件缺失/损坏返回 ``None``（健康检查据此判“未运行”）。"""
-    target = Path(path) if path is not None else DEFAULT_STATUS_PATH
+    target = Path(path) if path is not None else _default_status_path()
     try:
         data = json.loads(target.read_text(encoding="utf-8"))
     except (OSError, ValueError):

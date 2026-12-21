@@ -51,6 +51,7 @@ __all__ = [
     "agent_export_allowed_paths",
     "agent_export_dir",
     "build_agent_chat_tab",
+    "model_status_banner",
     "session_export_dir",
 ]
 
@@ -105,7 +106,7 @@ def _default_session_key(request: Any) -> str:
 
 
 def _default_model_banner() -> str:
-    """多会话模式的初始横幅：只读环境配置，不建模型、不发网络请求。"""
+    """多会话模式的初始横幅：只读当前（会话）配置，不建模型、不发网络请求。"""
     try:
         from astock.agent.gateway import GatewaySettings
 
@@ -114,13 +115,22 @@ def _default_model_banner() -> str:
         return "🧠 每个浏览器会话独立对话与导出；模型状态见首轮回答。"
     if settings.provider != "rule" and not settings.api_key:
         return (
-            "⚠️ 模型未就绪：未配置 AGENT_API_KEY/DEEPSEEK_API_KEY，提问会得到"
-            "降级提示；每个浏览器会话独立对话与导出。"
+            "⚠️ 模型未就绪：当前会话未配置 DeepSeek key（也未配置 AGENT_API_KEY），"
+            "提问会得到降级提示；每个浏览器会话独立对话与导出。"
         )
     return (
         f"🧠 模型：{settings.provider}/{settings.model or '默认'}"
         "（每个浏览器会话独立对话与导出）"
     )
+
+
+def model_status_banner(session_id: str | None = None) -> str:
+    """按会话凭证计算模型横幅（供页面加载与保存/清除 BYOK 后刷新）。"""
+
+    from astock.config import use_session
+
+    with use_session(session_id or None):
+        return _default_model_banner()
 
 
 def _paths(value: Any) -> list[str]:
@@ -258,6 +268,7 @@ def build_agent_chat_tab(
     sessions: SessionRegistry | None = None,
     session_key: Callable[[Any], str] | None = None,
     banner: str | None = None,
+    credential_state: Any = None,
 ) -> dict[str, Any]:
     """装配 AI 对话 Tab，返回关键组件（供 app.py 与其他 Tab 联动/测试）。
 
@@ -345,7 +356,7 @@ def build_agent_chat_tab(
         attachments = ingest_attachments(paths)
         return attachments, attachment_summary(attachments)
 
-    def respond(
+    def _respond_core(
         message: Any,
         history: Any,
         attachments: Sequence[Attachment] | None,
@@ -485,17 +496,37 @@ def build_agent_chat_tab(
                     turns,
                 )
         except Exception as exc:  # noqa: BLE001 - 页面不能因为一轮对话而白屏
+            from astock.config import redact
+
             yield (
                 chat,
                 "",
                 render_steps_html(steps),
                 render_figures_html(figures),
                 citations_block(),
-                f"⚠️ 本轮出错：{type(exc).__name__}: {exc}",
+                f"⚠️ 本轮出错：{type(exc).__name__}: {redact(exc)}",
                 exports_list,
                 render_chart_issues_html(issues),
                 figures,
                 turns,
+            )
+
+    def respond(
+        message: Any,
+        history: Any,
+        attachments: Sequence[Attachment] | None,
+        files: Any,
+        cite_turns: Any = None,
+        request: gr.Request | None = None,
+        session_id: str = "",
+    ) -> Iterator[tuple[Any, ...]]:
+        # 每个浏览器页的 BYOK 凭证按 session_state 绑定；模块级 client / 网关缓存
+        # 全部按 ambient 凭证取值，绝不跨会话复用（ADR-0021 / 评审 iss-mxwwn70e）。
+        from astock.config import use_session
+
+        with use_session(str(session_id or "") or None):
+            yield from _respond_core(
+                message, history, attachments, files, cite_turns, request
             )
 
     outputs = [
@@ -548,14 +579,23 @@ def build_agent_chat_tab(
         merged = list(result.paths) + [p for p in old_exports if p not in result.paths]
         return render_figures_html(replayed), merged, result.status, replayed
 
+    respond_inputs: list[Any] = [
+        message,
+        chatbot,
+        attachments_state,
+        uploader,
+        cite_turns_state,
+    ]
+    if credential_state is not None:
+        respond_inputs.append(credential_state)
     send.click(
         respond,
-        [message, chatbot, attachments_state, uploader, cite_turns_state],
+        respond_inputs,
         outputs,
     )
     message.submit(
         respond,
-        [message, chatbot, attachments_state, uploader, cite_turns_state],
+        respond_inputs,
         outputs,
     )
     def stop_run(request: gr.Request | None = None) -> str:

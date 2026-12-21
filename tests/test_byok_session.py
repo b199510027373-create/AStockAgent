@@ -12,12 +12,21 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import runpy
+import socket
+import subprocess
+import sys
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar
 
 import pytest
+import requests
 
 from astock import config as cfg
 from astock import data as data_mod
@@ -86,8 +95,9 @@ def test_settings_view_masks_tail_in_demo_mode(monkeypatch):
     assert demo_view["demo"] is True
     assert demo_view["masked"]["tushare_token"] == cfg.MASK
     assert demo_view["masked"]["deepseek_api_key"] == cfg.MASK
-    # 演示模式指纹仍然稳定（排障用），但界面不显示末四位
-    assert demo_view["fingerprint"] == view["fingerprint"]
+    # 演示模式连指纹也不给：否则截图/投屏仍能关联到真实凭证（评审 iss-mxwwnxne）
+    assert view["fingerprint"]
+    assert demo_view["fingerprint"] == ""
 
 
 # --------------------------------------------------------------- 会话隔离
@@ -124,6 +134,38 @@ def test_register_session_requires_id_and_is_stable():
     assert cfg.session_count() == 1
     assert cfg.drop_session("a") is True
     assert cfg.drop_session("a") is False
+
+
+def test_drop_session_prunes_its_secrets_and_clients_but_keeps_others(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    env_token = "tsk-env-server-0123456789abcdef"
+    monkeypatch.setenv("TUSHARE_TOKEN", env_token)
+    cfg.register_session("a", _creds(TOKEN_A, KEY_A))
+    cfg.register_session("b", _creds(TOKEN_B, KEY_B))
+    with cfg.use_session("b"):
+        client_b = data_mod.get_client()
+    with cfg.use_session("a"):
+        client_a = data_mod.get_client()
+    assert client_a.token == TOKEN_A
+    assert client_b.token == TOKEN_B
+    assert cfg.redact(TOKEN_A) == cfg.MASK
+    assert cfg.redact(TOKEN_B) == cfg.MASK
+    assert cfg.redact(env_token) == cfg.MASK
+
+    assert cfg.drop_session("a") is True
+
+    # A 的明文不再被脱敏表持有，cached client 也随指纹缓存一起清空。
+    assert cfg.session_credentials("a") is None
+    assert cfg.redact(TOKEN_A) == TOKEN_A
+    assert cfg.redact(KEY_A) == KEY_A
+    # B 与 .env 的密钥仍要正常脱敏，不能被 A 的清理误删。
+    assert cfg.redact(TOKEN_B) == cfg.MASK
+    assert cfg.redact(env_token) == cfg.MASK
+    with cfg.use_session("b"):
+        client_b_again = data_mod.get_client()
+    assert client_b_again is not client_b
+    assert client_b_again.token == TOKEN_B
 
 
 def test_tushare_client_is_cached_per_credential_fingerprint():
@@ -216,6 +258,23 @@ def test_deepseek_probe_reports_masked_key(monkeypatch):
     assert result["masked_key"] == cfg.mask_secret(KEY_A)
 
 
+def test_deepseek_probe_does_not_cache_an_unsaved_key(monkeypatch):
+    monkeypatch.setattr(llm_mod, "OpenAI", _FakeOpenAI)
+    _FakeOpenAI.instances.clear()
+    result = llm_mod.probe(_creds(TOKEN_A, KEY_A))
+    assert result["ok"] is True
+    probe_client = _FakeOpenAI.instances[-1]
+    assert probe_client.api_key == KEY_A
+
+    cached = llm_mod.get_client(_creds(TOKEN_A, KEY_A))
+    assert cached is not probe_client
+
+    # 未保存的试连 key 可由 prune 撤回，不应永久留在脱敏表。
+    cfg.prune_credential_secrets()
+    assert cfg.redact(KEY_A) == KEY_A
+    assert cfg.redact(TOKEN_A) == TOKEN_A
+
+
 def test_missing_credentials_raise_readable_errors():
     empty = cfg.Credentials()
     with pytest.raises(RuntimeError, match="DEEPSEEK_API_KEY"):
@@ -287,6 +346,7 @@ def test_probe_failure_text_is_redacted_before_reaching_the_page(monkeypatch):
     assert text.startswith("❌ Tushare")
     assert TOKEN_A not in text
     assert cfg.MASK in text
+    assert cfg.redact(TOKEN_A) == TOKEN_A
 
 
 def test_probe_success_and_failure_rendering():
@@ -338,11 +398,21 @@ def test_compose_binds_loopback_only_and_mounts_data_disk():
     # 只有反代能连 app：应用端口只绑回环，公网入口是 Caddy
     assert "127.0.0.1:7861:7861" in compose
     assert "env_file" in compose
-    assert re.search(r"\.\./data:/app/data", compose)
+    # Linux 非 root 容器不能用宿主 bind mount（属主 root 会 PermissionError），
+    # 用命名卷继承镜像内 /app/data、/app/cache 的 uid 10001 属主。
+    assert "astock_data:/app/data" in compose
+    assert "astock_cache:/app/cache" in compose
+    assert "../data:/app/data" not in compose
     assert "healthcheck" in compose
     assert "depends_on" in compose
     # 反代 80/443 暴露给公网
     assert '"80:80"' in compose and '"443:443"' in compose
+    # Caddy 只负责 TLS/反代，不能拿到整份应用密钥（.env 里的 Tushare/DeepSeek/访问密码）
+    caddy_block = compose.split("\n  caddy:", 1)[1].split("\nvolumes:", 1)[0]
+    assert "env_file" not in caddy_block
+    for secret_name in ("TUSHARE_TOKEN", "DEEPSEEK_API_KEY", "ASTOCK_ACCESS_PASSWORD"):
+        assert secret_name not in caddy_block
+    assert "ASTOCK_SITE_ADDRESS" in caddy_block
 
 
 def test_caddyfile_reverse_proxies_to_app_and_keeps_local_fallback():
@@ -366,9 +436,339 @@ def test_launch_wires_the_access_gate_and_status_file():
     source = (ROOT / "app.py").read_text(encoding="utf-8")
     assert "AccessGate.from_env()" in source
     assert "ensure_access_password()" in source
-    assert "auth=gate.authenticate if gate_on else None" in source
+    assert "auth=gate.authenticate_request if gate_on else None" in source
+    assert "app_kwargs=access_app_kwargs()" in source
     assert "pick_port(" in source
     assert "write_status(" in source
     # 不能再退回「无密码也能监听 0.0.0.0」的老写法
     assert "ASTOCK_ALLOW_NO_AUTH" not in source
     assert "password_gate()" not in source
+
+
+def test_app_main_bootstraps_from_empty_env_example_and_serves_login(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """复制 .env.example 直接走 app.py __main__：空密码模板不能挡住首次启动。"""
+
+    import gradio
+
+    from astock import scheduler
+
+    env_file = tmp_path / ".env"
+    env_file.write_text((ROOT / ".env.example").read_text(encoding="utf-8"), encoding="utf-8")
+    bootstrap = tmp_path / "data" / "agent" / "access_bootstrap"
+    status = tmp_path / "status.json"
+    monkeypatch.setenv("ASTOCK_ENV_FILE", str(env_file))
+    monkeypatch.setenv("ASTOCK_ACCESS_BOOTSTRAP_FILE", str(bootstrap))
+    monkeypatch.setenv("ASTOCK_STATUS_PATH", str(status))
+    monkeypatch.setenv("ASTOCK_ACCESS_PASSWORD", "")
+    monkeypatch.delenv("ASTOCK_ACCESS_PASSWORD_HASH", raising=False)
+    monkeypatch.delenv("ASTOCK_ACCESS_ALLOW_INSECURE", raising=False)
+    monkeypatch.setenv("ASTOCK_HOST", "127.0.0.1")
+    monkeypatch.setenv("ASTOCK_PORT", "7861")
+    monkeypatch.setenv("ASTOCK_AUTO_RECOMMEND", "0")
+    monkeypatch.setattr(scheduler, "start_background", lambda *a, **k: None)
+    launch_calls: list[dict[str, Any]] = []
+
+    def fake_launch(self, **kwargs):
+        assert access_app_kwargs_from_gradio(kwargs)
+        launch_calls.append(kwargs)
+        return None
+
+    monkeypatch.setattr(gradio.Blocks, "launch", fake_launch)
+    runpy.run_path(str(ROOT / "app.py"), run_name="__main__")
+
+    assert launch_calls, "app.py __main__ 应该调用 app.launch"
+    kwargs = launch_calls[0]
+    printed = capsys.readouterr().out
+    match = re.search(r"密码\s+(\S+)", printed)
+    assert match, printed
+    password = match.group(1)
+    assert bootstrap.read_text(encoding="utf-8").strip() == password
+    assert "ASTOCK_ACCESS_PASSWORD=\n" in env_file.read_text(encoding="utf-8")
+    auth = kwargs.get("auth")
+    assert callable(auth)
+    assert auth("owner", password) is True
+    assert auth("owner", "wrong password") is False
+    data = json.loads(status.read_text(encoding="utf-8"))
+    assert data["gate"] == "password"
+    # 密码明文被登记进统一脱敏表，异常/日志一旦打印会被抹掉
+    assert cfg.redact(f"登录失败: {password}") == "登录失败: ********"
+    assert password not in str(data)
+
+
+def access_app_kwargs_from_gradio(kwargs: dict[str, Any]) -> bool:
+    app_kwargs = kwargs.get("app_kwargs") or {}
+    middleware = app_kwargs.get("middleware") or []
+    return any(getattr(item, "cls", None).__name__ == "ClientAddressMiddleware" for item in middleware)
+
+
+def test_app_entrypoint_real_http_login_and_health(tmp_path: Path) -> None:
+    """用真实 CMD 入口（python app.py）启动，走真实 HTTP 登录与健康探针。"""
+
+    server_tmp = tmp_path / "tmp"
+    server_tmp.mkdir()
+    env_file = tmp_path / ".env"
+    template = (ROOT / ".env.example").read_text(encoding="utf-8")
+    env_file.write_text(template, encoding="utf-8")
+    bootstrap = tmp_path / "data/agent/access_bootstrap"
+    status_path = tmp_path / "status.json"
+    audit_path = tmp_path / "data/agent/access_log.jsonl"
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        requested_port = sock.getsockname()[1]
+
+    env = os.environ.copy()
+    for key in list(env):
+        if key.startswith("ASTOCK_ACCESS_") or key in {
+            "TUSHARE_TOKEN",
+            "TUSHARE_API_URL",
+            "DEEPSEEK_API_KEY",
+            "DEEPSEEK_BASE",
+            "AGENT_API_KEY",
+            "ASTOCK_ADVISOR_DEMO",
+        }:
+            env.pop(key, None)
+    env.update(
+        {
+            "PYTHONUTF8": "1",
+            "PYTHONUNBUFFERED": "1",
+            "TEMP": str(server_tmp),
+            "TMP": str(server_tmp),
+            "ASTOCK_ENV_FILE": str(env_file),
+            "ASTOCK_ACCESS_BOOTSTRAP_FILE": str(bootstrap),
+            "ASTOCK_STATUS_PATH": str(status_path),
+            "ASTOCK_ACCESS_SESSION_DIR": str(tmp_path / "data/agent/sessions"),
+            "ASTOCK_ACCESS_AUDIT_LOG": str(audit_path),
+            "ASTOCK_ACCESS_SECRET_PATH": str(tmp_path / "data/agent/access_secret"),
+            "ASTOCK_HOST": "127.0.0.1",
+            "ASTOCK_PORT": str(requested_port),
+            "ASTOCK_AUTO_RECOMMEND": "0",
+            "ASTOCK_CACHE_DIR": str(tmp_path / "cache"),
+            "NO_PROXY": "127.0.0.1,localhost,::1",
+            "no_proxy": "127.0.0.1,localhost,::1",
+            "GRADIO_ANALYTICS_ENABLED": "False",
+        }
+    )
+    process = subprocess.Popen(
+        [sys.executable, "-u", str(ROOT / "app.py")],
+        cwd=str(ROOT),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+    )
+    lines: list[str] = []
+    finished = threading.Event()
+
+    def _reader() -> None:
+        assert process.stdout is not None
+        for line in process.stdout:
+            lines.append(line.rstrip())
+        finished.set()
+
+    threading.Thread(target=_reader, daemon=True).start()
+    session = requests.Session()
+    session.trust_env = False
+    try:
+        deadline = time.monotonic() + 90
+        password = ""
+        while time.monotonic() < deadline:
+            match = re.search(r"密码\s+(\S+)", "\n".join(lines))
+            if match:
+                password = match.group(1)
+                break
+            if process.poll() is not None and finished.is_set():
+                pytest.fail("app.py 启动失败：\n" + "\n".join(lines[-80:]))
+            time.sleep(0.2)
+        assert password, "app.py 没有输出首次生成的访问密码：\n" + "\n".join(lines[-80:])
+
+        port = requested_port
+        base = ""
+        while time.monotonic() < deadline:
+            text = "\n".join(lines)
+            started = re.search(r"启动中：http://127\.0\.0\.1:(\d+)/", text)
+            if started:
+                port = int(started.group(1))
+                base = f"http://127.0.0.1:{port}"
+            if base:
+                try:
+                    response = session.get(base + "/", timeout=2)
+                    if response.status_code in {200, 401}:
+                        break
+                except requests.RequestException:
+                    pass
+            if process.poll() is not None and finished.is_set():
+                pytest.fail("app.py 提前退出：\n" + "\n".join(lines[-80:]))
+            time.sleep(0.25)
+        else:
+            pytest.fail("等待 app.py HTTP 服务超时：\n" + "\n".join(lines[-80:]))
+
+        assert bootstrap.read_text(encoding="utf-8").strip() == password
+        assert env_file.read_text(encoding="utf-8") == template
+        assert session.get(base + "/config", timeout=10).status_code == 401
+        bad = session.post(
+            base + "/login",
+            data={"username": "owner", "password": "wrong-password", "session_hash": "e2e"},
+            timeout=10,
+        )
+        assert bad.status_code == 400
+        good = session.post(
+            base + "/login",
+            data={"username": "owner", "password": password, "session_hash": "e2e"},
+            timeout=10,
+        )
+        assert good.status_code == 200
+        assert good.json().get("success") is True
+        assert session.get(base + "/config", timeout=10).status_code == 200
+        state = json.loads(status_path.read_text(encoding="utf-8"))
+        assert state["gate"] == "password"
+        assert state["port"] == port
+        assert state["state"] == "starting"
+        audit = audit_path.read_text(encoding="utf-8")
+        assert password not in audit
+        assert "login_success" in audit
+    finally:
+        session.close()
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=10)
+
+
+def test_page_callbacks_use_session_credentials_and_isolate_sessions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """无 env key 时，Today/Portfolio、命令面板、AI 对话都按当前页面 SID 取 BYOK。"""
+
+    app = pytest.importorskip("app")
+    for name in (
+        "TUSHARE_TOKEN",
+        "TUSHARE_API_URL",
+        "DEEPSEEK_API_KEY",
+        "DEEPSEEK_BASE",
+        "AGENT_API_KEY",
+        "ASTOCK_ADVISOR_DEMO",
+        "ASTOCK_ADVISOR_BOOK",
+        "ASTOCK_ADVISOR_IPS",
+        "ASTOCK_ADVISOR_POLICY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    cfg.clear_sessions()
+    cfg.forget_secrets()
+    cfg.register_session("sid-a", _creds(TOKEN_A, KEY_A))
+    cfg.register_session("sid-b", _creds(TOKEN_B, KEY_B))
+
+    # ---- Today / Portfolio：真实 build_today/build_portfolio_review，只替换账本取数
+    for name in ("ASTOCK_ADVISOR_BOOK", "ASTOCK_ADVISOR_IPS", "ASTOCK_ADVISOR_POLICY"):
+        monkeypatch.setenv(name, str(tmp_path / f"{name}.json"))
+    monkeypatch.setattr(app.SecuritiesBook, "load_json", lambda path: object())
+    monkeypatch.setattr(app.IpsBook, "load_json", lambda path: object())
+    monkeypatch.setattr(app.AllocationPolicy, "load_json", lambda path: object())
+    context = app.demo_advisor_context()
+    market = app.MarketData(
+        as_of=context.as_of,
+        source="tushare",
+        prices={},
+        benchmark=None,
+        profiles={},
+        notes=(),
+    )
+    seen_tokens: list[str] = []
+
+    def fake_context_from_tushare(book, ips, policy):
+        token = cfg.current_credentials().tushare_token
+        seen_tokens.append(token)
+        if not token:
+            raise RuntimeError("缺少 TUSHARE_TOKEN")
+        return context, market
+
+    monkeypatch.setattr(app, "_build_advisor_context_from_tushare", fake_context_from_tushare)
+    markdown_a = app._advisor_workspace_markdown("sid-a")
+    markdown_b = app._advisor_workspace_markdown("sid-b")
+    markdown_c = app._advisor_workspace_markdown("sid-unregistered")
+    assert "接入资产账本" not in markdown_a["today"]
+    assert seen_tokens == [TOKEN_A, TOKEN_B, ""]
+    assert "接入资产账本" not in markdown_b["today"]
+    assert "接入资产账本" in markdown_c["today"]
+
+    # ---- 命令面板：对象跳转走 single() 应使用页面 SID
+    seen_tokens.clear()
+    monkeypatch.setattr(app, "_SHELL", {"shell": SimpleNamespace(catalog=[])})
+    monkeypatch.setattr(app, "_RESEARCH_SINGLE", {"md": object(), "plot": object(), "pattern": object()})
+    monkeypatch.setattr(app, "resolve_object_target", lambda query, catalog: "600519.SH")
+    monkeypatch.setattr(
+        app,
+        "_single_impl",
+        lambda *args, **kwargs: (
+            seen_tokens.append(cfg.current_credentials().tushare_token) or "md",
+            "plot",
+            "pattern",
+        ),
+    )
+    assert app._open_command_object("贵州茅台", "light", "sid-a")[0] == "md"
+    assert app._open_command_object("贵州茅台", "light", "sid-b")[0] == "md"
+    assert seen_tokens == [TOKEN_A, TOKEN_B]
+
+    # ---- AI 对话页面上下文：同样按 SID 解析 DeepSeek/凭证环境
+    seen_keys: list[str] = []
+    monkeypatch.setattr(
+        app,
+        "_chat_page_context_impl",
+        lambda question, p_text="": seen_keys.append(
+            cfg.current_credentials().deepseek_api_key
+        )
+        or "ctx",
+    )
+    assert app._chat_page_context("问题", "", "sid-a") == "ctx"
+    assert app._chat_page_context("问题", "", "sid-b") == "ctx"
+    assert app._chat_page_context("问题", "", "sid-unregistered") == "ctx"
+    assert seen_keys == [KEY_A, KEY_B, ""]
+
+
+def test_agent_controller_rebuilds_model_when_session_key_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from astock.agent import chat as agent_chat
+    from astock.agent import gateway as agent_gateway
+
+    for name in ("DEEPSEEK_API_KEY", "AGENT_API_KEY", "TUSHARE_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    cfg.clear_sessions()
+    cfg.forget_secrets()
+    cfg.register_session("sid-a", _creds(TOKEN_A, KEY_A))
+    cfg.register_session("sid-b", _creds(TOKEN_B, KEY_B))
+    created: list[str] = []
+
+    def fake_create_agent_model(*, probe: bool = True, **kwargs: Any):
+        assert probe is False
+        key = cfg.current_credentials().deepseek_api_key
+        created.append(key)
+        return SimpleNamespace(provider="deepseek", model="fake-model")
+
+    monkeypatch.setattr(agent_gateway, "create_agent_model", fake_create_agent_model)
+    controller = agent_chat.AgentChatController(
+        context_provider=lambda question: "",
+        db_path=tmp_path / "agent.sqlite",
+    )
+    with cfg.use_session("sid-a"):
+        banner = controller.model_banner()
+        model_a = controller._model
+    assert "fake-model" in banner and KEY_A not in banner
+    with cfg.use_session("sid-b"):
+        controller.model_banner()
+        model_b = controller._model
+    with cfg.use_session("sid-a"):
+        controller.model_banner()
+        model_a_again = controller._model
+    assert model_a is not model_b
+    assert model_a_again is not model_b and model_a_again is not model_a
+    cfg.drop_session("sid-b")
+    with cfg.use_session("sid-b"):
+        controller.model_banner()
+    assert created == [KEY_A, KEY_B, KEY_A, ""]

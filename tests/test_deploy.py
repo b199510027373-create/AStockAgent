@@ -51,13 +51,16 @@ def test_ensure_access_password_generates_and_persists(tmp_path):
     assert result.source == "generated"
     assert result.password and len(result.password) >= 20
     assert result.needs_login is True
-    text = env_file.read_text(encoding="utf-8")
-    assert "ASTOCK_ACCESS_PASSWORD=" + result.password in text
-    assert "# 单用户私密版访问门" in text
+    bootstrap = tmp_path / "data/agent/access_bootstrap"
+    assert result.location == str(bootstrap)
+    assert bootstrap.read_text(encoding="utf-8").strip() == result.password
+    assert not env_file.exists()
+    if os.name != "nt":
+        assert (bootstrap.stat().st_mode & 0o777) == 0o600
 
     second = deploy.ensure_access_password(env_file, env={})
     assert second.generated is False
-    assert second.source == "env-file"
+    assert second.source == "bootstrap-file"
     assert second.password == result.password
 
 
@@ -150,13 +153,68 @@ def test_cli_without_command_errors():
     assert excinfo.value.code == 2
 
 
-def test_ensure_access_password_appends_to_existing_file(tmp_path):
+def test_bootstrap_file_survives_container_rebuild(tmp_path):
+    """模拟镜像重建：.env 仍是空模板，只有数据卷里的 bootstrap 文件保留。"""
+
+    env_file = tmp_path / ".env"
+    env_file.write_text("ASTOCK_ACCESS_PASSWORD=\n", encoding="utf-8")
+    first = deploy.ensure_access_password(env_file, env={})
+    assert first.generated is True
+    # 重建 = 新的空环境 + 同一个数据目录；密码必须能恢复而不是悄悄换密
+    rebuilt = deploy.ensure_access_password(env_file, env={})
+    assert rebuilt.generated is False
+    assert rebuilt.source == "bootstrap-file"
+    assert rebuilt.password == first.password
+    assert env_file.read_text(encoding="utf-8") == "ASTOCK_ACCESS_PASSWORD=\n"
+
+
+def test_bootstrap_path_can_be_overridden(tmp_path, monkeypatch):
+    target = tmp_path / "custom" / "access_bootstrap"
+    monkeypatch.setenv("ASTOCK_ACCESS_BOOTSTRAP_FILE", str(target))
+    result = deploy.ensure_access_password(tmp_path / ".env", env={})
+    assert result.generated is True
+    assert target.read_text(encoding="utf-8").strip() == result.password
+    assert not (tmp_path / "data/agent/access_bootstrap").exists()
+
+
+def test_ensure_access_password_leaves_existing_env_untouched(tmp_path):
     env_file = tmp_path / ".env"
     env_file.write_text("TUSHARE_TOKEN=abc", encoding="utf-8")
     result = deploy.ensure_access_password(env_file, env={})
     text = env_file.read_text(encoding="utf-8")
-    assert text.startswith("TUSHARE_TOKEN=abc")
-    assert text.endswith("\n")
-    assert result.password in text
+    assert text == "TUSHARE_TOKEN=abc"
+    assert result.password not in text
+    bootstrap = tmp_path / "data/agent/access_bootstrap"
+    assert bootstrap.read_text(encoding="utf-8").strip() == result.password
     if os.name != "nt":
-        assert (env_file.stat().st_mode & 0o777) == 0o600
+        assert (bootstrap.stat().st_mode & 0o777) == 0o600
+
+
+def test_generated_password_is_registered_for_log_redaction(tmp_path):
+    from astock import config
+
+    config.forget_secrets()
+    try:
+        env_file = tmp_path / ".env"
+        env_file.write_text("ASTOCK_ACCESS_PASSWORD=\n", encoding="utf-8")
+        result = deploy.ensure_access_password(env_file, env={})
+        assert result.password
+        assert result.password not in config.redact(f"启动失败: {result.password}")
+        assert "********" in config.redact(f"启动失败: {result.password}")
+        # 生成后重启（从 bootstrap 文件恢复）也要能脱敏
+        config.forget_secrets()
+        restored = deploy.ensure_access_password(env_file, env={})
+        assert restored.password == result.password
+        assert result.password not in config.redact(f"恢复: {restored.password}")
+    finally:
+        config.forget_secrets()
+
+
+def test_bootstrap_file_is_created_under_persistent_data_dir_for_compose(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text("ASTOCK_ACCESS_PASSWORD=\n", encoding="utf-8")
+    result = deploy.ensure_access_password(env_file, env={})
+    bootstrap = tmp_path / "data/agent/access_bootstrap"
+    assert result.location == str(bootstrap)
+    assert bootstrap.parent.name == "agent" and bootstrap.parent.parent.name == "data"
+    assert bootstrap.read_text(encoding="utf-8").strip() == result.password

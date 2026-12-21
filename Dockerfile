@@ -4,7 +4,9 @@
 #
 #   docker build -t astock-single .
 #   docker run --rm -p 127.0.0.1:7861:7861 --env-file .env \
-#       -v "$PWD/data:/app/data" -v "$PWD/cache:/app/cache" astock-single
+#       -v astock_data:/app/data -v astock_cache:/app/cache astock-single
+#   （用命名卷，容器 UID 10001 对 /app/data、/app/cache 有写权限；如果改用宿主
+#    bind mount，必须先 chown 10001:10001 宿主目录。）
 #
 # 生产请用 deploy/docker-compose.yml（app + Caddy）。
 FROM python:3.13-slim
@@ -32,7 +34,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 # .dockerignore 必须排除 .env / data / cache：真实 key 与持仓不进镜像
 COPY . .
 
-# 非 root 运行；data/ 与 cache/ 由 compose 挂成数据盘
+# 非 root 运行；data/ 与 cache/ 在镜像里先归 uid 10001 所有，compose 的命名卷会
+# 继承这一属主；首次启动的访问密码与 v2 快照都写进 /app/data。
 RUN useradd --create-home --uid 10001 astock \
  && mkdir -p /app/cache /app/data \
  && chown -R astock:astock /app

@@ -1024,6 +1024,7 @@ class AdvisorShell:
     decision_brief: Any = None
     decision_status: Any = None
     memory_output: Any = None
+    workspace_markdown: dict[str, Any] | None = None
 
 
 _TREE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -1150,6 +1151,7 @@ def build_advisor_shell(
 
             with gr.Column(scale=8, elem_classes=["ad-canvas"]):
                 columns: dict[str, Any] = {}
+                markdown_components: dict[str, Any] = {}
                 research_banner: Any = None
                 decision_brief_box: Any = None
                 decision_confirmed_by: Any = None
@@ -1230,7 +1232,7 @@ def build_advisor_shell(
                                 f'<div class="ad-plate-no">{_e(workspace_plate(workspace.id))}'
                                 f" · {_e(workspace.title)}</div>"
                             )
-                            gr.Markdown(
+                            markdown_components[workspace.id] = gr.Markdown(
                                 markdown,
                                 elem_classes=["ad-workspace-md"],
                                 elem_id=f"ad-workspace-md-{workspace.id}",
@@ -1384,6 +1386,7 @@ def build_advisor_shell(
         decision_brief=decision_brief_box,
         decision_status=decision_status,
         memory_output=memory_output,
+        workspace_markdown=markdown_components,
     )
 
 
