@@ -1317,7 +1317,10 @@ class UiBuilderTests(unittest.TestCase):
             db = Path(tmp) / "ui.db"
             with gr.Blocks():
                 components = build_agent_chat_tab(db_path=db)
-        self.assertEqual(components["controller"].db_path, db)
+        # ADR-0021 会话隔离后 controller 按会话懒创建，不再在构建期存在；
+        # db_path 必须透传到每个会话控制器。
+        self.assertIsNone(components["controller"])
+        self.assertEqual(components["sessions"].get("tab-a").db_path, db)
 
     def test_table_chart_figure_and_exports_reach_ui(self) -> None:
         """table_chart 的 figure/spec 必须显示，HTML/PNG 必须出现在下载区。"""

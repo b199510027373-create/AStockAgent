@@ -230,9 +230,10 @@ def test_theme_probe_wired_into_chart_callbacks(app_module):
     from astock.advisor.shell import advisor_js
 
     assert 'elem_id="ad-theme-probe"' in APP_SOURCE
-    assert "def single(ts_code, view_mode=\"basic\", theme=\"light\")" in APP_SOURCE
-    assert "[c, view_mode, theme_probe]" in APP_SOURCE
-    assert "[portfolio_in, theme_probe]" in APP_SOURCE
+    # 第 4 个参数 session_id 用于会话级凭证（ADR-0021），不影响主题探针接线
+    assert 'def single(ts_code, view_mode="basic", theme="light", session_id="")' in APP_SOURCE
+    assert "[c, view_mode, theme_probe, session_state]" in APP_SOURCE
+    assert "[portfolio_in, theme_probe, session_state]" in APP_SOURCE
     assert 'elem_classes=["ad-chart", "ad-chart-single"]' in APP_SOURCE
     assert 'elem_classes=["ad-chart", "ad-chart-stats"]' in APP_SOURCE
     js = advisor_js()

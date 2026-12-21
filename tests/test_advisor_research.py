@@ -129,7 +129,10 @@ def test_research_builder_mounts_all_13_capabilities() -> None:
     for capability in CAPABILITIES:
         builder_name = capability.entry.rsplit(":", 1)[1]
         assert capability.legacy_label in labels or builder_name in calls, capability.key
-    assert len(labels) == 6  # 单股/组合/简报/选股/自选/AI对话以内联 Tab 承载
+    # 单股/组合/简报/选股/自选/AI对话以内联 Tab 承载；第 7 个是单用户私密版的
+    # 「设置（BYOK）」（ADR-0021），它不承载分析能力，只放会话级凭证。
+    assert len(labels) == 7
+    assert "⚙ 设置" in labels
     assert {
         "build_agent_chat_tab",
         "build_multiperiod_tab",

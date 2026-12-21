@@ -1,4 +1,4 @@
-import sys, os, time, json, copy, datetime, requests
+import sys, os, time, json, copy, datetime, secrets, requests
 from dataclasses import replace
 os.environ.setdefault("NO_PROXY", "127.0.0.1,localhost,::1")
 os.environ.setdefault("no_proxy", "127.0.0.1,localhost,::1")
@@ -13,7 +13,11 @@ import plotly.express as px
 from plotly.subplots import make_subplots
 
 from astock.contracts import action_short
+from astock.access import AccessConfigError, AccessGate
+from astock import deploy as astock_deploy
+from astock import config as astock_config
 from astock.data import load_daily as _load_daily
+from astock.data import probe_tushare
 from astock.indicators import add_all as _add_indicators
 from astock.ui import build_multiperiod_tab
 from astock.backtest_ui import build_backtest_tab
@@ -25,6 +29,7 @@ from astock.strategy_ui import build_strategy_lab_tab
 from astock.scheduler import start_background as start_recommend_scheduler
 from astock.events import build_ai_context
 from astock.llm import chat as llm_chat
+from astock.llm import probe as probe_deepseek
 from astock.agent_chat_ui import agent_export_allowed_paths, build_agent_chat_tab
 from astock.agent.store import DEFAULT_DB_PATH as AGENT_DB_PATH
 from astock.advisor import (
@@ -59,9 +64,11 @@ from astock.advisor.research import (
 from astock.advisor.today import build_today
 
 # >>>>>>>>>>>> 配置区 <<<<<<<<<<<<<
-TUSHARE_TOKEN = os.getenv("TUSHARE_TOKEN", "")
-DEEPSEEK_KEY  = os.getenv("DEEPSEEK_API_KEY", "")
-DEEPSEEK_BASE = os.getenv("DEEPSEEK_BASE", "https://api.deepseek.com")
+# 凭证不再在这里读全局量：真实来源是 astock.config（服务端 .env / 会话级 BYOK）。
+# 这两个名字只为兼容遗留调用方保留，值取自配置层的启动快照。
+TUSHARE_TOKEN = astock_config.TUSHARE_TOKEN
+DEEPSEEK_KEY  = astock_config.DEEPSEEK_API_KEY
+DEEPSEEK_BASE = astock_config.DEEPSEEK_BASE
 # >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 
 # ====== 初始化 ======
@@ -164,7 +171,18 @@ def _citation_block(citations):
     return "\n".join(lines)
 
 # ====== 5. 单股体检（补齐K线图表）=====
-def single(ts_code, view_mode="basic", theme="light"):
+def single(ts_code, view_mode="basic", theme="light", session_id=""):
+    """BYOK 入口：调用方把浏览器会话 id 传进来，数据与 LLM 都走该会话的凭证。
+
+    会话没登记凭证时 ``use_session`` 沿用服务端 ``.env``——这是单用户部署的
+    默认行为，也保证了会话 A 的 key 绝不会被会话 B 的请求拿去用。
+    """
+
+    with astock_config.use_session(session_id or None):
+        return _single_impl(ts_code, view_mode, theme)
+
+
+def _single_impl(ts_code, view_mode="basic", theme="light"):
     df = get_df(ts_code)
     if df.empty: return "❌ 无数据", _blank_figure("无数据", theme), "无形态"
     df = ind(df)
@@ -327,7 +345,14 @@ def _plot_full(df, code, theme="light"):
     return fig
 
 # ====== 6. 组合体检 ======
-def portfolio(text):
+def portfolio(text, session_id=""):
+    """BYOK 入口：见 ``single`` 的说明。"""
+
+    with astock_config.use_session(session_id or None):
+        return _portfolio_impl(text)
+
+
+def _portfolio_impl(text):
     if not text or text.strip() == "": return "⚠️ 请先输入持仓组合（代码:权重）", {}, None
     d = {}
     for x in [s.strip() for s in text.split(",") if s.strip()]:
@@ -373,7 +398,14 @@ def p_charts(rets, theme="light"):
     return f1,f2,f3
 
 # ====== 7. 每日简报 ======
-def daily_report():
+def daily_report(session_id=""):
+    """BYOK 入口：见 ``single`` 的说明。"""
+
+    with astock_config.use_session(session_id or None):
+        return _daily_report_impl()
+
+
+def _daily_report_impl():
     try: stocks = pd.read_csv(STOCK_CSV)["ts_code"].tolist()
     except: stocks = []
     if not stocks: return "⚠️ 自选股池为空，请先添加股票。"
@@ -394,7 +426,21 @@ def load_stocks():
 def save_stocks(lst): pd.DataFrame({"ts_code":lst}).to_csv(STOCK_CSV,index=False)
 
 def strategy(ma_en, ema_en, rsi_en, macd_en, bb_en, kdj_en, obv_en, cci_en, atr_en, vr_en, psy_en,
-             ma_th, ema_th, rsi_low, rsi_high, macd_cond, bb_w, kdj_th, obv_cond, cci_low, cci_high, atr_th, vr_low, vr_high, psy_low, psy_high):
+             ma_th, ema_th, rsi_low, rsi_high, macd_cond, bb_w, kdj_th, obv_cond, cci_low, cci_high,
+             atr_th, vr_low, vr_high, psy_low, psy_high, session_id=""):
+    """BYOK 入口：见 ``single`` 的说明。"""
+
+    args = (
+        ma_en, ema_en, rsi_en, macd_en, bb_en, kdj_en, obv_en, cci_en, atr_en, vr_en, psy_en,
+        ma_th, ema_th, rsi_low, rsi_high, macd_cond, bb_w, kdj_th, obv_cond, cci_low, cci_high,
+        atr_th, vr_low, vr_high, psy_low, psy_high,
+    )
+    with astock_config.use_session(session_id or None):
+        return _strategy_impl(*args)
+
+
+def _strategy_impl(ma_en, ema_en, rsi_en, macd_en, bb_en, kdj_en, obv_en, cci_en, atr_en, vr_en, psy_en,
+                   ma_th, ema_th, rsi_low, rsi_high, macd_cond, bb_w, kdj_th, obv_cond, cci_low, cci_high, atr_th, vr_low, vr_high, psy_low, psy_high):
     res = []
     for c in load_stocks():
         df = get_df(c); df = ind(df)
@@ -470,11 +516,16 @@ def _latest_recommendation_context():
         return ""
 
 
-def _chat_page_context(question, p_text=""):
+def _chat_page_context(question, p_text="", session_id=""):
     """AI 对话 Tab 的页面上下文（自选/持仓/最新推荐/新闻检索）。
 
     作为「不可信数据」拼进问题，由 Agent 运行时自行决定是否用文件/行情工具复核。
     """
+    with astock_config.use_session(session_id or None):
+        return _chat_page_context_impl(question, p_text)
+
+
+def _chat_page_context_impl(question, p_text=""):
     parts = [
         f"时间:{datetime.datetime.now():%Y-%m-%d %H:%M}",
         f"自选:{load_stocks()}",
@@ -516,6 +567,122 @@ def _build_research_landing() -> str:
     return landing
 
 
+# ====== 10. 设置页（BYOK + 密码门）：凭证只进本会话，界面只显示掩码 ======
+_SETTINGS: dict[str, object] = {"session": None}
+
+
+def _issue_session_id() -> str:
+    """给每个浏览器会话发一个不可猜的 id，作为服务端凭证登记表的键。"""
+
+    return secrets.token_urlsafe(18)
+
+
+def _settings_markdown(session_id: str) -> str:
+    view = astock_config.settings_view(session_id)
+    masked = view["masked"]
+    source = "本会话（BYOK）" if view["session_active"] else "服务端 .env"
+    lines = [f"**当前凭证来源**：{source}", ""]
+    if view["demo"]:
+        lines += ["> 🎭 演示模式：连末四位都不显示，截图/投屏安全。", ""]
+    lines += [
+        f"- Tushare Token：`{masked['tushare_token'] or '未配置'}`",
+        f"- Tushare API：`{masked['tushare_api_url']}`",
+        f"- DeepSeek Key：`{masked['deepseek_api_key'] or '未配置'}`",
+        f"- DeepSeek Base：`{masked['deepseek_base']}`",
+    ]
+    if view["missing"]:
+        pretty = {"tushare_token": "Tushare Token", "deepseek_api_key": "DeepSeek Key"}
+        lines.append("- ⚠️ 缺少：" + "、".join(pretty.get(name, name) for name in view["missing"]))
+    lines += [
+        "",
+        f"凭证指纹（日志比对用，不含明文）：`{view['fingerprint'][:12]}`",
+        "",
+        "> 会话凭证只存在服务器进程内存里，重启或「清除本会话凭证」即失效；"
+        "服务端 .env 里的 key 不会下发到页面。",
+    ]
+    return "\n".join(lines)
+
+
+def _save_session_credentials(session_id, ts_token, ts_url, ds_key, ds_base):
+    """保存 BYOK 凭证到本会话；留空的字段表示“不修改”。"""
+
+    sid = (session_id or "").strip() or _issue_session_id()
+    if astock_config.demo_mode():
+        return (
+            _settings_markdown(sid) + "\n\n> ❌ 演示模式不允许写入真实 key。",
+            sid,
+            gr.update(),
+            gr.update(),
+        )
+    base = astock_config.session_credentials(sid) or astock_config.env_credentials()
+    creds = base.with_updates(
+        tushare_token=(ts_token or "").strip() or None,
+        tushare_api_url=(ts_url or "").strip() or None,
+        deepseek_api_key=(ds_key or "").strip() or None,
+        deepseek_base=(ds_base or "").strip() or None,
+    ).remember()
+    if not (creds.has_tushare or creds.has_deepseek):
+        return (
+            _settings_markdown(sid) + "\n\n> ❌ 两项都是空的，没有可保存的凭证。",
+            sid,
+            gr.update(),
+            gr.update(),
+        )
+    astock_config.register_session(sid, creds)
+    # 保存后清空密码框：密钥不留在浏览器 DOM 里，配合只显示掩码的提示区。
+    return (
+        _settings_markdown(sid) + "\n\n✅ 已保存到本会话（只对当前浏览器标签页生效）。",
+        sid,
+        gr.update(value=""),
+        gr.update(value=""),
+    )
+
+
+def _probe_message(result: dict, label: str) -> str:
+    ok = bool(result.get("ok"))
+    text = result.get("message") or ("连接成功" if ok else "连接失败")
+    return f"{'✅' if ok else '❌'} {label}：{astock_config.redact(text)}"
+
+
+def _test_tushare(session_id, ts_token, ts_url):
+    sid = (session_id or "").strip()
+    base = astock_config.session_credentials(sid) or astock_config.env_credentials()
+    creds = base.with_updates(
+        tushare_token=(ts_token or "").strip() or None,
+        tushare_api_url=(ts_url or "").strip() or None,
+    ).remember()
+    try:
+        result = probe_tushare(creds)
+    except Exception as exc:  # noqa: BLE001 - 连接失败必须回显成文本而不是把页面打崩
+        result = {"ok": False, "message": str(exc)}
+    return _probe_message(result, "Tushare")
+
+
+def _test_deepseek(session_id, ds_key, ds_base):
+    sid = (session_id or "").strip()
+    base = astock_config.session_credentials(sid) or astock_config.env_credentials()
+    creds = base.with_updates(
+        deepseek_api_key=(ds_key or "").strip() or None,
+        deepseek_base=(ds_base or "").strip() or None,
+    ).remember()
+    try:
+        result = probe_deepseek(creds)
+    except Exception as exc:  # noqa: BLE001
+        result = {"ok": False, "message": str(exc)}
+    return _probe_message(result, "DeepSeek")
+
+
+def _clear_session_credentials(session_id):
+    sid = (session_id or "").strip()
+    removed = astock_config.drop_session(sid)
+    note = (
+        "🧹 已清除本会话凭证，回退到服务端 .env。"
+        if removed
+        else "（本会话没有独立凭证，仍在用服务端 .env。）"
+    )
+    return _settings_markdown(sid) + "\n\n" + note
+
+
 def build_research_tabs():
     """旧 13 Tab 全部保留，作为「研究」工作区的唯一内容来源。
 
@@ -530,8 +697,11 @@ def build_research_tabs():
     # 登记给外壳：命令面板「跳转对象」也走 single()，必须复用同一主题探针
     # （评审 iss-mxgbdz92）。
     _RESEARCH_SINGLE["theme_probe"] = theme_probe
+    # 本浏览器会话的 id（页面加载时由 app.load 下发）：BYOK 凭证按它登记，
+    # 所以 A 的 key 不会被 B 的请求拿去用（ADR-0021）。
+    session_state = gr.State("")
+    _SETTINGS["session"] = session_state
     gr.HTML(_build_research_landing(), elem_id="research-landing")
-    gr.HTML(render_research_shelf_html(), elem_id="research-shelf")
     with gr.Tabs():
         # — 单股
         with gr.Tab("🔍 单股"):
@@ -546,8 +716,8 @@ def build_research_tabs():
             p = gr.Plot(elem_classes=["ad-chart", "ad-chart-single"])
             pat = gr.Markdown(label="📊 图形策略识别")
             b.click(
-                lambda c, m, t: single(c, "basic" if m == "基础视图" else "full", t),
-                [c, view_mode, theme_probe],
+                lambda c, m, t, sid: single(c, "basic" if m == "基础视图" else "full", t, sid),
+                [c, view_mode, theme_probe, session_state],
                 [t, p, pat],
             )
             _RESEARCH_SINGLE.update({"code": c, "view_mode": view_mode, "md": t, "plot": p, "pattern": pat})
@@ -561,14 +731,18 @@ def build_research_tabs():
             g1 = gr.Plot(elem_classes=["ad-chart", "ad-chart-stats"])
             g2 = gr.Plot(elem_classes=["ad-chart", "ad-chart-stats"])
             g3 = gr.Plot(elem_classes=["ad-chart", "ad-chart-stats"])
-            b1.click(lambda x: portfolio(x)[0], portfolio_in, o)
-            b2.click(lambda x, t: p_charts(portfolio(x)[1], t), [portfolio_in, theme_probe], [g1, g2, g3])
+            b1.click(lambda x, sid: portfolio(x, sid)[0], [portfolio_in, session_state], o)
+            b2.click(
+                lambda x, t, sid: p_charts(portfolio(x, sid)[1], t),
+                [portfolio_in, theme_probe, session_state],
+                [g1, g2, g3],
+            )
 
         # — 简报
         with gr.Tab("📰 简报"):
             b = gr.Button("生成简报", variant="primary")
             o = gr.Markdown()
-            b.click(daily_report, None, o)
+            b.click(daily_report, session_state, o)
 
         # — 选股（全指标）
         with gr.Tab("🎯 选股"):
@@ -618,10 +792,11 @@ def build_research_tabs():
             out = gr.Markdown()
             dl = gr.File(label="📥 下载CSV", visible=True)
             
-            bb.click(lambda a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x,y,z: 
-                     strategy(a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x,y,z),
+            bb.click(lambda a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x,y,z,sid: 
+                     strategy(a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x,y,z,sid),
                      [ma_cb, ema_cb, rsi_cb, macd_cb, bb_cb, kdj_cb, obv_cb, cci_cb, atr_cb, vr_cb, psy_cb,
-                      ma_th, ema_th, rsi_low, rsi_high, macd_cond, bb_w, kdj_th, obv_cond, cci_low, cci_high, atr_th, vr_low, vr_high, psy_low, psy_high],
+                      ma_th, ema_th, rsi_low, rsi_high, macd_cond, bb_w, kdj_th, obv_cond, cci_low, cci_high,
+                      atr_th, vr_low, vr_high, psy_low, psy_high, session_state],
                      [out, dl])
 
         # — 自选股
@@ -645,6 +820,46 @@ def build_research_tabs():
                 db_path=AGENT_DB_PATH,
             )
 
+        # — 设置（BYOK）：凭证只进本会话，界面只显示掩码
+        with gr.Tab("⚙ 设置"):
+            gr.Markdown(
+                "### 我的 API 凭证（BYOK）\n"
+                "填自己的 Tushare / DeepSeek key，只保存在**当前会话**的服务器内存里；"
+                "页面与日志只显示末四位，留空表示「不修改」。"
+            )
+            settings_md = gr.Markdown(_settings_markdown(""))
+            with gr.Row():
+                ts_token_in = gr.Textbox(
+                    label="Tushare Token", type="password",
+                    placeholder="粘贴新的 token（留空＝不修改）",
+                )
+                ts_url_in = gr.Textbox(
+                    label="Tushare API 地址", placeholder="留空＝默认 https://api.tushare.pro",
+                )
+            with gr.Row():
+                ds_key_in = gr.Textbox(
+                    label="DeepSeek API Key", type="password",
+                    placeholder="粘贴新的 key（留空＝不修改）",
+                )
+                ds_base_in = gr.Textbox(
+                    label="DeepSeek Base URL", placeholder="留空＝默认 https://api.deepseek.com",
+                )
+            with gr.Row():
+                save_btn = gr.Button("保存到本会话", variant="primary", elem_id="ad-save-credentials")
+                ts_test_btn = gr.Button("测试 Tushare 连接", elem_id="ad-test-tushare")
+                ds_test_btn = gr.Button("测试 DeepSeek 连接", elem_id="ad-test-deepseek")
+                clear_btn = gr.Button("清除本会话凭证", elem_id="ad-clear-credentials")
+            test_out = gr.Markdown()
+            save_btn.click(
+                _save_session_credentials,
+                [session_state, ts_token_in, ts_url_in, ds_key_in, ds_base_in],
+                [settings_md, session_state, ts_token_in, ds_key_in],
+            )
+            ts_test_btn.click(_test_tushare, [session_state, ts_token_in, ts_url_in], test_out)
+            ds_test_btn.click(_test_deepseek, [session_state, ds_key_in, ds_base_in], test_out)
+            clear_btn.click(_clear_session_credentials, session_state, settings_md)
+
+    with gr.Tabs():
         # — 多周期（新）
         build_multiperiod_tab()
         # — 每日推荐（新）
@@ -657,6 +872,7 @@ def build_research_tabs():
         build_factor_tab()
         # — 策略实验室（新）
         build_strategy_lab_tab()
+    with gr.Tabs():
         # — 回测（新）
         build_backtest_tab()
 
@@ -904,24 +1120,83 @@ with gr.Blocks(title="AStockAgent 私人证券研究台") as app:
         )
     # Context Bar 的时点随页面加载刷新
     app.load(_refresh_context_bar, None, shell.context_html)
+    # 页面加载/刷新时发一个会话 id：BYOK 凭证只按它登记（A 的 key 不会给 B 用）
+    if _SETTINGS.get("session") is not None:
+        app.load(_issue_session_id, None, _SETTINGS["session"])
+
+# 研究台的多周期/推荐跟踪/回测都是长任务；默认并发为 1 时一个任务会把整页
+# 按钮挂成 pending，用户连续点几个页签就像“死了”。这里给队列足够并发，
+# 让导航/短任务不被长任务堵死。
+app.queue(default_concurrency_limit=8, max_size=64)
 
 # ====== 12. 启动 ======
+def _console(message: str) -> None:
+    """控制台输出：Windows 的 GBK 终端编码不了 emoji，降级成纯 ASCII 而不是崩掉启动。"""
+    try:
+        print(message)
+    except UnicodeEncodeError:
+        print(message.encode("ascii", "ignore").decode("ascii"))
+
+
 if __name__ == "__main__":
     # 收盘后自动跑每日推荐（默认 16:00，交易日；ASTOCK_AUTO_RECOMMEND=0 可关闭）
     start_recommend_scheduler()
-    port = 7861
-    for candidate in range(port, port + 10):
-        try:
-            app.launch(
-                server_port=candidate,
-                share=False,
-                theme=advisor_theme(),
-                css=advisor_css(),
-                head=advisor_js(),
-                allowed_paths=agent_export_allowed_paths(),
-            )
-            break
-        except OSError:
-            print(f"端口{candidate}被占，试{candidate + 1}")
+
+    host = os.getenv("ASTOCK_HOST", "0.0.0.0").strip() or "0.0.0.0"
+
+    # 单用户密码门（ADR-0021 / astock.access）：有钥匙才允许对外监听，没有注册入口。
+    # 首次启动完全没配密码时，astock.deploy 生成一把强密码写进 .env，并且只打印一次。
+    try:
+        bootstrap = astock_deploy.ensure_access_password()
+        if bootstrap.generated:
+            os.environ.setdefault("ASTOCK_ACCESS_PASSWORD", bootstrap.password)
+        gate = AccessGate.from_env()
+        gate_on = gate.ensure_startable()
+    except (AccessConfigError, OSError) as exc:
+        _console(f"❌ 访问门启动失败：{exc}")
+        raise SystemExit(2) from exc
+    if bootstrap.generated:
+        _console("🔑 首次启动已生成访问密码（只显示这一次，请立刻抄进密码管理器）：")
+        _console(f"    用户名 {gate.settings.username}   密码 {bootstrap.password}")
+    elif gate_on:
+        _console(
+            f"🔒 已启用密码门：用户 {gate.settings.username}（无公开注册；"
+            f"连续失败 {gate.settings.max_failures} 次锁定 {gate.settings.lockout_seconds} 秒）"
+        )
     else:
-        print("❌ 无可用端口")
+        _console("⚠️  未启用密码门（ASTOCK_ACCESS_ALLOW_INSECURE=1）：不要把端口暴露到公网")
+
+    try:
+        port = astock_deploy.pick_port(host, int(os.getenv("ASTOCK_PORT", "7861")))
+    except (RuntimeError, ValueError) as exc:
+        _console(f"❌ {exc}")
+        raise SystemExit(2) from exc
+
+    url = f"http://{host}:{port}/"
+    try:
+        astock_deploy.write_status(
+            None,
+            {
+                "host": host,
+                "port": port,
+                "pid": os.getpid(),
+                "url": url,
+                "gate": "password" if gate_on else "insecure",
+                "state": "starting",
+            },
+        )
+    except OSError as exc:  # 状态文件写不了不该阻止启动，健康检查会报这一点
+        _console(f"⚠️  无法写运行状态文件：{exc}")
+    _console(f"✅ 启动中：{url}")
+
+    app.launch(
+        server_name=host,
+        server_port=port,
+        share=False,
+        # callable 形式：Gradio 每次登录都调 AccessGate.authenticate（限速 + 审计）
+        auth=gate.authenticate if gate_on else None,
+        theme=advisor_theme(),
+        css=advisor_css(),
+        head=advisor_js(),
+        allowed_paths=agent_export_allowed_paths(),
+    )

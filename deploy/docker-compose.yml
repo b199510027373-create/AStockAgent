@@ -1,0 +1,59 @@
+# 单用户私密版：app + Caddy 一键起（ADR-0021）
+#
+#   cp .env.example .env        # 填 ASTOCK_PASSWORD / TUSHARE_TOKEN / DEEPSEEK_API_KEY
+#   docker compose -f deploy/docker-compose.yml up -d --build
+#
+# 数据盘：../data 与 ../cache 挂进容器，重建/升级容器不丢 v2 快照、agent 审计库与行情缓存。
+# 公开入口只有 Caddy（80/443）；app 的 7861 只绑 127.0.0.1，避免绕过 HTTPS。
+name: astock-single
+
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: astock-single:local
+    restart: unless-stopped
+    # 密钥/密码只从 .env 注入，不写进镜像也不写进 compose 文件
+    env_file:
+      - ../.env
+    environment:
+      ASTOCK_HOST: 0.0.0.0
+      GRADIO_ANALYTICS_ENABLED: "false"
+      TZ: Asia/Shanghai
+    ports:
+      # 纯 IP 降级模式改成 "7861:7861" 并停掉 caddy（见文档 §4.3）
+      - "127.0.0.1:7861:7861"
+    volumes:
+      - ../data:/app/data
+      - ../cache:/app/cache
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:7861/ | grep -Eq '^(200|401)$' || exit 1
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 180s
+
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    env_file:
+      - ../.env
+    ports:
+      - "80:80"
+      - "443:443"
+      # HTTP/3
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:
