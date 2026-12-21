@@ -143,7 +143,7 @@ def ensure_access_password(
             )
     password = secrets.token_urlsafe(18)
     _append_env(target, "ASTOCK_ACCESS_PASSWORD", password)
-    return BootstrapResult(password=password, generated=True, source="generated")
+    return BootstrapResult(password, True, "generated")
 
 
 def hash_password_for_cli(password: str) -> str:

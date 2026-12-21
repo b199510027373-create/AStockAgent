@@ -27,8 +27,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 TOKEN_A = "tsk-session-a-0123456789abcdef"
 TOKEN_B = "tsk-session-b-fedcba9876543210"
-KEY_A = "sk-session-a-0123456789abcdef"
-KEY_B = "sk-session-b-fedcba9876543210"
+KEY_A = "txk-session-a-0123456789abcdef"
+KEY_B = "txk-session-b-fedcba9876543210"
 
 
 @pytest.fixture(autouse=True)
