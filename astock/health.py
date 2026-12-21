@@ -220,10 +220,11 @@ def _pid_alive(pid: Any) -> bool:
     if value <= 0:
         return False
     if os.name == "nt":
-        process = ctypes.windll.kernel32.OpenProcess(0x1000, False, value)
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        process = kernel32.OpenProcess(0x1000, False, value)
         if not process:
             return False
-        ctypes.windll.kernel32.CloseHandle(process)
+        kernel32.CloseHandle(process)
         return True
     try:
         os.kill(value, 0)
