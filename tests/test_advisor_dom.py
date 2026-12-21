@@ -164,7 +164,8 @@ def advisor_page() -> AdvisorPage:
     original_single = app_module.single
     # 真实取数/模型调用不属于本用例的关注点；返回确定性假值，让回调链路快速落地。
     # 图表返回真实 go.Figure，主题切换后的 .ad-chart-stale 提示才有图可挂。
-    def fake_single(code, mode="basic", theme="light"):
+    # 第 4 个参数是会话 id（单用户私密版的凭证隔离），DOM 用例不关心它
+    def fake_single(code, mode="basic", theme="light", _session_id=""):
         return f"**{code}** 的确定性假数据", app_module._blank_figure("测试图", theme), "假形态"
 
     app_module.single = fake_single

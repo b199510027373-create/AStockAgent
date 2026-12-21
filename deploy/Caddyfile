@@ -1,0 +1,33 @@
+# 单用户私密版反代（ADR-0021）。HTTPS 证书由 Caddy 自动申请/续期。
+#
+# 三种部署形态（文档 §4 有完整说明）：
+#   1) 域名 + HTTPS（推荐，海外/香港 VPS 无需备案）
+#        ASTOCK_SITE_ADDRESS=astock.example.com      → 80/443 + Let's Encrypt
+#   2) 大陆域名（必须先 ICP 备案，否则 80/443 会被拦）
+#        ASTOCK_SITE_ADDRESS=astock.example.cn
+#   3) 只有 IP（降级：浏览器地址栏没有锁）
+#        ASTOCK_SITE_ADDRESS=:80                     → 明文 HTTP，仅建议内网/临时
+#
+# 变量来自 docker compose 的 ../.env；没配时默认 localhost（只在本机可访问）。
+{$ASTOCK_SITE_ADDRESS:localhost} {
+	encode zstd gzip
+
+	# BYOK 的 key 只在「浏览器 ↔ 本机」之间传，反代不做任何记录
+	reverse_proxy app:7861
+
+	header {
+		# 明文 HTTP 下浏览器会忽略 HSTS，不产生副作用
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "no-referrer"
+		# 不对外暴露 Caddy 版本
+		-Server
+	}
+
+	log {
+		output stdout
+		format console
+		level INFO
+	}
+}

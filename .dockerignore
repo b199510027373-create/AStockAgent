@@ -1,0 +1,36 @@
+# 构建上下文要从仓库根开始，所以 .dockerignore 放在根目录。
+# 目的只有一个：真实 key、持仓、缓存、测试产物绝不进镜像层。
+.git
+.github
+.devloop
+.venv
+.worktrees
+.wt
+.pytest_cache
+.pytest-tmp*
+.mypy_cache
+.ruff_cache
+.screenshot-profile*
+.smoke-agent-ui
+**/__pycache__
+**/*.pyc
+.env
+.env.*
+!.env.example
+data
+cache
+*.csv
+*.db
+*.log
+*.sqlite3
+deliverables
+release
+showcase
+docs
+notebooks
+tests
+tools
+_archive
+tmp*
+.pytest-*
+.bili-*

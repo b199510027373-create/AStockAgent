@@ -20,14 +20,17 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.dataset as pds
 
+from . import config as _config
 from . import indicators as ta
 from .config import CACHE_DIR, DEFAULT_START
 from .contracts import DataContractError, validate_bars
 from .tushare_client import (
     TushareClient,
     TushareError,
-    get_client,
     health_snapshot,
+)
+from .tushare_client import (
+    get_client as _env_client_factory,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -71,6 +74,108 @@ _MINUTE_MEM: dict[tuple[str, str, int, str], tuple[float, pd.DataFrame]] = {}
 _MINUTE_TTL = 30.0
 _ADJ_MEM: dict[tuple[str, str], tuple[float, pd.DataFrame]] = {}
 _ADJ_TTL = 3600.0
+
+# ---- 会话级 Tushare 客户端（BYOK，ADR-0021）-------------------------------
+# 旧实现是 tushare_client 里的一个进程级单例，凭证在 import 时定死；只要会话 A
+# 换过 key，会话 B 的请求就会复用 A 的 client。这里改成“凭证指纹 → client”，
+# 凭证不同必然不同实例；只有与 .env 完全一致时才复用旧单例，以保留探活/熔断状态。
+_SESSION_CLIENTS: dict[str, TushareClient] = {}
+_SESSION_CLIENTS_LOCK = threading.RLock()
+_SESSION_CLIENTS_MAX = 8
+
+
+def client_for(credentials: _config.Credentials) -> TushareClient:
+    """按给定凭证取客户端（测试与显式注入用）。"""
+
+    creds = credentials.normalized()
+    if not creds.has_tushare:
+        raise TushareError("未配置 TUSHARE_TOKEN：请在设置页填写，或配置服务端 .env")
+    key = creds.tushare_fingerprint()
+    with _SESSION_CLIENTS_LOCK:
+        client = _SESSION_CLIENTS.get(key)
+        if client is None:
+            client = TushareClient(token=creds.tushare_token, api_url=creds.tushare_api_url)
+            if len(_SESSION_CLIENTS) >= _SESSION_CLIENTS_MAX:
+                _SESSION_CLIENTS.pop(next(iter(_SESSION_CLIENTS)), None)
+            _SESSION_CLIENTS[key] = client
+        return client
+
+
+def get_client() -> TushareClient:
+    """解析当前请求生效的 Tushare 客户端。
+
+    解析顺序：ambient/会话凭证 → 服务端环境变量。会话凭证为空时**不会**偷偷
+    回退到服务端 key，避免“以为在用 A 的 key，其实用了服务器的”。
+    """
+
+    creds = _config.current_credentials().normalized()
+    if (
+        creds.tushare_token == _config.TUSHARE_TOKEN
+        and creds.tushare_api_url == _config.TUSHARE_API_URL
+    ):
+        # 与服务端 .env 完全一致：复用旧单例（探活、熔断、限速状态连续）。
+        return _env_client_factory()
+    return client_for(creds)
+
+
+def reset_client_cache() -> None:
+    """清空按凭证缓存的客户端（测试用）。"""
+
+    with _SESSION_CLIENTS_LOCK:
+        _SESSION_CLIENTS.clear()
+
+
+def probe_tushare(
+    credentials: _config.Credentials | None = None, *, timeout: float = 15.0
+) -> dict[str, Any]:
+    """设置页「测试连接」：拉最近 10 天交易日历，验证 token 可用。
+
+    返回 ``{ok, message, masked_token, api_url}``；message 已脱敏，不回显明文。
+    """
+
+    creds = (credentials or _config.current_credentials()).normalized()
+    masked = _config.mask_secret(creds.tushare_token) or "（未填写）"
+    api_url = creds.tushare_api_url
+    if not creds.has_tushare:
+        return {
+            "ok": False,
+            "message": "未填写 Tushare Token",
+            "masked_token": masked,
+            "api_url": api_url,
+        }
+    _config.remember_secret(creds.tushare_token)
+    end = pd.Timestamp.now().strftime("%Y%m%d")
+    start = (pd.Timestamp.now() - pd.Timedelta(days=10)).strftime("%Y%m%d")
+    try:
+        # 不复用缓存客户端：测的是“这把 key 现在能不能用”，不是缓存能不能读。
+        client = TushareClient(
+            token=creds.tushare_token, api_url=api_url, timeout=timeout, retries=1
+        )
+        frame = client.query(
+            "trade_cal", start_date=start, end_date=end, fields="cal_date,is_open"
+        )
+    except Exception as exc:  # noqa: BLE001 - 任何错误都要以可读文案回给设置页
+        return {
+            "ok": False,
+            "message": _config.redact(f"连接失败：{exc}"),
+            "masked_token": masked,
+            "api_url": api_url,
+        }
+    rows = 0 if frame is None or frame.empty else len(frame)
+    if not rows:
+        return {
+            "ok": False,
+            "message": "连接成功但返回为空：请检查 token 权限或接口地址",
+            "masked_token": masked,
+            "api_url": api_url,
+        }
+    return {
+        "ok": True,
+        "message": f"连接成功（近 10 天交易日历 {rows} 行）",
+        "masked_token": masked,
+        "api_url": api_url,
+    }
+
 
 #: 降级事件落盘位置：新鲜度面板/夜间校验在另一个进程也能看到"这份数据来自旧缓存"。
 DEGRADED_PATH = CACHE_DIR / "degraded_sources.json"
