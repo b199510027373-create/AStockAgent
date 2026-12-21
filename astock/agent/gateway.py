@@ -1367,11 +1367,11 @@ class GatewaySettings:
             from astock.config import current_credentials
 
             creds = current_credentials()
-            api_key = explicit_key or creds.deepseek_api_key
+            api_key = (explicit_key or creds.deepseek_api_key)
             if provider == "deepseek" and not base_url:
                 base_url = creds.deepseek_base
         else:
-            api_key = explicit_key or _env_value(source, "DEEPSEEK_API_KEY")
+            api_key = (explicit_key or _env_value(source, "DEEPSEEK_API_KEY"))
         max_steps = _env_int(source, "AGENT_MAX_STEPS", DEFAULT_MAX_STEPS)
         token_budget = _env_int(source, "AGENT_TOKEN_BUDGET", DEFAULT_TOKEN_BUDGET)
         timeout_seconds = _env_float(
