@@ -330,7 +330,7 @@ pytest: 1750 passed, 3 skipped, 13 deselected, 80 subtests passed in 252.77s   E
 
 ```powershell
 schtasks /Create /SC DAILY /ST 20:30 /TN "AStockAgentBackup" ^
-  /TR "cmd /c cd /d C:\Users\<你>\Documents\AStockAgent && .venv\Scripts\python.exe -m astock.backup backup data --out backups --keep 7"
+  /TR "cmd /c cd /d %USERPROFILE%\Documents\AStockAgent && .venv\Scripts\python.exe -m astock.backup backup data --out backups --keep 7"
 ```
 
 ### 7.2 回滚（先预演，再落盘）
