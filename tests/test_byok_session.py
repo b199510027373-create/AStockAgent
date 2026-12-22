@@ -427,6 +427,13 @@ def test_deployment_doc_matches_the_access_stack():
     assert "ASTOCK_ACCESS_PASSWORD" in doc
     assert "ASTOCK_ACCESS_PASSWORD_HASH" in doc
     assert "python -m astock.health" in doc
+    # compose 用命名卷：备份/恢复文档必须操作真实卷名，而不是不存在的宿主 data/。
+    assert "astock-single_astock_data:/data:ro" in doc
+    assert "astock-single_astock_data:/data" in doc
+    assert "--user 0:0" in doc
+    assert "tar xzf" in doc
+    assert "access_bootstrap" in doc
+    assert "tar czf astock-data-$(date +%F).tgz data/" not in doc
     # 旧变量名必须消失，否则照着文档配会起不来
     assert "ASTOCK_PASSWORD=" not in doc
     assert "ASTOCK_ALLOW_NO_AUTH" not in doc
@@ -772,3 +779,142 @@ def test_agent_controller_rebuilds_model_when_session_key_changes(
     with cfg.use_session("sid-b"):
         controller.model_banner()
     assert created == [KEY_A, KEY_B, KEY_A, ""]
+
+
+def test_real_gradio_worker_byok_isolation_and_error_redaction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """真实 Gradio worker：默认控制器/默认模型工厂按页 SID 用 BYOK，错误全链路脱敏。"""
+
+    gr = pytest.importorskip("gradio")
+    pytest.importorskip("gradio_client")
+    from gradio_client import Client
+
+    from astock.agent import gateway as gw
+    from astock.agent.gateway import ChatResult
+    from astock.agent_chat_ui import build_agent_chat_tab
+
+    for name in (
+        "DEEPSEEK_API_KEY",
+        "DEEPSEEK_BASE",
+        "AGENT_API_KEY",
+        "AGENT_PROVIDER",
+        "AGENT_MODEL",
+        "AGENT_BASE_URL",
+        "TUSHARE_TOKEN",
+        "ASTOCK_ADVISOR_DEMO",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    server_key = "sk-server-fallback-0123456789"
+    monkeypatch.setenv("DEEPSEEK_API_KEY", server_key)
+    monkeypatch.setenv("AGENT_USAGE_LOG", str(tmp_path / "usage.jsonl"))
+    monkeypatch.setenv("GRADIO_ANALYTICS_ENABLED", "False")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost,::1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1,localhost,::1")
+    cfg.clear_sessions()
+    cfg.forget_secrets()
+    cfg.register_session("sid-a", _creds(TOKEN_A, KEY_A))
+    cfg.register_session("sid-b", _creds(TOKEN_B, KEY_B))
+
+    calls: list[tuple[str, str]] = []
+
+    def fake_complete(self, messages, tools, *, temperature: float = 0.2):
+        current = cfg.current_credentials().deepseek_api_key
+        calls.append((current, self.api_key))
+        label = "A" if current == KEY_A else "B" if current == KEY_B else "?"
+        return ChatResult(
+            content=f"reply-{label}",
+            model=self.model,
+            provider=self.provider,
+        )
+
+    monkeypatch.setattr(gw.DeepSeekAdapter, "complete", fake_complete)
+    db_path = tmp_path / "agent.sqlite"
+    with gr.Blocks(analytics_enabled=False) as demo:
+        credential_state = gr.State("")
+        session_id_input = gr.Textbox(value="")
+        setter = gr.Button("set")
+        setter.click(
+            lambda sid: sid,
+            [session_id_input],
+            [credential_state],
+            api_name="set_session",
+        )
+        # 外部传入 credential_state；不传 controller，让页面走真实默认控制器和默认模型工厂。
+        build_agent_chat_tab(
+            credential_state=credential_state,
+            db_path=db_path,
+            context_provider=lambda _question: "",
+        )
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    demo.queue().launch(
+        server_name="127.0.0.1",
+        server_port=port,
+        prevent_thread_lock=True,
+        quiet=True,
+        show_error=True,
+    )
+    base = f"http://127.0.0.1:{port}/"
+    try:
+        client_a = Client(base, verbose=False)
+        client_b = Client(base, verbose=False)
+        client_a.predict("sid-a", api_name="/set_session")
+        client_b.predict("sid-b", api_name="/set_session")
+        out_a = client_a.predict("question from A", [], [], api_name="/respond")
+        out_b = client_b.predict("question from B", [], [], api_name="/respond")
+        out_a_again = client_a.predict("question from A again", [], [], api_name="/respond")
+
+        assert calls == [(KEY_A, KEY_A), (KEY_B, KEY_B), (KEY_A, KEY_A)]
+        for out in (out_a, out_b, out_a_again):
+            assert out[5].startswith("✅"), out[5]
+        assert server_key not in repr((out_a, out_b, out_a_again))
+
+        # 真实 ChatGateway 捕获底层 adapter 异常并降级：UI/用量日志都不能带出原文密钥。
+        def boom_adapter(self, messages, tools, *, temperature: float = 0.2):
+            raise RuntimeError(f"upstream boom key={KEY_B} token={TOKEN_B}")
+
+        monkeypatch.setattr(gw.DeepSeekAdapter, "complete", boom_adapter)
+        out_b_error = client_b.predict("B fallback", [], [], api_name="/respond")
+        assert out_b_error[5].startswith("✅"), out_b_error[5]
+        usage = (tmp_path / "usage.jsonl").read_text(encoding="utf-8")
+        assert KEY_B not in usage and TOKEN_B not in usage
+        assert KEY_A not in usage and TOKEN_A not in usage
+        assert server_key not in usage
+
+        # runtime 层的 model.complete 异常会进入 result.error/done/status 和审计库；
+        # 这些路径都必须先 redact，不能只在 Gradio 最外层 except 里兜底。
+        def boom_agent_model(self, messages, tools, *, temperature: float = 0.2):
+            raise RuntimeError(f"runtime boom key={KEY_A} token={TOKEN_A}")
+
+        monkeypatch.setattr(gw.AgentModelAdapter, "complete", boom_agent_model)
+        out_a_error = client_a.predict("A runtime error", [], [], api_name="/respond")
+        status = out_a_error[5]
+        assert status.startswith("⚠️ 模型调用失败"), status
+        assert "RuntimeError: runtime boom" in status
+        assert "********" in status
+
+        combined = repr((out_a, out_b, out_a_again, out_b_error, out_a_error))
+        for secret in (KEY_A, KEY_B, TOKEN_A, TOKEN_B, server_key):
+            assert secret not in combined
+        raw_db = db_path.read_bytes()
+        for secret in (KEY_A, KEY_B, TOKEN_A, TOKEN_B):
+            assert secret.encode("utf-8") not in raw_db
+
+        import sqlite3
+
+        conn = sqlite3.connect(db_path)
+        try:
+            failed = conn.execute(
+                "SELECT status, error FROM agent_runs WHERE status = 'failed'"
+            ).fetchall()
+        finally:
+            conn.close()
+        assert any(
+            error and "RuntimeError: runtime boom" in str(error) and "********" in str(error)
+            for _status, error in failed
+        ), failed
+    finally:
+        demo.close()

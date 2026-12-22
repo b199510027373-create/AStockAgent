@@ -542,14 +542,18 @@ class AccessGate:
     def authenticate(self, username: str, password: str, *, client: str = "local") -> bool:
         """Gradio ``launch(auth=...)`` 兼容的校验函数；失败只返回 ``False``。"""
         key = self._client_key(client)
-        if self._locked(key):
-            self._audit("login_locked", client=key, username=str(username or ""))
-            return False
-        valid = hmac.compare_digest(
+        # 用户名框里可能误填了密码/令牌：任何审计分支都只记录是否匹配配置用户名，
+        # 绝不把用户输入的原始字符串落盘。
+        username_match = hmac.compare_digest(
             str(username or "").encode("utf-8"),
             self.settings.username.encode("utf-8"),
         )
-        valid = valid and verify_password(str(password or ""), self.settings.password_hash)
+        if self._locked(key):
+            self._audit("login_locked", client=key, username_match=username_match)
+            return False
+        valid = username_match and verify_password(
+            str(password or ""), self.settings.password_hash
+        )
         if not valid:
             self._record_failure(key)
             # 失败事件不回显用户输错的用户名：有人可能把密码贴进用户名框，
@@ -557,12 +561,7 @@ class AccessGate:
             self._audit(
                 "login_failure",
                 client=key,
-                username_match=bool(
-                    hmac.compare_digest(
-                        str(username or "").encode("utf-8"),
-                        self.settings.username.encode("utf-8"),
-                    )
-                ),
+                username_match=bool(username_match),
             )
             return False
         self._clear_failures(key)

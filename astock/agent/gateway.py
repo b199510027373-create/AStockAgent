@@ -31,6 +31,14 @@ import httpx
 from astock.agent.types import ModelReply, ToolCall
 from astock.config import BASE_DIR
 
+
+def _redact_text(value: Any) -> str:
+    """模型/网关错误会进 UI、用量 JSONL、状态横幅和审计：统一在这一层去敏。"""
+
+    from astock.config import redact
+
+    return redact(str(value))
+
 DEFAULT_PROVIDER = "deepseek"
 DEFAULT_DEEPSEEK_MODEL = "deepseek-chat"
 DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com"
@@ -183,6 +191,9 @@ class UsageLogger:
             return tuple(self._records)
 
     def record(self, record: UsageRecord) -> None:
+        if record.error:
+            # 用量 JSONL 也是日志；适配器/响应原文可能回显 key，统一在此去敏。
+            record = replace(record, error=_redact_text(record.error))
         with self._lock:
             self._records.append(record)
             if self.path is not None:
@@ -574,18 +585,24 @@ class OpenAICompatibleAdapter:
             )
         except Exception as exc:
             raise ChatProtocolError(
-                f"{self.provider} 请求失败：{type(exc).__name__}: {exc}"
+                _redact_text(
+                    f"{self.provider} 请求失败：{type(exc).__name__}: {exc}"
+                )
             ) from exc
         if response.status_code >= 400:
             raise ChatProtocolError(
-                f"{self.provider} HTTP {response.status_code}: "
-                f"{_truncate(response.text, 500)}"
+                _redact_text(
+                    f"{self.provider} HTTP {response.status_code}: "
+                    f"{_truncate(response.text, 500)}"
+                )
             )
         try:
             data = response.json()
         except ValueError as exc:
             raise ChatProtocolError(
-                f"{self.provider} 返回非 JSON 响应：{_truncate(response.text, 500)}"
+                _redact_text(
+                    f"{self.provider} 返回非 JSON 响应：{_truncate(response.text, 500)}"
+                )
             ) from exc
         return self._parse_response(data)
 
@@ -992,7 +1009,9 @@ class ChatGateway:
             self._record_failure(
                 self.primary.provider, self.primary.model, "probe", elapsed, exc
             )
-            reason = f"能力探测请求失败：{type(exc).__name__}: {_truncate(exc, 200)}"
+            reason = _redact_text(
+                f"能力探测请求失败：{type(exc).__name__}: {_truncate(exc, 200)}"
+            )
         else:
             elapsed = (time.perf_counter() - started) * 1000
             self._record(result, "probe", elapsed)
@@ -1023,7 +1042,7 @@ class ChatGateway:
             parts.append(f"最近错误：{self.last_error}")
         if self.last_warning:
             parts.append(f"提示：{self.last_warning}")
-        return "；".join(parts)
+        return _redact_text("；".join(parts))
 
     def mark_degraded(self, reason: str) -> None:
         self._probe_degraded = True
@@ -1181,7 +1200,9 @@ class ChatGateway:
                 self.primary.provider, self.primary.model, protocol, elapsed, exc
             )
             raise ChatProtocolError(
-                f"模型调用失败：{type(exc).__name__}: {_truncate(exc, 300)}"
+                _redact_text(
+                    f"模型调用失败：{type(exc).__name__}: {_truncate(exc, 300)}"
+                )
             ) from exc
         elapsed = (time.perf_counter() - started) * 1000
         if not isinstance(result, ChatResult):
@@ -1200,10 +1221,10 @@ class ChatGateway:
         tools: Sequence[Mapping[str, Any]],
         cause: Exception,
     ) -> ChatResult:
-        error_text = f"{type(cause).__name__}: {cause}"
+        error_text = _redact_text(f"{type(cause).__name__}: {cause}")
         self.last_error = error_text
         self.degraded = True
-        self.degraded_reason = (
+        self.degraded_reason = _redact_text(
             f"最近一次模型调用失败，已使用规则兜底：{_truncate(cause, 200)}"
         )
         started = time.perf_counter()
@@ -1215,7 +1236,9 @@ class ChatGateway:
             model = getattr(self.fallback, "model", "fallback")
             self._record_failure(provider, model, "rule", elapsed, exc)
             return ChatResult(
-                content=f"模型与规则兜底均不可用：{_truncate(exc, 300)}",
+                content=_redact_text(
+                    f"模型与规则兜底均不可用：{_truncate(exc, 300)}"
+                ),
                 finish_reason="error",
                 model=str(model),
                 provider=str(provider),

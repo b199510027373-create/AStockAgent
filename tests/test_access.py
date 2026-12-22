@@ -160,16 +160,20 @@ def test_login_rejects_wrong_username_or_password(tmp_path: Path) -> None:
     with pytest.raises(AccessDenied):
         gate.login("owner", "wrong")
     assert gate.authenticate("owner", PASSWORD) is True
+    raw = (tmp_path / "audit.jsonl").read_text(encoding="utf-8")
+    assert "intruder" not in raw
+    assert "wrong" not in raw
 
 
 def test_login_throttles_after_repeated_failures(tmp_path: Path) -> None:
     gate = _gate(tmp_path, max_failures=3, lockout_seconds=60)
+    wrong_username = "typo-user-8f3a9c"
     for _ in range(3):
-        assert gate.authenticate("owner", "wrong", client="10.0.0.9") is False
+        assert gate.authenticate(wrong_username, "wrong", client="10.0.0.9") is False
     # 达到阈值后连正确密码也先被限速挡住。
-    assert gate.authenticate("owner", PASSWORD, client="10.0.0.9") is False
+    assert gate.authenticate(wrong_username, PASSWORD, client="10.0.0.9") is False
     with pytest.raises(AccessDenied, match="尝试次数过多"):
-        gate.login("owner", PASSWORD, client="10.0.0.9")
+        gate.login(wrong_username, PASSWORD, client="10.0.0.9")
     # 其他客户端不受影响。
     assert gate.authenticate("owner", PASSWORD, client="10.0.0.10") is True
 
@@ -184,6 +188,8 @@ def test_login_throttles_after_repeated_failures(tmp_path: Path) -> None:
     raw = (tmp_path / "audit.jsonl").read_text(encoding="utf-8")
     assert PASSWORD not in raw
     assert "pbkdf2" not in raw
+    # 锁定分支与普通失败分支都不能把误填的原始用户名写进审计文件。
+    assert wrong_username not in raw
 
 
 def test_lockout_expires_after_window(tmp_path: Path) -> None:

@@ -229,25 +229,73 @@ WantedBy=multi-user.target
 
 ## 8. 数据盘与备份
 
-| 路径 | 内容 | 是否必须备份 |
-| --- | --- | --- |
-| `data/astock.db` | agent 运行/步骤审计、会话消息 | 是 |
-| `data/`（其余） | v2 快照等运行期产物 | 是 |
-| `data/agent/access_bootstrap` | 首次生成的访问密码（0600，重建/升级后恢复用；也可改用 `.env` 明文/哈希） | 是（或尽快改成自己的密码） |
-| `data/agent/access_secret` / `access_log.jsonl` | 登录签名密钥（保留则重启后旧 token 仍有效；丢失则全员重登） / 审计 | 建议 |
-| `cache/` | 行情 Parquet 缓存 | 否（可重建，删了只是变慢） |
-| `stocks.csv` | 自选股清单 | 建议 |
+Compose 使用 **Docker 命名卷**，不是宿主机 `./data` 目录。`deploy/docker-compose.yml`
+顶部的 `name: astock-single` 决定卷名；新建服务器上不要照旧文档去打包宿主 `data/`，
+那份目录通常不存在，会漏掉数据库、恢复码和审计。
 
-备份（容器运行中也能跑，SQLite 用 `.backup` 更安全）：
+| 卷（完整名字） | 容器内路径 | 内容 | 是否必须备份 |
+| --- | --- | --- | --- |
+| `astock-single_astock_data` | `/app/data` | `astock.db`（agent 运行/步骤审计、会话消息）、v2 快照、`agent/access_bootstrap`（首次生成的访问密码，0600）、`agent/access_secret`（登录签名密钥）、`agent/access_log.jsonl`（登录审计）、`agent/usage.jsonl` 等 | 是 |
+| `astock-single_astock_cache` | `/app/cache` | 行情 Parquet 缓存 | 否（可重建，删了只是变慢） |
+| `astock-single_caddy_data` / `caddy_config` | `/data`、`/config` | 域名 HTTPS 证书与 Caddy 状态 | 域名 HTTPS 模式建议备份；IP 模式可选 |
+
+另外，仓库根 `.env`（权限 600）含访问密码/哈希与可选的服务器 key，**单独保管，不要打进数据卷
+压缩包，也不要提交到 git**。`stocks.csv` 目前写在容器内 `/app` 下，不在命名卷里；需要持久化就在
+`app.volumes` 里补一行 `- ../stocks.csv:/app/stocks.csv`（宿主机先 `touch stocks.csv`，否则 Docker 会建成目录）。
+
+### 8.1 一致性备份（停止 app 与 Caddy）
+
+以下命令都从仓库根目录（下面示例是 `/opt/astock`）执行；先建一个仅 root 可读写的备份目录：
 
 ```bash
-docker compose -f deploy/docker-compose.yml exec app python -c \
-  "import sqlite3;s=sqlite3.connect('/app/data/astock.db');d=sqlite3.connect('/app/data/backup.db');s.backup(d)"
-tar czf astock-data-$(date +%F).tgz data/
+cd /opt/astock
+install -d -m 700 backups
+COMPOSE="docker compose --env-file .env -f deploy/docker-compose.yml"
+
+# 停掉 app 和 Caddy，保证 SQLite 与审计文件在一致状态；单用户窗口通常只有几秒。
+$COMPOSE stop app caddy
+
+# 用现有应用镜像里的 tar 读命名卷，写到宿主 backups/；不依赖宿主 data/ 目录。
+# 镜像默认 USER 是 astock(10001)，这里要 --user 0:0 才能读 700 的 root backups/。
+docker run --rm --network none --user 0:0 --entrypoint tar \
+  -v astock-single_astock_data:/data:ro \
+  -v "$PWD/backups":/backup \
+  astock-single:local czf /backup/astock-data-$(date +%F-%H%M%S).tgz -C /data .
+
+$COMPOSE up -d
 ```
 
-`stocks.csv` 目前写在容器内的 `/app` 下；需要持久化就在 `app.volumes` 里补一行
-`- ../stocks.csv:/app/stocks.csv`（宿主机上先 `touch stocks.csv`，否则 Docker 会建成目录）。
+备份文件在 `backups/astock-data-YYYY-MM-DD-HHMMSS.tgz`；其中包含 `astock.db`、v2 快照、
+`agent/access_bootstrap`、`agent/access_secret`、`agent/access_log.jsonl` 等整个数据卷内容。
+建议校验后再离开：
+
+```bash
+ls -lh backups/astock-data-*.tgz
+tar tzf "$(ls -t backups/astock-data-*.tgz | head -1)" | head
+```
+
+### 8.2 恢复（文件名替换成你要恢复的那份）
+
+```bash
+cd /opt/astock
+COMPOSE="docker compose --env-file .env -f deploy/docker-compose.yml"
+$COMPOSE stop app caddy
+
+docker run --rm --network none --user 0:0 \
+  -v astock-single_astock_data:/data \
+  -v "$PWD/backups":/backup \
+  astock-single:local sh -c \
+  'rm -rf /data/.[!.]* /data/..?* /data/* 2>/dev/null || true; tar xzf /backup/astock-data-YYYY-MM-DD-HHMMSS.tgz -C /data'
+
+$COMPOSE up -d
+```
+
+恢复会保留命名卷里的原属主（uid 10001），不需要 `chown`；`access_bootstrap`、数据库和审计日志
+一起回到备份时刻。`access_secret` 也一起恢复，所以旧浏览器 cookie 在过期前仍可能有效；如需立即
+失效所有旧登录，恢复后删除 `agent/access_secret` 再 `$COMPOSE restart app`（下次登录会生成新密钥）。
+恢复后进一次登录页并用备份里的访问密码登录；在服务器上执行
+`curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:7861/` 应返回 `401`（密码门开启时），
+`$COMPOSE ps` 中 app 应为 `healthy`、Caddy 为 `running`。
 
 ---
 

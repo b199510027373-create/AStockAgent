@@ -364,6 +364,8 @@ def build_agent_chat_tab(
         cite_turns: Any = None,
         request: gr.Request | None = None,
     ) -> Iterator[tuple[Any, ...]]:
+        from astock.config import redact
+
         key = session_key(request)
         active = sessions.get(key)
         out_dir = session_export_dir(key)
@@ -442,12 +444,12 @@ def build_agent_chat_tab(
                     timeline = render_steps_html(steps, pending="继续分析…")
                     status_text = f"已调用 {event.step.tool}，继续分析…"
                 elif event.kind == "answer":
-                    chat[-1]["content"] += event.text
+                    chat[-1]["content"] += redact(event.text)
                     timeline = render_steps_html(steps, pending="正在输出回答…")
                     status_text = "正在输出回答…"
                 elif event.kind == "status":
                     timeline = render_steps_html(steps, pending=event.text)
-                    status_text = event.text
+                    status_text = redact(event.text)
                 elif event.kind == "done":
                     result: AgentRunResult | None = event.result
                     if result is not None:
@@ -467,10 +469,10 @@ def build_agent_chat_tab(
                             # 不用完整回答覆盖，避免与状态栏文案矛盾（iss-mwn7nzfl）。
                             # 引用标签链接到下方详情卡，回答本身即带可点击来源。
                             chat[-1]["content"] = link_answer_citations(
-                                result.answer, citations, turn=turn_no
+                                redact(result.answer), citations, turn=turn_no
                             )
                     timeline = render_steps_html(steps)
-                    status_text = event.text
+                    status_text = redact(event.text)
                     # 收尾时把本轮图表落成可下载文件；PNG 缺失只记降级说明，
                     # 不让整轮回答失败（接口冻结 v2 §3.5 / ADR-016）。
                     exports_list, export_notes = export_figures(
@@ -481,23 +483,22 @@ def build_agent_chat_tab(
                         status_text = (
                             f"{status_text}；{note}" if status_text else note
                         )
+                    status_text = redact(status_text)
                 else:  # pragma: no cover - 控制器只产出上述四类
                     continue
                 yield (
                     chat,
                     "",
-                    timeline,
+                    redact(timeline),
                     render_figures_html(figures),
                     citations_block(),
-                    status_text,
+                    redact(status_text),
                     exports_list,
                     render_chart_issues_html(issues),
                     figures,
                     turns,
                 )
         except Exception as exc:  # noqa: BLE001 - 页面不能因为一轮对话而白屏
-            from astock.config import redact
-
             yield (
                 chat,
                 "",
@@ -524,10 +525,21 @@ def build_agent_chat_tab(
         # 全部按 ambient 凭证取值，绝不跨会话复用（ADR-0021 / 评审 iss-mxwwn70e）。
         from astock.config import use_session
 
-        with use_session(str(session_id or "") or None):
-            yield from _respond_core(
-                message, history, attachments, files, cite_turns, request
-            )
+        session = str(session_id or "") or None
+        inner = _respond_core(
+            message, history, attachments, files, cite_turns, request
+        )
+        # Gradio 的生成器回调会在不同 worker 线程里继续 next()；ContextVar 的
+        # token 只能在创建它的 Context 里 reset。把 use_session 包在每一次
+        # next() 周围，而不是跨 yield 持有，既避免 ValueError，也保证模型工厂
+        # 和 worker 的 contextvars.copy_context() 每次都能看到本页凭证。
+        while True:
+            with use_session(session):
+                try:
+                    item = next(inner)
+                except StopIteration:
+                    break
+            yield item
 
     outputs = [
         chatbot,
@@ -548,6 +560,8 @@ def build_agent_chat_tab(
         request: gr.Request | None = None,
     ) -> tuple[Any, list[str], str, list[Figure]]:
         """按审计库记录重放本轮最后一张图；失败时把原因与缺失输入写进状态栏。"""
+        from astock.config import redact
+
         key = session_key(request)
         active = sessions.get(key)
         current = list(figures or [])
@@ -570,14 +584,19 @@ def build_agent_chat_tab(
             return (
                 gr.skip(),
                 old_exports,
-                f"⚠️ 重放失败：{type(exc).__name__}: {exc}",
+                f"⚠️ 重放失败：{type(exc).__name__}: {redact(exc)}",
                 current,
             )
         if result.figure is None:
-            return gr.skip(), old_exports, f"⚠️ 重放失败：{result.error}", current
+            return gr.skip(), old_exports, f"⚠️ 重放失败：{redact(result.error)}", current
         replayed = [*current[:-1], result.figure]
         merged = list(result.paths) + [p for p in old_exports if p not in result.paths]
-        return render_figures_html(replayed), merged, result.status, replayed
+        return (
+            render_figures_html(replayed),
+            merged,
+            redact(result.status),
+            replayed,
+        )
 
     respond_inputs: list[Any] = [
         message,
