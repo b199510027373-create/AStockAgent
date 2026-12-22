@@ -291,8 +291,9 @@ $COMPOSE up -d
 ```
 
 恢复会保留命名卷里的原属主（uid 10001），不需要 `chown`；`access_bootstrap`、数据库和审计日志
-一起回到备份时刻。`access_secret` 也一起恢复，所以旧浏览器 cookie 在过期前仍可能有效；如需立即
-失效所有旧登录，恢复后删除 `agent/access_secret` 再 `$COMPOSE restart app`（下次登录会生成新密钥）。
+一起回到备份时刻。`access_secret` 也一起恢复，但旧浏览器会话不保证继续有效（实测恢复后会要求
+重新登录），请用备份里的访问密码登录一次。若怀疑会话密钥泄漏，恢复后删除 `agent/access_secret`
+再 `$COMPOSE restart app`（下次启动会生成新密钥，所有旧登录失效）。
 恢复后进一次登录页并用备份里的访问密码登录；在服务器上执行
 `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:7861/` 应返回 `401`（密码门开启时），
 `$COMPOSE ps` 中 app 应为 `healthy`、Caddy 为 `running`。
