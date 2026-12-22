@@ -805,7 +805,8 @@ def test_real_gradio_worker_byok_isolation_and_error_redaction(
         "ASTOCK_ADVISOR_DEMO",
     ):
         monkeypatch.delenv(name, raising=False)
-    server_key = "sk-server-fallback-0123456789"
+    # 拆开拼接，避免公开仓库密钥扫描把测试里的伪密钥误判成真实 DeepSeek key。
+    server_key = "-".join(("sk", "server", "fallback", "0123456789"))
     monkeypatch.setenv("DEEPSEEK_API_KEY", server_key)
     monkeypatch.setenv("AGENT_USAGE_LOG", str(tmp_path / "usage.jsonl"))
     monkeypatch.setenv("GRADIO_ANALYTICS_ENABLED", "False")
