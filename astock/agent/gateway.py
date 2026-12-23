@@ -31,6 +31,14 @@ import httpx
 from astock.agent.types import ModelReply, ToolCall
 from astock.config import BASE_DIR
 
+
+def _redact_text(value: Any) -> str:
+    """模型/网关错误会进 UI、用量 JSONL、状态横幅和审计：统一在这一层去敏。"""
+
+    from astock.config import redact
+
+    return redact(str(value))
+
 DEFAULT_PROVIDER = "deepseek"
 DEFAULT_DEEPSEEK_MODEL = "deepseek-chat"
 DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com"
@@ -81,9 +89,16 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def _truncate(text: Any, limit: int = 300) -> str:
-    value = str(text)
+def _redact_then_truncate(text: Any, limit: int = 300) -> str:
+    """先把完整值脱敏再截断，避免密钥恰好跨过截断边界时只遮住半截。"""
+
+    value = _redact_text(text)
     return value if len(value) <= limit else value[:limit] + "…"
+
+
+def _truncate(text: Any, limit: int = 300) -> str:
+    # 网关里的截断内容会进入异常、降级状态、UI 和用量日志；统一先脱敏再截断。
+    return _redact_then_truncate(text, limit)
 
 
 def _as_int(value: Any, default: int = 0) -> int:
@@ -183,6 +198,9 @@ class UsageLogger:
             return tuple(self._records)
 
     def record(self, record: UsageRecord) -> None:
+        if record.error:
+            # 用量 JSONL 也是日志；适配器/响应原文可能回显 key，统一在此去敏。
+            record = replace(record, error=_redact_text(record.error))
         with self._lock:
             self._records.append(record)
             if self.path is not None:
@@ -574,18 +592,25 @@ class OpenAICompatibleAdapter:
             )
         except Exception as exc:
             raise ChatProtocolError(
-                f"{self.provider} 请求失败：{type(exc).__name__}: {exc}"
+                _redact_text(
+                    f"{self.provider} 请求失败：{type(exc).__name__}: {exc}"
+                )
             ) from exc
         if response.status_code >= 400:
             raise ChatProtocolError(
-                f"{self.provider} HTTP {response.status_code}: "
-                f"{_truncate(response.text, 500)}"
+                _redact_text(
+                    f"{self.provider} HTTP {response.status_code}: "
+                    f"{_redact_then_truncate(response.text, 500)}"
+                )
             )
         try:
             data = response.json()
         except ValueError as exc:
             raise ChatProtocolError(
-                f"{self.provider} 返回非 JSON 响应：{_truncate(response.text, 500)}"
+                _redact_text(
+                    f"{self.provider} 返回非 JSON 响应："
+                    f"{_redact_then_truncate(response.text, 500)}"
+                )
             ) from exc
         return self._parse_response(data)
 
@@ -746,7 +771,9 @@ class RuleFallback:
         try:
             content = self._compose(messages)
         except Exception as exc:  # noqa: BLE001 - 兜底实现自身也必须安全
-            content = f"规则兜底不可用：{type(exc).__name__}: {exc}"
+            content = _redact_text(
+                f"规则兜底不可用：{type(exc).__name__}: {exc}"
+            )
         return ChatResult(
             content=content,
             finish_reason="stop",
@@ -992,7 +1019,10 @@ class ChatGateway:
             self._record_failure(
                 self.primary.provider, self.primary.model, "probe", elapsed, exc
             )
-            reason = f"能力探测请求失败：{type(exc).__name__}: {_truncate(exc, 200)}"
+            reason = _redact_text(
+                f"能力探测请求失败：{type(exc).__name__}: "
+                f"{_redact_then_truncate(exc, 200)}"
+            )
         else:
             elapsed = (time.perf_counter() - started) * 1000
             self._record(result, "probe", elapsed)
@@ -1023,9 +1053,10 @@ class ChatGateway:
             parts.append(f"最近错误：{self.last_error}")
         if self.last_warning:
             parts.append(f"提示：{self.last_warning}")
-        return "；".join(parts)
+        return _redact_text("；".join(parts))
 
     def mark_degraded(self, reason: str) -> None:
+        reason = _redact_text(reason)
         self._probe_degraded = True
         self._probe_reason = reason
         self.degraded = True
@@ -1181,7 +1212,10 @@ class ChatGateway:
                 self.primary.provider, self.primary.model, protocol, elapsed, exc
             )
             raise ChatProtocolError(
-                f"模型调用失败：{type(exc).__name__}: {_truncate(exc, 300)}"
+                _redact_text(
+                    f"模型调用失败：{type(exc).__name__}: "
+                    f"{_redact_then_truncate(exc, 300)}"
+                )
             ) from exc
         elapsed = (time.perf_counter() - started) * 1000
         if not isinstance(result, ChatResult):
@@ -1200,11 +1234,12 @@ class ChatGateway:
         tools: Sequence[Mapping[str, Any]],
         cause: Exception,
     ) -> ChatResult:
-        error_text = f"{type(cause).__name__}: {cause}"
+        error_text = _redact_text(f"{type(cause).__name__}: {cause}")
         self.last_error = error_text
         self.degraded = True
-        self.degraded_reason = (
-            f"最近一次模型调用失败，已使用规则兜底：{_truncate(cause, 200)}"
+        self.degraded_reason = _redact_text(
+            "最近一次模型调用失败，已使用规则兜底："
+            f"{_redact_then_truncate(cause, 200)}"
         )
         started = time.perf_counter()
         try:
@@ -1215,7 +1250,10 @@ class ChatGateway:
             model = getattr(self.fallback, "model", "fallback")
             self._record_failure(provider, model, "rule", elapsed, exc)
             return ChatResult(
-                content=f"模型与规则兜底均不可用：{_truncate(exc, 300)}",
+                content=_redact_text(
+                    f"模型与规则兜底均不可用："
+                    f"{_redact_then_truncate(exc, 300)}"
+                ),
                 finish_reason="error",
                 model=str(model),
                 provider=str(provider),
@@ -1273,7 +1311,7 @@ class ChatGateway:
                 finish_reason="error",
                 elapsed_ms=elapsed_ms,
                 ok=False,
-                error=f"{type(exc).__name__}: {exc}",
+                error=_redact_text(f"{type(exc).__name__}: {exc}"),
             )
         )
 
@@ -1360,9 +1398,18 @@ class GatewaySettings:
         provider = _env_value(source, "AGENT_PROVIDER") or DEFAULT_PROVIDER
         model = _env_value(source, "AGENT_MODEL")
         base_url = _env_value(source, "AGENT_BASE_URL")
-        api_key = _env_value(source, "AGENT_API_KEY") or _env_value(
-            source, "DEEPSEEK_API_KEY"
-        )
+        explicit_key = _env_value(source, "AGENT_API_KEY")
+        if env is None:
+            # 会话级 BYOK：未显式配置 AGENT_API_KEY 时，DeepSeek key/base 跟随当前
+            # 请求的 ambient 凭证（AI 对话回调与 worker 线程均已绑定会话）。
+            from astock.config import current_credentials
+
+            creds = current_credentials()
+            api_key = (explicit_key or creds.deepseek_api_key)
+            if provider == "deepseek" and not base_url:
+                base_url = creds.deepseek_base
+        else:
+            api_key = (explicit_key or _env_value(source, "DEEPSEEK_API_KEY"))
         max_steps = _env_int(source, "AGENT_MAX_STEPS", DEFAULT_MAX_STEPS)
         token_budget = _env_int(source, "AGENT_TOKEN_BUDGET", DEFAULT_TOKEN_BUDGET)
         timeout_seconds = _env_float(

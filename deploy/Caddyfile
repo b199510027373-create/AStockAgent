@@ -8,11 +8,12 @@
 #   3) 只有 IP（降级：浏览器地址栏没有锁）
 #        ASTOCK_SITE_ADDRESS=:80                     → 明文 HTTP，仅建议内网/临时
 #
-# 变量来自 docker compose 的 ../.env；没配时默认 localhost（只在本机可访问）。
+# compose 从仓库根目录的 .env 做 ${ASTOCK_SITE_ADDRESS...} 替换，且只把这个地址传给 Caddy 容器，
+# 不传 Tushare/DeepSeek/访问密码。没配时默认 localhost（只在本机可访问）。
 {$ASTOCK_SITE_ADDRESS:localhost} {
 	encode zstd gzip
 
-	# BYOK 的 key 只在「浏览器 ↔ 本机」之间传，反代不做任何记录
+	# BYOK 的 key 在浏览器与服务器之间经 HTTPS 传输并只存会话内存；本反代不记录请求体
 	reverse_proxy app:7861
 
 	header {

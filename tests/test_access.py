@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import stat
+import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -15,7 +17,9 @@ from astock.access import (
     AccessGate,
     AccessSettings,
     SessionRegistry,
+    access_app_kwargs,
     hash_password,
+    resolve_client_address,
     verify_password,
 )
 
@@ -156,16 +160,20 @@ def test_login_rejects_wrong_username_or_password(tmp_path: Path) -> None:
     with pytest.raises(AccessDenied):
         gate.login("owner", "wrong")
     assert gate.authenticate("owner", PASSWORD) is True
+    raw = (tmp_path / "audit.jsonl").read_text(encoding="utf-8")
+    assert "intruder" not in raw
+    assert "wrong" not in raw
 
 
 def test_login_throttles_after_repeated_failures(tmp_path: Path) -> None:
     gate = _gate(tmp_path, max_failures=3, lockout_seconds=60)
+    wrong_username = "typo-user-8f3a9c"
     for _ in range(3):
-        assert gate.authenticate("owner", "wrong", client="10.0.0.9") is False
+        assert gate.authenticate(wrong_username, "wrong", client="10.0.0.9") is False
     # 达到阈值后连正确密码也先被限速挡住。
-    assert gate.authenticate("owner", PASSWORD, client="10.0.0.9") is False
+    assert gate.authenticate(wrong_username, PASSWORD, client="10.0.0.9") is False
     with pytest.raises(AccessDenied, match="尝试次数过多"):
-        gate.login("owner", PASSWORD, client="10.0.0.9")
+        gate.login(wrong_username, PASSWORD, client="10.0.0.9")
     # 其他客户端不受影响。
     assert gate.authenticate("owner", PASSWORD, client="10.0.0.10") is True
 
@@ -180,6 +188,8 @@ def test_login_throttles_after_repeated_failures(tmp_path: Path) -> None:
     raw = (tmp_path / "audit.jsonl").read_text(encoding="utf-8")
     assert PASSWORD not in raw
     assert "pbkdf2" not in raw
+    # 锁定分支与普通失败分支都不能把误填的原始用户名写进审计文件。
+    assert wrong_username not in raw
 
 
 def test_lockout_expires_after_window(tmp_path: Path) -> None:
@@ -360,3 +370,143 @@ def test_registry_discard_closes_instance() -> None:
     assert instance.closed is True
     assert len(registry) == 0
     registry.discard("missing")  # 幂等
+
+
+# ---- 代理来源与凭证版本（评审 iss-mxwwmykw / iss-mxwwn2ay）-------------------
+
+
+def test_client_address_trusts_only_configured_proxies() -> None:
+    trusted = "127.0.0.1/32,10.0.0.0/8"
+    # 直连但不属于可信代理：忽略请求头里的伪造 XFF
+    assert resolve_client_address("198.51.100.7", "203.0.113.9", trusted) == "198.51.100.7"
+    # 可信反代：取最右侧（由反代追加的）地址
+    assert (
+        resolve_client_address("10.0.0.5", "198.51.100.1, 203.0.113.9", trusted)
+        == "203.0.113.9"
+    )
+    # 非法项跳过，不因垃圾值拒绝登录
+    assert (
+        resolve_client_address("10.0.0.5", "garbage, 203.0.113.9", trusted)
+        == "203.0.113.9"
+    )
+    # 无可信头时退回 socket peer
+    assert resolve_client_address("10.0.0.5", "", trusted) == "10.0.0.5"
+    assert resolve_client_address("local", "", trusted) == "local"
+
+
+def test_password_change_invalidates_existing_tokens(tmp_path: Path) -> None:
+    env = {"ASTOCK_ACCESS_PASSWORD": PASSWORD}
+    first = AccessGate.from_env(env, base_dir=tmp_path)
+    token = first.login("owner", PASSWORD)
+    assert first.verify_token(token) is not None
+
+    # 同一密码重启：旧令牌仍有效
+    restarted = AccessGate.from_env(env, base_dir=tmp_path)
+    assert restarted.verify_token(token) is not None
+
+    # 换密后旧令牌必须失效，新密码签发的令牌有效
+    changed = AccessGate.from_env(
+        {"ASTOCK_ACCESS_PASSWORD": "a brand new passphrase"}, base_dir=tmp_path
+    )
+    assert changed.verify_token(token) is None
+    fresh = changed.login("owner", "a brand new passphrase")
+    assert changed.verify_token(fresh) is not None
+    assert restarted.verify_token(fresh) is None
+
+
+def test_password_hash_change_invalidates_existing_tokens(tmp_path: Path) -> None:
+    first = AccessGate.from_env(
+        {"ASTOCK_ACCESS_PASSWORD_HASH": hash_password(PASSWORD, salt=b"a" * 16, iterations=1000)},
+        base_dir=tmp_path,
+    )
+    token = first.login("owner", PASSWORD)
+    assert first.verify_token(token) is not None
+    changed = AccessGate.from_env(
+        {"ASTOCK_ACCESS_PASSWORD_HASH": hash_password("other password", salt=b"b" * 16, iterations=1000)},
+        base_dir=tmp_path,
+    )
+    assert changed.verify_token(token) is None
+
+
+def test_gradio_login_throttle_is_per_client_not_global(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import socket
+
+    gradio = pytest.importorskip("gradio")
+    requests = pytest.importorskip("requests")
+    work_tmp = tmp_path / "tmp"
+    work_tmp.mkdir()
+    monkeypatch.setenv("TEMP", str(work_tmp))
+    monkeypatch.setenv("TMP", str(work_tmp))
+    monkeypatch.setattr(tempfile, "tempdir", str(work_tmp))
+    monkeypatch.setenv("GRADIO_ANALYTICS_ENABLED", "False")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost,::1")
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    gate = _gate(tmp_path, max_failures=2, lockout_seconds=60)
+    with gradio.Blocks() as demo:
+        gradio.Markdown("login probe")
+    demo.launch(
+        server_name="127.0.0.1",
+        server_port=port,
+        prevent_thread_lock=True,
+        quiet=True,
+        auth=gate.authenticate_request,
+        app_kwargs=access_app_kwargs(),
+    )
+    session = requests.Session()
+    session.trust_env = False
+    base = f"http://127.0.0.1:{port}"
+    try:
+        deadline = time.time() + 15
+        while True:
+            try:
+                session.get(base, timeout=1)
+                break
+            except Exception:
+                if time.time() > deadline:
+                    raise
+                time.sleep(0.1)
+        attacker = {"X-Forwarded-For": "203.0.113.50"}
+        for _ in range(2):
+            response = session.post(
+                f"{base}/login",
+                data={"username": "owner", "password": "wrong", "session_hash": "hash"},
+                headers=attacker,
+                timeout=10,
+            )
+            assert response.status_code == 400
+        # A 已被锁：即使密码正确也拒绝
+        locked = session.post(
+            f"{base}/login",
+            data={"username": "owner", "password": PASSWORD, "session_hash": "hash"},
+            headers=attacker,
+            timeout=10,
+        )
+        assert locked.status_code == 400
+        # 另一个来源 B 不受 A 的失败次数影响（即使来自同一个反代/socket peer）
+        victim_b = {"X-Forwarded-For": "203.0.113.51"}
+        ok = session.post(
+            f"{base}/login",
+            data={"username": "owner", "password": PASSWORD, "session_hash": "hash"},
+            headers=victim_b,
+            timeout=10,
+        )
+        assert ok.status_code == 200
+        assert ok.json().get("success") is True
+    finally:
+        session.close()
+        demo.close()
+    events = [
+        json.loads(line)
+        for line in (tmp_path / "audit.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert any(e.get("event") == "login_locked" and e.get("client") == "203.0.113.50" for e in events)
+    assert any(
+        e.get("event") == "login_success" and e.get("client") == "203.0.113.51"
+        for e in events
+    )
+    assert PASSWORD not in (tmp_path / "audit.jsonl").read_text(encoding="utf-8")

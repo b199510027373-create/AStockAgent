@@ -370,8 +370,12 @@ class AgentRuntime:
                             f"model.complete 必须返回 ModelReply，实际 {type(reply).__name__}"
                         )
                 except Exception as exc:  # noqa: BLE001 - 模型适配器可能抛任意异常
+                    from astock.config import redact
+
                     stop = StopReason.MODEL_ERROR
-                    error = f"{type(exc).__name__}: {exc}"
+                    # 适配器/网络异常可能把 base_url、key 或请求体带进原文；
+                    # error 会进入 UI done 文本和审计库，必须先统一脱敏。
+                    error = redact(f"{type(exc).__name__}: {exc}")
                     answer = self._partial_answer(stop, steps, error)
                     break
 
@@ -580,7 +584,9 @@ class AgentRuntime:
                     try:
                         self.session.save()
                     except OSError as exc:
-                        save_error = f"{type(exc).__name__}: {exc}"
+                        from astock.config import redact
+
+                        save_error = redact(f"{type(exc).__name__}: {exc}")
             finally:
                 with self._run_state_lock:
                     self._in_run = False
@@ -653,6 +659,7 @@ class AgentRuntime:
             return
         conn, run_id = audit
         from astock.agent import store
+        from astock.config import redact
 
         if stop is StopReason.COMPLETED:
             status = "success"
@@ -663,7 +670,7 @@ class AgentRuntime:
         step_error: str | None = None
         try:
             for step in steps:
-                observation = step.observation or ""
+                observation = redact(step.observation or "")
                 store.record_step(
                     conn,
                     run_id,
@@ -675,7 +682,7 @@ class AgentRuntime:
                     result_preview=observation,
                     latency_ms=int(max(step.elapsed, 0.0) * 1000),
                 )
-            final_text = str(answer or "")
+            final_text = redact(str(answer or ""))
             store.record_step(
                 conn,
                 run_id,
@@ -685,12 +692,12 @@ class AgentRuntime:
                 result_preview=final_text,
             )
         except Exception as exc:  # noqa: BLE001 - 落步骤失败不应跳过 finish_run
-            step_error = f"record_step failed: {type(exc).__name__}: {exc}"
+            step_error = redact(f"record_step failed: {type(exc).__name__}: {exc}")
         finally:
             # finish_run 独立于 record_step：任一步骤写入失败也必须结束 run，
             # 避免永久 running（P1-3）。finish_run 自身失败时做最小 UPDATE 兜底。
             final_status = "failed" if step_error is not None else status
-            final_error = error or step_error
+            final_error = redact(error or step_error) if (error or step_error) else None
             try:
                 store.finish_run(
                     conn,
@@ -707,7 +714,7 @@ class AgentRuntime:
                         "WHERE run_id=? AND status='running'",
                         (
                             store.utc_now(),
-                            f"finish_run failed: {type(exc).__name__}: {exc}",
+                            redact(f"finish_run failed: {type(exc).__name__}: {exc}"),
                             run_id,
                         ),
                     )
@@ -783,7 +790,11 @@ class AgentRuntime:
                 payload["figure"] = figure
         if result.metadata:
             payload["metadata"] = result.metadata
-        return json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
+        from astock.config import redact
+
+        return redact(
+            json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
+        )
 
     def _reflect(self, index: int, result: ToolResult) -> str:
         reflect = getattr(self.model, "reflect", None)
@@ -796,7 +807,9 @@ class AgentRuntime:
                 pass
         if result.ok:
             return "工具执行成功，继续判断是否已有足够信息。"
-        return f"工具执行失败：{result.error}；检查参数或改用其他工具。"
+        from astock.config import redact
+
+        return redact(f"工具执行失败：{result.error}；检查参数或改用其他工具。")
 
     def _partial_answer(
         self,
@@ -829,7 +842,9 @@ class AgentRuntime:
         else:
             failures = [step for step in steps if not step.result.ok]
             if failures:
-                lines.append(f"最后错误：{failures[-1].result.error}")
+                from astock.config import redact
+
+                lines.append(f"最后错误：{redact(failures[-1].result.error)}")
 
         if not steps:
             lines.append("尚未执行任何工具。")

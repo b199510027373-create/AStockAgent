@@ -3,10 +3,11 @@
 与 ``python app.py`` 的区别只有一件事：**先过密码门，再开页面**。
 
 - 默认只监听 ``127.0.0.1``（``ASTOCK_HOST`` 可改），不主动暴露到局域网；
-- 启动前强制检查访问密码，缺密码时首次生成一个强随机密码写进 ``.env``
-  并打印一次，杜绝“裸奔启动”；
-- ``launch(auth=gate.authenticate)`` 复用 Gradio 登录页，凭据只走 HTTPS/本机
-  回环；会话令牌与会话目录由 :mod:`astock.access` 签发；
+- 启动前强制检查访问密码，缺密码时首次生成一个强随机密码写入持久数据目录
+  ``data/agent/access_bootstrap`` 并打印一次，杜绝“裸奔启动”；
+- ``launch(auth=gate.authenticate_request)`` 复用 Gradio 登录页，登录限速
+  按真实客户端地址（可信反代时取 X-Forwarded-For）计数；会话令牌与会话目录
+  由 :mod:`astock.access` 签发；
 - 启动后写 ``data/agent/serve_status.json``，供 ``python -m astock.health``
   和人工排障使用；
 - 端口被占用时依次尝试后续端口（与 ``app.py`` 的 7861 起习惯一致）。
@@ -32,7 +33,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from astock.access import AccessConfigError, AccessGate
+from astock.access import AccessConfigError, AccessGate, access_app_kwargs
 from astock.deploy import (
     DEFAULT_ENV_PATH,
     DEFAULT_STATUS_PATH,
@@ -102,18 +103,22 @@ def prepare_environment(
 ) -> BootstrapResult:
     """把 ``.env`` 里的访问配置导入进程环境，必要时生成密码。
 
-    进程环境变量优先；缺失时读 ``.env``；仍缺失且允许引导时生成并写回。
-    生成的明文只通过返回值交给调用方打印一次，不写日志。
+    进程环境变量优先；缺失（或为空串）时读 ``.env``；仍缺失且允许引导时
+    生成并持久化到 bootstrap 文件。生成的明文只通过返回值交给调用方打印一次。
     """
     path = Path(env_path)
     result = ensure_access_password(path) if bootstrap else BootstrapResult()
     values = read_env_file(path)
-    for key in PASSWORD_KEYS:
-        value = str(values.get(key) or "").strip()
-        if value:
-            os.environ.setdefault(key, value)
+    explicit_access_password = any(
+        str(os.environ.get(key) or "").strip() for key in PASSWORD_KEYS
+    )
+    if not explicit_access_password:
+        for key in PASSWORD_KEYS:
+            value = str(values.get(key) or "").strip()
+            if value and not str(os.environ.get(key) or "").strip():
+                os.environ[key] = value
     if result.password:
-        os.environ.setdefault("ASTOCK_ACCESS_PASSWORD", result.password)
+        os.environ["ASTOCK_ACCESS_PASSWORD"] = result.password
     return result
 
 
@@ -126,13 +131,17 @@ def build_gate(env_path: str | Path = DEFAULT_ENV_PATH) -> tuple[AccessGate, boo
     """
     root = Path(env_path).parent
     values = read_env_file(Path(env_path))
-    values.update(
-        {
-            key: value
-            for key, value in os.environ.items()
-            if key.startswith("ASTOCK_ACCESS_")
-        }
-    )
+    env_values = {
+        key: value
+        for key, value in os.environ.items()
+        if key.startswith("ASTOCK_ACCESS_") and str(value or "").strip()
+    }
+    if any(key in env_values for key in PASSWORD_KEYS):
+        # 进程环境已给出一组密码配置时，忽略 .env 里的另一组，避免
+        # 进程明文 + .env 旧哈希并存时被 HASH 优先规则反超。
+        for key in PASSWORD_KEYS:
+            values.pop(key, None)
+    values.update(env_values)
     gate = AccessGate.from_env(values, base_dir=root)
     enabled = gate.ensure_startable()
     return gate, enabled
@@ -153,18 +162,20 @@ def load_blocks() -> Any:
 
 def _launch_kwargs() -> dict[str, Any]:
     """复用 app.py 的视觉外壳；外壳缺失时退回 Gradio 默认主题。"""
+    options: dict[str, Any] = {"app_kwargs": access_app_kwargs()}
     try:
         from astock.advisor.design import advisor_css, advisor_theme
         from astock.advisor.shell import advisor_js
         from astock.agent_chat_ui import agent_export_allowed_paths
     except Exception:  # noqa: BLE001 - 外壳只影响观感，不能挡住启动
-        return {}
-    return {
+        return options
+    options.update({
         "theme": advisor_theme(),
         "css": advisor_css(),
         "head": advisor_js(),
         "allowed_paths": agent_export_allowed_paths(),
-    }
+    })
+    return options
 
 
 def launch(
@@ -188,7 +199,7 @@ def launch(
         server_name=host,
         server_port=port,
         share=share,
-        auth=gate.authenticate if enabled else None,
+        auth=gate.authenticate_request if enabled else None,
         **options,
     )
 
@@ -219,11 +230,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     bootstrap = prepare_environment(args.env_file, bootstrap=not args.no_bootstrap)
     if bootstrap.generated:
         print(
-            "[密码] 首次启动，已生成访问密码并写入 .env（只显示这一次）："
+            "[密码] 首次启动，已生成访问密码并写入持久数据文件（只显示这一次）："
             f"\n   {bootstrap.password}\n"
-            "   建议：登录后在 .env 改用 ASTOCK_ACCESS_PASSWORD_HASH，"
-            "或运行 python -m astock.deploy hash-password。"
+            f"   位置：{bootstrap.location}（请把 data 目录纳入备份；也可在 .env "
+            "配置 ASTOCK_ACCESS_PASSWORD_HASH 覆盖它）。"
         )
+    elif bootstrap.source == "bootstrap-file":
+        print(f"[密码] 已从持久数据文件恢复访问密码：{bootstrap.location}")
     elif bootstrap.source == "insecure":
         print("[警告] 检测到 ASTOCK_ACCESS_ALLOW_INSECURE=1：本次启动没有密码门。")
     try:

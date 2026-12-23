@@ -32,12 +32,55 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# .env 优先；覆盖系统里误设的空值，避免出现“有 token 但显示未配置”
-load_dotenv(BASE_DIR / ".env", override=True)
+
+def _local_env_path() -> Path:
+    """本机 .env 路径；``ASTOCK_ENV_FILE`` 供隔离测试/自定义部署覆盖。"""
+
+    raw = os.environ.get("ASTOCK_ENV_FILE", "").strip()
+    return Path(raw).expanduser() if raw else BASE_DIR / ".env"
+
+
+def _load_local_env(path: Path) -> None:
+    """填充本机 .env，但不覆盖进程环境里已有的非空值。
+
+    优先级固定为：进程环境（非空）→ ``.env``（非空）。历史上用
+    ``load_dotenv(override=True)`` 会让 `.env.example` 复制来的空
+    ``ASTOCK_ACCESS_PASSWORD=`` 覆盖 shell/Compose 注入的真实密码，
+    导致首次启动直接判定“缺密码”或悄悄换密；进程环境里显式留空时才允许
+    .env 的非空值补位。
+    """
+
+    if not path.is_file():
+        return
+    try:
+        values = dotenv_values(path)
+    except Exception:  # noqa: BLE001 - .env 格式错误不应阻止启动
+        return
+    access_password_keys = (
+        "ASTOCK_ACCESS_PASSWORD",
+        "ASTOCK_ACCESS_PASSWORD_HASH",
+    )
+    explicit_access_password = any(
+        str(os.environ.get(key) or "").strip() for key in access_password_keys
+    )
+    for key, value in values.items():
+        if value is None or not str(value).strip():
+            continue
+        # 访问密码的“进程环境 > .env”按整组判断：进程只给了明文密码时，
+        # 不能把 .env 里遗留的哈希补进环境，否则下游 HASH 优先会反客为主。
+        if key in access_password_keys and explicit_access_password:
+            continue
+        current = os.environ.get(key)
+        if current is not None and current.strip():
+            continue
+        os.environ[key] = value
+
+
+_load_local_env(_local_env_path())
 
 DEFAULT_TUSHARE_API_URL = "https://api.tushare.pro"
 DEFAULT_DEEPSEEK_BASE = "https://api.deepseek.com"
@@ -70,6 +113,9 @@ def mask_secret(value: Any, *, keep: int = 4) -> str:
 # --------------------------------------------------------------------- 脱敏
 _SECRET_LOCK = threading.RLock()
 _SECRETS: set[str] = set()
+#: 随会话/测试临时登记的用户凭证（BYOK）；可由 :func:`prune_credential_secrets` 重建。
+#: 与 ``_SECRETS`` 分开保存：访问密码/哈希长驻脱敏表，不随会话凭据清理而丢失。
+_CREDENTIAL_SECRETS: set[str] = set()
 #: 短于该长度的字符串不登记，避免把 "1"、"a" 之类的普通文本当密钥全文替换。
 _MIN_SECRET_LEN = 8
 
@@ -84,10 +130,20 @@ def remember_secret(value: Any) -> None:
         _SECRETS.add(text)
 
 
+def _remember_credential(value: Any) -> None:
+    """登记会话/环境里的用户 API 密钥；可由 :func:`prune_credential_secrets` 撤回。"""
+
+    text = _clean(value)
+    if len(text) < _MIN_SECRET_LEN:
+        return
+    with _SECRET_LOCK:
+        _CREDENTIAL_SECRETS.add(text)
+
+
 def _known_secrets() -> tuple[str, ...]:
     with _SECRET_LOCK:
         # 长的先替换，避免短密钥把长密钥切碎后留下残片
-        return tuple(sorted(_SECRETS, key=len, reverse=True))
+        return tuple(sorted(_SECRETS | _CREDENTIAL_SECRETS, key=len, reverse=True))
 
 
 def redact(text: Any) -> str:
@@ -105,6 +161,43 @@ def forget_secrets() -> None:
 
     with _SECRET_LOCK:
         _SECRETS.clear()
+        _CREDENTIAL_SECRETS.clear()
+
+
+def _credential_secrets(creds: Credentials) -> tuple[str, ...]:
+    norm = creds.normalized()
+    values = (norm.tushare_token, norm.deepseek_api_key)
+    return tuple(value for value in values if len(value) >= _MIN_SECRET_LEN)
+
+
+def prune_credential_secrets(*, reset_clients: bool = True) -> None:
+    """按当前存活会话/环境重建凭据脱敏表，并让客户端缓存失效。
+
+    ``clear/drop_session`` 只删注册表时，明文仍会留在 ``_CREDENTIAL_SECRETS`` 和按
+    指纹缓存的 Tushare/LLM client 里。此处在会话变更后调用：脱敏表只保留当前
+    环境与仍登记会话的密钥（其他会话正常使用的密钥不会被误删），并清空缓存以便
+    已清除的凭证不再被持有。
+    """
+
+    with _SECRET_LOCK:
+        with _SESSION_LOCK:
+            active = [env_credentials(), _env_at_import, *_SESSIONS.values()]
+        refreshed = {
+            secret for creds in active for secret in _credential_secrets(creds)
+        }
+        _CREDENTIAL_SECRETS.clear()
+        _CREDENTIAL_SECRETS.update(refreshed)
+    if not reset_clients:
+        return
+    for module_name, func_name in (
+        ("astock.data", "reset_client_cache"),
+        ("astock.llm", "reset_clients"),
+    ):
+        try:
+            module = __import__(module_name, fromlist=[func_name])
+            getattr(module, func_name)()
+        except Exception:  # noqa: BLE001, S112 - 缓存模块未加载时无需清理
+            continue
 
 
 # ----------------------------------------------------------------- 凭证值对象
@@ -198,8 +291,8 @@ class Credentials:
     def remember(self) -> Credentials:
         """把本快照里的密钥登记进脱敏表，返回自身（便于链式调用）。"""
 
-        remember_secret(self.tushare_token)
-        remember_secret(self.deepseek_api_key)
+        _remember_credential(self.tushare_token)
+        _remember_credential(self.deepseek_api_key)
         return self
 
 
@@ -256,6 +349,7 @@ def register_session(session_id: str, credentials: Credentials) -> Credentials:
             # 最老的一条先出局；单用户版不会真的走到，但避免无界增长。
             _SESSIONS.pop(next(iter(_SESSIONS)), None)
         _SESSIONS[sid] = creds
+    prune_credential_secrets()
     return creds
 
 
@@ -274,7 +368,10 @@ def drop_session(session_id: str | None) -> bool:
     if not sid:
         return False
     with _SESSION_LOCK:
-        return _SESSIONS.pop(sid, None) is not None
+        removed = _SESSIONS.pop(sid, None) is not None
+    if removed:
+        prune_credential_secrets()
+    return removed
 
 
 def clear_sessions() -> None:
@@ -282,6 +379,7 @@ def clear_sessions() -> None:
 
     with _SESSION_LOCK:
         _SESSIONS.clear()
+    prune_credential_secrets()
 
 
 def session_count() -> int:
@@ -343,7 +441,7 @@ def settings_view(session_id: str | None) -> dict[str, Any]:
         "session_active": session_creds is not None,
         "masked": masked,
         "missing": list(active.missing()),
-        "fingerprint": active.fingerprint(),
+        "fingerprint": "" if demo_mode() else active.fingerprint(),
     }
 
 
@@ -366,6 +464,7 @@ __all__ = [
     "env_credentials",
     "forget_secrets",
     "mask_secret",
+    "prune_credential_secrets",
     "redact",
     "register_session",
     "remember_secret",

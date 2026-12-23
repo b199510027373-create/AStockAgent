@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import hashlib
 import html
 import json
@@ -1181,6 +1182,7 @@ class AgentChatController:
         self._db_path = db_path
         self._chunk_chars = max(1, int(chunk_chars))
         self._model: Any | None = None
+        self._model_credential: str | None = None
         self._runtime: AgentRuntime | None = None
         self._busy = threading.Lock()
         self._cancelled = threading.Event()
@@ -1214,6 +1216,8 @@ class AgentChatController:
         return Path(self._db_path) if self._db_path is not None else None
 
     def model_banner(self) -> str:
+        from astock.config import redact
+
         try:
             model = self._ensure_model()
             provider = str(getattr(model, "provider", "") or "unknown")
@@ -1222,9 +1226,11 @@ class AgentChatController:
             status_note = getattr(model, "status_note", None)
             if callable(status_note):
                 note = str(status_note() or "").strip()
-            return f"🧠 模型：{provider}/{name}" + (f"｜{note}" if note else "")
+            return redact(
+                f"🧠 模型：{provider}/{name}" + (f"｜{note}" if note else "")
+            )
         except Exception as exc:  # noqa: BLE001 - 缺模型/缺 key 时页面必须能开
-            return (
+            return redact(
                 "🧠 模型未就绪："
                 f"{type(exc).__name__}: {exc}。仍可上传文件；提问会得到降级提示。"
             )
@@ -1266,6 +1272,8 @@ class AgentChatController:
         files: Iterable[str | Path] = (),
         context: str | None = None,
     ) -> Iterator[ChatEvent]:
+        from astock.config import redact
+
         question = str(message or "").strip()
         if not question:
             yield ChatEvent("done", text="请先输入问题。")
@@ -1307,7 +1315,7 @@ class AgentChatController:
             except Exception as exc:  # noqa: BLE001 - 无模型/无网络时降级
                 yield finish(
                     "⚠️ 模型不可用："
-                    f"{type(exc).__name__}: {exc}。"
+                    f"{type(exc).__name__}: {redact(exc)}。"
                     "已上传的附件仍已解析，可在文件工具恢复后重试。"
                 )
                 return
@@ -1320,16 +1328,28 @@ class AgentChatController:
 
             queue_: queue.Queue[tuple[str, Any]] = queue.Queue()
 
+            worker_context = contextvars.copy_context()
+
             def worker() -> None:
+                from astock.config import redact
+
                 self._running.set()
                 try:
-                    result = runtime.run(
-                        prompt,
-                        cancel_event=self._cancelled,
-                        on_step=lambda step: queue_.put(("step", step)),
+                    result = worker_context.run(
+                        lambda: runtime.run(
+                            prompt,
+                            cancel_event=self._cancelled,
+                            on_step=lambda step: queue_.put(("step", step)),
+                        )
                     )
+                    # 结果还会回到 UI/调用方；在离开 worker 的边界统一去敏。
+                    result.answer = redact(result.answer)
+                    if result.error:
+                        result.error = redact(result.error)
                 except Exception as exc:  # noqa: BLE001 - 交给 UI 显示
-                    queue_.put(("error", exc))
+                    queue_.put(
+                        ("error", f"{type(exc).__name__}: {redact(exc)}")
+                    )
                     return
                 finally:
                     # 先清标记再投递结果：主线程开始流式输出后，runtime 已不在途。
@@ -1350,13 +1370,13 @@ class AgentChatController:
                 else:
                     yield finish(
                         "⚠️ 本轮生成失败："
-                        f"{type(payload).__name__}: {payload}。"
+                        f"{redact(payload)}。"
                         "已产出的步骤保留在时间线里。"
                     )
                     return
 
             for chunk in iter_answer_chunks(
-                result.answer if result else "", chunk_chars=self._chunk_chars
+                (redact(result.answer) if result else ""), chunk_chars=self._chunk_chars
             ):
                 yield ChatEvent("answer", text=chunk)
                 # 流式输出阶段点「停止输出」：保留已产出的回答，不再继续追加。
@@ -1365,12 +1385,12 @@ class AgentChatController:
             stopped = self._stop_output.is_set()
             text = stop_reason_label(result.stop_reason) if result else "已完成"
             if result is not None and result.error:
-                text += f"（{result.error}）"
+                text += f"（{redact(result.error)}）"
             if stopped:
                 text = "⏹ 已停止输出：已生成的回答保留。"
             elif self._cancelled.is_set():
                 text = _STOP_LABELS["interrupted"]
-            yield finish(text, result=result, stopped=stopped)
+            yield finish(redact(text), result=result, stopped=stopped)
             if self.session_path is not None:
                 # 会话落盘失败只影响下轮回放，不改变本轮回答。
                 with contextlib.suppress(OSError):
@@ -1392,13 +1412,23 @@ class AgentChatController:
         return "\n\n".join(parts)
 
     def _ensure_model(self) -> Any:
-        if self._model is None:
+        marker: str | None = None
+        if self._model_factory is None:
+            from astock.config import current_credentials
+
+            marker = current_credentials().fingerprint()
+        if self._model is None or (
+            marker is not None and marker != self._model_credential
+        ):
             if self._model_factory is not None:
                 self._model = self._model_factory()
             else:
                 from astock.agent.gateway import create_agent_model
 
                 self._model = create_agent_model(probe=False)
+            self._model_credential = marker
+            # 凭证变了：旧 runtime/审计会话可能持有旧网关引用，一并重建。
+            self._runtime = None
         return self._model
 
     def _ensure_runtime(self) -> AgentRuntime:

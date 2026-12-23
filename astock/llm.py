@@ -23,7 +23,6 @@ from .config import (
     current_credentials,
     mask_secret,
     redact,
-    remember_secret,
 )
 
 _PROXY = os.getenv("ASTOCK_LLM_PROXY", "http://127.0.0.1:7890")
@@ -39,7 +38,7 @@ def _build(mode: str, credentials: Credentials) -> OpenAI:
     creds = credentials.normalized()
     if not creds.has_deepseek:
         raise RuntimeError("未配置 DEEPSEEK_API_KEY")
-    remember_secret(creds.deepseek_api_key)
+    creds.remember()
     if mode == "proxy":
         http_client = httpx.Client(proxy=_PROXY, timeout=60)
     else:
@@ -149,7 +148,7 @@ def probe(credentials: Credentials | None = None, *, timeout: float = 15.0) -> d
             "masked_key": masked,
             "base_url": base,
         }
-    remember_secret(creds.deepseek_api_key)
+    creds.remember()
     last_error: Exception | None = None
     for mode in _MODES:
         try:
@@ -165,7 +164,7 @@ def probe(credentials: Credentials | None = None, *, timeout: float = 15.0) -> d
             )
             models = client.models.list()
             count = len(getattr(models, "data", []) or [])
-            _store(creds.deepseek_fingerprint(), client, mode)
+            # 测试连接不落缓存：未保存的 key 不能留在 _CLIENTS 里（评审 P2）。
             return {
                 "ok": True,
                 "message": f"连接成功（{mode}，可见 {count} 个模型）",

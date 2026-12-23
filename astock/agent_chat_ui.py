@@ -19,7 +19,8 @@ import hashlib
 import os
 import re
 import tempfile
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import fields, is_dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +52,7 @@ __all__ = [
     "agent_export_allowed_paths",
     "agent_export_dir",
     "build_agent_chat_tab",
+    "model_status_banner",
     "session_export_dir",
 ]
 
@@ -66,6 +68,39 @@ _EMPTY_ISSUES = render_chart_issues_html([])
 #: 可用 ``ASTOCK_AGENT_EXPORT_DIR`` 覆盖（测试/部署隔离），默认在系统临时目录。
 _DEFAULT_EXPORT_DIR = Path(tempfile.gettempdir()) / "astock-agent-exports"
 AGENT_EXPORT_DIR = _DEFAULT_EXPORT_DIR
+
+
+def _redact_display_data(value: Any) -> Any:
+    """递归脱敏待渲染/待写入 UI State 的数据，且必须发生在截断之前。"""
+
+    from astock.config import redact
+
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, Mapping):
+        return {
+            (_redact_display_data(key) if isinstance(key, str) else key):
+            _redact_display_data(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact_display_data(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_redact_display_data(item) for item in value)
+    if isinstance(value, set):
+        return {_redact_display_data(item) for item in value}
+    if is_dataclass(value) and not isinstance(value, type):
+        init_fields = {item.name for item in fields(value) if item.init}
+        updates: dict[str, Any] = {}
+        for item in fields(value):
+            if item.name not in init_fields or not hasattr(value, item.name):
+                continue
+            original = getattr(value, item.name)
+            cleaned = _redact_display_data(original)
+            if cleaned != original:
+                updates[item.name] = cleaned
+        return replace(value, **updates) if updates else value
+    return value
 
 
 def agent_export_dir() -> Path:
@@ -105,7 +140,7 @@ def _default_session_key(request: Any) -> str:
 
 
 def _default_model_banner() -> str:
-    """多会话模式的初始横幅：只读环境配置，不建模型、不发网络请求。"""
+    """多会话模式的初始横幅：只读当前（会话）配置，不建模型、不发网络请求。"""
     try:
         from astock.agent.gateway import GatewaySettings
 
@@ -114,13 +149,22 @@ def _default_model_banner() -> str:
         return "🧠 每个浏览器会话独立对话与导出；模型状态见首轮回答。"
     if settings.provider != "rule" and not settings.api_key:
         return (
-            "⚠️ 模型未就绪：未配置 AGENT_API_KEY/DEEPSEEK_API_KEY，提问会得到"
-            "降级提示；每个浏览器会话独立对话与导出。"
+            "⚠️ 模型未就绪：当前会话未配置 DeepSeek key（也未配置 AGENT_API_KEY），"
+            "提问会得到降级提示；每个浏览器会话独立对话与导出。"
         )
     return (
         f"🧠 模型：{settings.provider}/{settings.model or '默认'}"
         "（每个浏览器会话独立对话与导出）"
     )
+
+
+def model_status_banner(session_id: str | None = None) -> str:
+    """按会话凭证计算模型横幅（供页面加载与保存/清除 BYOK 后刷新）。"""
+
+    from astock.config import use_session
+
+    with use_session(session_id or None):
+        return _default_model_banner()
 
 
 def _paths(value: Any) -> list[str]:
@@ -258,6 +302,7 @@ def build_agent_chat_tab(
     sessions: SessionRegistry | None = None,
     session_key: Callable[[Any], str] | None = None,
     banner: str | None = None,
+    credential_state: Any = None,
 ) -> dict[str, Any]:
     """装配 AI 对话 Tab，返回关键组件（供 app.py 与其他 Tab 联动/测试）。
 
@@ -345,7 +390,7 @@ def build_agent_chat_tab(
         attachments = ingest_attachments(paths)
         return attachments, attachment_summary(attachments)
 
-    def respond(
+    def _respond_core(
         message: Any,
         history: Any,
         attachments: Sequence[Attachment] | None,
@@ -353,10 +398,12 @@ def build_agent_chat_tab(
         cite_turns: Any = None,
         request: gr.Request | None = None,
     ) -> Iterator[tuple[Any, ...]]:
+        from astock.config import redact
+
         key = session_key(request)
         active = sessions.get(key)
         out_dir = session_export_dir(key)
-        chat = _normalise_history(history)
+        chat = _redact_display_data(_normalise_history(history))
         text = str(message or "").strip()
         if not text:
             yield (
@@ -372,11 +419,11 @@ def build_agent_chat_tab(
                 cite_turns,
             )
             return
-        chat.append({"role": "user", "content": text})
+        chat.append({"role": "user", "content": redact(text)})
         chat.append({"role": "assistant", "content": ""})
         # 轮次从 1 开始；引用锚点带轮次前缀，旧回答的链接不会指到新卡片。
         turn_no = sum(1 for item in chat if item["role"] == "user")
-        turns = _normalise_cite_turns(cite_turns)
+        turns = _redact_display_data(_normalise_cite_turns(cite_turns))
         steps: list[StepRecord] = []
         figures: list[Figure] = []
         issues: list[ChartIssue] = []
@@ -424,25 +471,32 @@ def build_agent_chat_tab(
                 text, attachments=list(attachments or ()), files=_paths(files)
             ):
                 if event.kind == "step" and event.step is not None:
-                    steps.append(event.step)
-                    figures = collect_figures(steps)
-                    issues = collect_chart_issues(steps)
-                    citations = collect_citations(steps, "")
+                    # StepRecord 里的 result.text/error、arguments 等都可能来自上游模型；
+                    # 先完整脱敏再入库/渲染，避免 render_* 内部 _clip 截断密钥后漏网。
+                    steps.append(_redact_display_data(event.step))
+                    figures = _redact_display_data(collect_figures(steps))
+                    issues = _redact_display_data(collect_chart_issues(steps))
+                    citations = _redact_display_data(collect_citations(steps, ""))
                     timeline = render_steps_html(steps, pending="继续分析…")
-                    status_text = f"已调用 {event.step.tool}，继续分析…"
+                    status_text = f"已调用 {redact(event.step.tool)}，继续分析…"
                 elif event.kind == "answer":
-                    chat[-1]["content"] += event.text
+                    chat[-1]["content"] += redact(event.text)
                     timeline = render_steps_html(steps, pending="正在输出回答…")
                     status_text = "正在输出回答…"
                 elif event.kind == "status":
-                    timeline = render_steps_html(steps, pending=event.text)
-                    status_text = event.text
+                    timeline = render_steps_html(steps, pending=redact(event.text))
+                    status_text = redact(event.text)
                 elif event.kind == "done":
                     result: AgentRunResult | None = event.result
                     if result is not None:
-                        figures = collect_figures(result.steps)
-                        issues = collect_chart_issues(result.steps)
-                        citations = collect_citations(result.steps, result.answer)
+                        result_steps = _redact_display_data(result.steps)
+                        figures = _redact_display_data(collect_figures(result_steps))
+                        issues = _redact_display_data(
+                            collect_chart_issues(result_steps)
+                        )
+                        citations = _redact_display_data(
+                            collect_citations(result_steps, redact(result.answer))
+                        )
                         if citations:
                             # 把本轮引用卡按轮次存进 State，下一轮重新渲染面板时
                             # 旧回答里的 #cite-<轮次>-N 仍然指向正确卡片。
@@ -456,10 +510,10 @@ def build_agent_chat_tab(
                             # 不用完整回答覆盖，避免与状态栏文案矛盾（iss-mwn7nzfl）。
                             # 引用标签链接到下方详情卡，回答本身即带可点击来源。
                             chat[-1]["content"] = link_answer_citations(
-                                result.answer, citations, turn=turn_no
+                                redact(result.answer), citations, turn=turn_no
                             )
                     timeline = render_steps_html(steps)
-                    status_text = event.text
+                    status_text = redact(event.text)
                     # 收尾时把本轮图表落成可下载文件；PNG 缺失只记降级说明，
                     # 不让整轮回答失败（接口冻结 v2 §3.5 / ADR-016）。
                     exports_list, export_notes = export_figures(
@@ -470,33 +524,67 @@ def build_agent_chat_tab(
                         status_text = (
                             f"{status_text}；{note}" if status_text else note
                         )
+                    status_text = redact(status_text)
                 else:  # pragma: no cover - 控制器只产出上述四类
                     continue
                 yield (
                     chat,
                     "",
-                    timeline,
+                    redact(timeline),
                     render_figures_html(figures),
                     citations_block(),
-                    status_text,
+                    redact(status_text),
                     exports_list,
                     render_chart_issues_html(issues),
                     figures,
                     turns,
                 )
         except Exception as exc:  # noqa: BLE001 - 页面不能因为一轮对话而白屏
+            safe_steps = _redact_display_data(steps)
+            safe_figures = _redact_display_data(figures)
+            safe_issues = _redact_display_data(issues)
+            safe_turns = _redact_display_data(turns)
             yield (
-                chat,
+                _redact_display_data(chat),
                 "",
-                render_steps_html(steps),
-                render_figures_html(figures),
-                citations_block(),
-                f"⚠️ 本轮出错：{type(exc).__name__}: {exc}",
+                redact(render_steps_html(safe_steps)),
+                redact(render_figures_html(safe_figures)),
+                redact(citations_block()),
+                f"⚠️ 本轮出错：{type(exc).__name__}: {redact(exc)}",
                 exports_list,
-                render_chart_issues_html(issues),
-                figures,
-                turns,
+                redact(render_chart_issues_html(safe_issues)),
+                safe_figures,
+                safe_turns,
             )
+
+    def respond(
+        message: Any,
+        history: Any,
+        attachments: Sequence[Attachment] | None,
+        files: Any,
+        cite_turns: Any = None,
+        request: gr.Request | None = None,
+        session_id: str = "",
+    ) -> Iterator[tuple[Any, ...]]:
+        # 每个浏览器页的 BYOK 凭证按 session_state 绑定；模块级 client / 网关缓存
+        # 全部按 ambient 凭证取值，绝不跨会话复用（ADR-0021 / 评审 iss-mxwwn70e）。
+        from astock.config import use_session
+
+        session = str(session_id or "") or None
+        inner = _respond_core(
+            message, history, attachments, files, cite_turns, request
+        )
+        # Gradio 的生成器回调会在不同 worker 线程里继续 next()；ContextVar 的
+        # token 只能在创建它的 Context 里 reset。把 use_session 包在每一次
+        # next() 周围，而不是跨 yield 持有，既避免 ValueError，也保证模型工厂
+        # 和 worker 的 contextvars.copy_context() 每次都能看到本页凭证。
+        while True:
+            with use_session(session):
+                try:
+                    item = next(inner)
+                except StopIteration:
+                    break
+            yield item
 
     outputs = [
         chatbot,
@@ -517,6 +605,8 @@ def build_agent_chat_tab(
         request: gr.Request | None = None,
     ) -> tuple[Any, list[str], str, list[Figure]]:
         """按审计库记录重放本轮最后一张图；失败时把原因与缺失输入写进状态栏。"""
+        from astock.config import redact
+
         key = session_key(request)
         active = sessions.get(key)
         current = list(figures or [])
@@ -539,23 +629,37 @@ def build_agent_chat_tab(
             return (
                 gr.skip(),
                 old_exports,
-                f"⚠️ 重放失败：{type(exc).__name__}: {exc}",
+                f"⚠️ 重放失败：{type(exc).__name__}: {redact(exc)}",
                 current,
             )
         if result.figure is None:
-            return gr.skip(), old_exports, f"⚠️ 重放失败：{result.error}", current
+            return gr.skip(), old_exports, f"⚠️ 重放失败：{redact(result.error)}", current
         replayed = [*current[:-1], result.figure]
         merged = list(result.paths) + [p for p in old_exports if p not in result.paths]
-        return render_figures_html(replayed), merged, result.status, replayed
+        return (
+            render_figures_html(replayed),
+            merged,
+            redact(result.status),
+            replayed,
+        )
 
+    respond_inputs: list[Any] = [
+        message,
+        chatbot,
+        attachments_state,
+        uploader,
+        cite_turns_state,
+    ]
+    if credential_state is not None:
+        respond_inputs.append(credential_state)
     send.click(
         respond,
-        [message, chatbot, attachments_state, uploader, cite_turns_state],
+        respond_inputs,
         outputs,
     )
     message.submit(
         respond,
-        [message, chatbot, attachments_state, uploader, cite_turns_state],
+        respond_inputs,
         outputs,
     )
     def stop_run(request: gr.Request | None = None) -> str:

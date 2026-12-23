@@ -17,16 +17,18 @@
   ``[0-9a-f]{32}``，因此无法用令牌做路径穿越；每个会话有独立目录，
   Agent 对话文件与导出物按会话隔离。
 
-启动入口见 :mod:`astock.serve`；Gradio 的 ``launch(auth=gate.authenticate)``
-直接复用 :meth:`AccessGate.authenticate`。
+启动入口见 :mod:`astock.serve`；Gradio 的 ``launch(auth=gate.authenticate_request)``
+通过请求级客户端地址（可选信任反代 X-Forwarded-For）做限速与审计。
 """
 
 from __future__ import annotations
 
 import base64
 import contextlib
+import contextvars
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -41,13 +43,18 @@ from pathlib import Path
 from typing import Any
 
 __all__ = [
+    "DEFAULT_TRUSTED_PROXIES",
     "AccessConfigError",
     "AccessDenied",
     "AccessGate",
     "AccessSettings",
+    "ClientAddressMiddleware",
     "Session",
     "SessionRegistry",
+    "access_app_kwargs",
+    "get_client_address",
     "hash_password",
+    "resolve_client_address",
     "verify_password",
 ]
 
@@ -59,11 +66,17 @@ DEFAULT_LOCKOUT_SECONDS = 300
 DEFAULT_SESSION_DIR = BASE_DIR / "data" / "agent" / "sessions"
 DEFAULT_AUDIT_PATH = BASE_DIR / "data" / "agent" / "access_log.jsonl"
 DEFAULT_SECRET_PATH = BASE_DIR / "data" / "agent" / "access_secret"
+#: 默认只信任本机反代（Nginx/Caddy 同机）；Compose 里的 Caddy 在 Docker 私网，
+#: 由 deploy/docker-compose.yml 显式设置 ASTOCK_TRUSTED_PROXIES=172.16.0.0/12。
+DEFAULT_TRUSTED_PROXIES = "127.0.0.1/32,::1/128"
 
 _PASSWORD_SCHEME = "pbkdf2_sha256"
 _PASSWORD_ITERATIONS = 200_000
 _SESSION_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 _TOKEN_VERSION = 1
+CLIENT_ADDRESS: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "astock_client_address", default=""
+)
 
 
 class AccessConfigError(RuntimeError):
@@ -171,6 +184,116 @@ def _env_bool(env: Mapping[str, str], key: str, default: bool = False) -> bool:
     return raw in {"1", "true", "yes", "on"}
 
 
+def _credential_version(kind: str, value: str) -> str:
+    """密码变化时让旧 token 失效的版本串；不暴露明文/盐。"""
+
+    return hashlib.sha256(f"{kind}:{value}".encode()).hexdigest()[:16]
+
+
+def _remember_secret(value: str) -> None:
+    """把访问密码/哈希登记进日志脱敏表（懒加载，避免纯标准库场景强依赖）。"""
+
+    if not value:
+        return
+    try:
+        from astock import config as astock_config
+    except Exception:  # noqa: BLE001 - 未安装依赖时的兜底  # pragma: no cover
+        return
+    astock_config.remember_secret(value)
+
+
+def _parse_networks(raw: str) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+    networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for item in str(raw or "").split(","):
+        text = item.strip()
+        if not text:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(text, strict=False))
+        except ValueError:
+            continue
+    return tuple(networks)
+
+
+def resolve_client_address(
+    peer: str | None,
+    forwarded_for: str | None,
+    trusted: str | None = None,
+) -> str:
+    """解析登录请求的真实客户端地址。
+
+    只有当直连对端（socket peer）落在 ``ASTOCK_TRUSTED_PROXIES`` 内时才采信
+    ``X-Forwarded-For`` 中最近一跳（最右项）；否则一律用直连对端，避免客户端
+    伪造 XFF 绕开失败锁定。
+    """
+
+    peer_text = str(peer or "").strip()
+    try:
+        peer_ip = ipaddress.ip_address(peer_text)
+    except ValueError:
+        return peer_text or "local"
+    raw_trusted = (
+        trusted
+        if trusted is not None
+        else os.getenv("ASTOCK_TRUSTED_PROXIES", DEFAULT_TRUSTED_PROXIES)
+    )
+    networks = _parse_networks(raw_trusted)
+    trusted_peer = any(
+        net.version == peer_ip.version and peer_ip in net for net in networks
+    )
+    if trusted_peer and forwarded_for:
+        # 只采信最近一跳可信反代写入的地址（最右项）：Caddy/Nginx 会把真实
+        # 客户端追加在客户端自带的 XFF 之后；若取最左项，攻击者可伪造
+        # ``X-Forwarded-For: 1.2.3.4`` 绕过本机失败锁定（评审 iss-mxwwmykw）。
+        candidates = [part.strip() for part in str(forwarded_for).split(",") if part.strip()]
+        for candidate in reversed(candidates):
+            try:
+                return str(ipaddress.ip_address(candidate))
+            except ValueError:
+                continue
+    return str(peer_ip)
+
+
+def get_client_address() -> str:
+    return CLIENT_ADDRESS.get() or "local"
+
+
+class ClientAddressMiddleware:
+    """ASGI 中间件：把（可信反代后的）客户端地址放进 contextvar。"""
+
+    def __init__(self, app: Any, *, trusted_proxies: str | None = None) -> None:
+        self.app = app
+        self.trusted_proxies = trusted_proxies
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") not in {"http", "websocket"}:
+            await self.app(scope, receive, send)
+            return
+        forwarded = ""
+        for name, value in scope.get("headers") or ():
+            if bytes(name).lower() == b"x-forwarded-for":
+                forwarded = bytes(value).decode("latin-1")
+                break
+        client = scope.get("client")
+        peer = str(client[0]) if client else ""
+        address = resolve_client_address(peer, forwarded, self.trusted_proxies)
+        token = CLIENT_ADDRESS.set(address)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            CLIENT_ADDRESS.reset(token)
+
+
+def access_app_kwargs() -> dict[str, Any]:
+    """传给 Gradio ``launch(app_kwargs=...)`` 的中间件参数。"""
+
+    try:
+        from starlette.middleware import Middleware
+    except Exception:  # noqa: BLE001 - 无 Web 依赖的场景  # pragma: no cover
+        return {}
+    return {"middleware": [Middleware(ClientAddressMiddleware)]}
+
+
 @dataclass(frozen=True)
 class AccessSettings:
     """访问门配置；``from_env`` 之外的路径便于测试与部署脚本复用。"""
@@ -186,6 +309,7 @@ class AccessSettings:
     session_dir: Path = field(default_factory=lambda: DEFAULT_SESSION_DIR)
     audit_path: Path | None = field(default_factory=lambda: DEFAULT_AUDIT_PATH)
     secret_path: Path = field(default_factory=lambda: DEFAULT_SECRET_PATH)
+    credential_version: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "username", str(self.username or DEFAULT_USERNAME))
@@ -199,6 +323,12 @@ class AccessSettings:
         object.__setattr__(self, "secret_path", Path(self.secret_path))
         if self.audit_path is not None:
             object.__setattr__(self, "audit_path", Path(self.audit_path))
+        if not self.credential_version and self.password_hash:
+            object.__setattr__(
+                self,
+                "credential_version",
+                _credential_version("hash", self.password_hash),
+            )
 
     @property
     def password_configured(self) -> bool:
@@ -220,8 +350,14 @@ class AccessSettings:
         root = Path(base_dir) if base_dir is not None else BASE_DIR
         password = _env_value(source, "ASTOCK_ACCESS_PASSWORD")
         stored = _env_value(source, "ASTOCK_ACCESS_PASSWORD_HASH")
+        _remember_secret(password)
+        _remember_secret(stored)
+        credential_version = (
+            _credential_version("hash", stored) if stored else ""
+        )
         if not stored and password:
             stored = hash_password(password)
+            credential_version = _credential_version("plain", password)
         session_raw = _env_value(source, "ASTOCK_ACCESS_SESSION_DIR")
         session_dir = Path(session_raw) if session_raw else root / "data/agent/sessions"
         audit_raw = _env_value(source, "ASTOCK_ACCESS_AUDIT_LOG")
@@ -253,6 +389,7 @@ class AccessSettings:
             session_dir=session_dir,
             audit_path=audit_path,
             secret_path=secret_path,
+            credential_version=credential_version,
         )
 
 
@@ -405,21 +542,36 @@ class AccessGate:
     def authenticate(self, username: str, password: str, *, client: str = "local") -> bool:
         """Gradio ``launch(auth=...)`` 兼容的校验函数；失败只返回 ``False``。"""
         key = self._client_key(client)
-        if self._locked(key):
-            self._audit("login_locked", client=key, username=str(username or ""))
-            return False
-        valid = hmac.compare_digest(
+        # 用户名框里可能误填了密码/令牌：任何审计分支都只记录是否匹配配置用户名，
+        # 绝不把用户输入的原始字符串落盘。
+        username_match = hmac.compare_digest(
             str(username or "").encode("utf-8"),
             self.settings.username.encode("utf-8"),
         )
-        valid = valid and verify_password(str(password or ""), self.settings.password_hash)
+        if self._locked(key):
+            self._audit("login_locked", client=key, username_match=username_match)
+            return False
+        valid = username_match and verify_password(
+            str(password or ""), self.settings.password_hash
+        )
         if not valid:
             self._record_failure(key)
-            self._audit("login_failure", client=key, username=str(username or ""))
+            # 失败事件不回显用户输错的用户名：有人可能把密码贴进用户名框，
+            # 审计日志里也只记录“与配置用户名是否匹配”，避免间接泄露秘密。
+            self._audit(
+                "login_failure",
+                client=key,
+                username_match=bool(username_match),
+            )
             return False
         self._clear_failures(key)
         self._audit("login_success", client=key, username=self.settings.username)
         return True
+
+    def authenticate_request(self, username: str, password: str) -> bool:
+        """Gradio 登录回调（只传用户名/密码）：客户端地址取自请求中间件。"""
+
+        return self.authenticate(username, password, client=get_client_address())
 
     def login(self, username: str, password: str, *, client: str = "local") -> str:
         """校验凭据并签发会话令牌；失败抛 :class:`AccessDenied`。"""
@@ -439,6 +591,7 @@ class AccessGate:
             "sub": self.settings.username,
             "iat": now,
             "exp": now + self.settings.session_ttl_seconds,
+            "cv": self.settings.credential_version,
         }
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         encoded = _b64encode(body.encode("utf-8"))
@@ -474,6 +627,8 @@ class AccessGate:
         if not isinstance(payload, Mapping):
             return None
         if payload.get("v") != _TOKEN_VERSION:
+            return None
+        if str(payload.get("cv") or "") != self.settings.credential_version:
             return None
         try:
             session_id = _sanitize_session_id(str(payload["sid"]))

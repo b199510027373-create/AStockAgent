@@ -265,8 +265,8 @@ def test_command_panel_path_carries_theme(app_module, monkeypatch, ohlcv):
     """命令面板「跳转对象」必须复用主题探针（评审 iss-mxgbdz92）。"""
     captured: dict[str, str] = {}
 
-    def fake_single(code, mode="basic", theme="light"):
-        captured.update(code=code, mode=mode, theme=theme)
+    def fake_single(code, mode="basic", theme="light", session_id=""):
+        captured.update(code=code, mode=mode, theme=theme, session_id=session_id)
         return "md", app_module._plot(ohlcv, code, theme), "pattern"
 
     monkeypatch.setattr(app_module, "single", fake_single)
@@ -274,8 +274,13 @@ def test_command_panel_path_carries_theme(app_module, monkeypatch, ohlcv):
     monkeypatch.setitem(app_module._SHELL, "shell", SimpleNamespace(catalog=[]))
     monkeypatch.setitem(app_module._RESEARCH_SINGLE, "md", object())
 
-    _, plot, _ = app_module._open_command_object("茅台", "dark")
-    assert captured == {"code": "600519.SH", "mode": "basic", "theme": "dark"}
+    _, plot, _ = app_module._open_command_object("茅台", "dark", "sid-a")
+    assert captured == {
+        "code": "600519.SH",
+        "mode": "basic",
+        "theme": "dark",
+        "session_id": "sid-a",
+    }
     dark = design.TOKENS["dark"]
     assert plot.data[0].increasing.line.color == dark["positive"]
     assert plot.data[0].decreasing.line.color == dark["negative"]
