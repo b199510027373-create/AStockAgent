@@ -89,9 +89,16 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def _truncate(text: Any, limit: int = 300) -> str:
-    value = str(text)
+def _redact_then_truncate(text: Any, limit: int = 300) -> str:
+    """先把完整值脱敏再截断，避免密钥恰好跨过截断边界时只遮住半截。"""
+
+    value = _redact_text(text)
     return value if len(value) <= limit else value[:limit] + "…"
+
+
+def _truncate(text: Any, limit: int = 300) -> str:
+    # 网关里的截断内容会进入异常、降级状态、UI 和用量日志；统一先脱敏再截断。
+    return _redact_then_truncate(text, limit)
 
 
 def _as_int(value: Any, default: int = 0) -> int:
@@ -593,7 +600,7 @@ class OpenAICompatibleAdapter:
             raise ChatProtocolError(
                 _redact_text(
                     f"{self.provider} HTTP {response.status_code}: "
-                    f"{_truncate(response.text, 500)}"
+                    f"{_redact_then_truncate(response.text, 500)}"
                 )
             )
         try:
@@ -601,7 +608,8 @@ class OpenAICompatibleAdapter:
         except ValueError as exc:
             raise ChatProtocolError(
                 _redact_text(
-                    f"{self.provider} 返回非 JSON 响应：{_truncate(response.text, 500)}"
+                    f"{self.provider} 返回非 JSON 响应："
+                    f"{_redact_then_truncate(response.text, 500)}"
                 )
             ) from exc
         return self._parse_response(data)
@@ -763,7 +771,9 @@ class RuleFallback:
         try:
             content = self._compose(messages)
         except Exception as exc:  # noqa: BLE001 - 兜底实现自身也必须安全
-            content = f"规则兜底不可用：{type(exc).__name__}: {exc}"
+            content = _redact_text(
+                f"规则兜底不可用：{type(exc).__name__}: {exc}"
+            )
         return ChatResult(
             content=content,
             finish_reason="stop",
@@ -1010,7 +1020,8 @@ class ChatGateway:
                 self.primary.provider, self.primary.model, "probe", elapsed, exc
             )
             reason = _redact_text(
-                f"能力探测请求失败：{type(exc).__name__}: {_truncate(exc, 200)}"
+                f"能力探测请求失败：{type(exc).__name__}: "
+                f"{_redact_then_truncate(exc, 200)}"
             )
         else:
             elapsed = (time.perf_counter() - started) * 1000
@@ -1045,6 +1056,7 @@ class ChatGateway:
         return _redact_text("；".join(parts))
 
     def mark_degraded(self, reason: str) -> None:
+        reason = _redact_text(reason)
         self._probe_degraded = True
         self._probe_reason = reason
         self.degraded = True
@@ -1201,7 +1213,8 @@ class ChatGateway:
             )
             raise ChatProtocolError(
                 _redact_text(
-                    f"模型调用失败：{type(exc).__name__}: {_truncate(exc, 300)}"
+                    f"模型调用失败：{type(exc).__name__}: "
+                    f"{_redact_then_truncate(exc, 300)}"
                 )
             ) from exc
         elapsed = (time.perf_counter() - started) * 1000
@@ -1225,7 +1238,8 @@ class ChatGateway:
         self.last_error = error_text
         self.degraded = True
         self.degraded_reason = _redact_text(
-            f"最近一次模型调用失败，已使用规则兜底：{_truncate(cause, 200)}"
+            "最近一次模型调用失败，已使用规则兜底："
+            f"{_redact_then_truncate(cause, 200)}"
         )
         started = time.perf_counter()
         try:
@@ -1237,7 +1251,8 @@ class ChatGateway:
             self._record_failure(provider, model, "rule", elapsed, exc)
             return ChatResult(
                 content=_redact_text(
-                    f"模型与规则兜底均不可用：{_truncate(exc, 300)}"
+                    f"模型与规则兜底均不可用："
+                    f"{_redact_then_truncate(exc, 300)}"
                 ),
                 finish_reason="error",
                 model=str(model),
@@ -1296,7 +1311,7 @@ class ChatGateway:
                 finish_reason="error",
                 elapsed_ms=elapsed_ms,
                 ok=False,
-                error=f"{type(exc).__name__}: {exc}",
+                error=_redact_text(f"{type(exc).__name__}: {exc}"),
             )
         )
 

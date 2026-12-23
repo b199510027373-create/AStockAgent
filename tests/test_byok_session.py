@@ -919,3 +919,58 @@ def test_real_gradio_worker_byok_isolation_and_error_redaction(
         ), failed
     finally:
         demo.close()
+
+
+def test_respond_exception_path_redacts_step_fields_before_rendering() -> None:
+    """评审第 4 轮：异常兜底不能把 StepRecord 原文经 renderer 截断后漏出。"""
+
+    gr = pytest.importorskip("gradio")
+    from astock.agent.chat import ChatEvent
+    from astock.agent.types import StepRecord, ToolResult
+    from astock.agent_chat_ui import build_agent_chat_tab
+
+    ui_key = "-".join(("sk", "ui", "ZYXWVUTSRQPONMLKJIHGFEDCBA987654"))
+    cfg.register_session("ui-redaction", cfg.Credentials(deepseek_api_key=ui_key))
+    step = StepRecord(
+        index=1,
+        plan="plan " + ui_key,
+        tool="probe",
+        arguments={"key": ui_key},
+        result=ToolResult(
+            text="credential=" + ui_key,
+            error="tool-error=" + ui_key,
+            source="source=" + ui_key,
+        ),
+        observation="observation=" + "x" * 290 + ui_key,
+        reflection="reflection=" + ui_key,
+        tokens=1,
+        elapsed=0.1,
+    )
+
+    class _BoomController:
+        def model_banner(self) -> str:
+            return "boom"
+
+        def ask(self, text: str, attachments: Any = (), files: Any = ()):
+            yield ChatEvent(kind="step", step=step, text="")
+            raise RuntimeError("boom " + "x" * 290 + ui_key)
+
+        def interrupt(self) -> str:
+            return ""
+
+        def new_session(self) -> None:
+            return None
+
+    with gr.Blocks(analytics_enabled=False):
+        components = build_agent_chat_tab(controller=_BoomController())
+    frames = list(components["respond"]("问题", [], [], []))
+    assert len(frames) >= 2
+
+    final = frames[-1]
+    assert "本轮出错" in final[5]
+    assert "********" in final[5]
+    assert "********" in final[2]
+    dumped = repr(frames)
+    assert ui_key not in dumped
+    assert ui_key[:12] not in dumped
+    assert ui_key[-12:] not in dumped

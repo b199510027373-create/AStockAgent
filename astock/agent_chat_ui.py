@@ -19,7 +19,8 @@ import hashlib
 import os
 import re
 import tempfile
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import fields, is_dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -67,6 +68,39 @@ _EMPTY_ISSUES = render_chart_issues_html([])
 #: 可用 ``ASTOCK_AGENT_EXPORT_DIR`` 覆盖（测试/部署隔离），默认在系统临时目录。
 _DEFAULT_EXPORT_DIR = Path(tempfile.gettempdir()) / "astock-agent-exports"
 AGENT_EXPORT_DIR = _DEFAULT_EXPORT_DIR
+
+
+def _redact_display_data(value: Any) -> Any:
+    """递归脱敏待渲染/待写入 UI State 的数据，且必须发生在截断之前。"""
+
+    from astock.config import redact
+
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, Mapping):
+        return {
+            (_redact_display_data(key) if isinstance(key, str) else key):
+            _redact_display_data(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact_display_data(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_redact_display_data(item) for item in value)
+    if isinstance(value, set):
+        return {_redact_display_data(item) for item in value}
+    if is_dataclass(value) and not isinstance(value, type):
+        init_fields = {item.name for item in fields(value) if item.init}
+        updates: dict[str, Any] = {}
+        for item in fields(value):
+            if item.name not in init_fields or not hasattr(value, item.name):
+                continue
+            original = getattr(value, item.name)
+            cleaned = _redact_display_data(original)
+            if cleaned != original:
+                updates[item.name] = cleaned
+        return replace(value, **updates) if updates else value
+    return value
 
 
 def agent_export_dir() -> Path:
@@ -369,7 +403,7 @@ def build_agent_chat_tab(
         key = session_key(request)
         active = sessions.get(key)
         out_dir = session_export_dir(key)
-        chat = _normalise_history(history)
+        chat = _redact_display_data(_normalise_history(history))
         text = str(message or "").strip()
         if not text:
             yield (
@@ -385,11 +419,11 @@ def build_agent_chat_tab(
                 cite_turns,
             )
             return
-        chat.append({"role": "user", "content": text})
+        chat.append({"role": "user", "content": redact(text)})
         chat.append({"role": "assistant", "content": ""})
         # 轮次从 1 开始；引用锚点带轮次前缀，旧回答的链接不会指到新卡片。
         turn_no = sum(1 for item in chat if item["role"] == "user")
-        turns = _normalise_cite_turns(cite_turns)
+        turns = _redact_display_data(_normalise_cite_turns(cite_turns))
         steps: list[StepRecord] = []
         figures: list[Figure] = []
         issues: list[ChartIssue] = []
@@ -437,25 +471,32 @@ def build_agent_chat_tab(
                 text, attachments=list(attachments or ()), files=_paths(files)
             ):
                 if event.kind == "step" and event.step is not None:
-                    steps.append(event.step)
-                    figures = collect_figures(steps)
-                    issues = collect_chart_issues(steps)
-                    citations = collect_citations(steps, "")
+                    # StepRecord 里的 result.text/error、arguments 等都可能来自上游模型；
+                    # 先完整脱敏再入库/渲染，避免 render_* 内部 _clip 截断密钥后漏网。
+                    steps.append(_redact_display_data(event.step))
+                    figures = _redact_display_data(collect_figures(steps))
+                    issues = _redact_display_data(collect_chart_issues(steps))
+                    citations = _redact_display_data(collect_citations(steps, ""))
                     timeline = render_steps_html(steps, pending="继续分析…")
-                    status_text = f"已调用 {event.step.tool}，继续分析…"
+                    status_text = f"已调用 {redact(event.step.tool)}，继续分析…"
                 elif event.kind == "answer":
                     chat[-1]["content"] += redact(event.text)
                     timeline = render_steps_html(steps, pending="正在输出回答…")
                     status_text = "正在输出回答…"
                 elif event.kind == "status":
-                    timeline = render_steps_html(steps, pending=event.text)
+                    timeline = render_steps_html(steps, pending=redact(event.text))
                     status_text = redact(event.text)
                 elif event.kind == "done":
                     result: AgentRunResult | None = event.result
                     if result is not None:
-                        figures = collect_figures(result.steps)
-                        issues = collect_chart_issues(result.steps)
-                        citations = collect_citations(result.steps, result.answer)
+                        result_steps = _redact_display_data(result.steps)
+                        figures = _redact_display_data(collect_figures(result_steps))
+                        issues = _redact_display_data(
+                            collect_chart_issues(result_steps)
+                        )
+                        citations = _redact_display_data(
+                            collect_citations(result_steps, redact(result.answer))
+                        )
                         if citations:
                             # 把本轮引用卡按轮次存进 State，下一轮重新渲染面板时
                             # 旧回答里的 #cite-<轮次>-N 仍然指向正确卡片。
@@ -499,17 +540,21 @@ def build_agent_chat_tab(
                     turns,
                 )
         except Exception as exc:  # noqa: BLE001 - 页面不能因为一轮对话而白屏
+            safe_steps = _redact_display_data(steps)
+            safe_figures = _redact_display_data(figures)
+            safe_issues = _redact_display_data(issues)
+            safe_turns = _redact_display_data(turns)
             yield (
-                chat,
+                _redact_display_data(chat),
                 "",
-                render_steps_html(steps),
-                render_figures_html(figures),
-                citations_block(),
+                redact(render_steps_html(safe_steps)),
+                redact(render_figures_html(safe_figures)),
+                redact(citations_block()),
                 f"⚠️ 本轮出错：{type(exc).__name__}: {redact(exc)}",
                 exports_list,
-                render_chart_issues_html(issues),
-                figures,
-                turns,
+                redact(render_chart_issues_html(safe_issues)),
+                safe_figures,
+                safe_turns,
             )
 
     def respond(
