@@ -18,7 +18,8 @@ import astock.config as cfg
 from astock import llm as llm_mod
 
 LOCAL_KEY = "local-e2e-secret-123456"
-CLOUD_KEY = "sk-cloud-deepseek-secret-987654"
+# 仅测试夹具；拆分前缀，避免公开仓库密钥扫描把虚构字符串误判为真实 key。
+CLOUD_KEY = "sk-" + "cloud-deepseek-secret-987654"
 LOCAL_MODEL = "qwen2.5:14b-instruct-q4_K_M"
 
 
